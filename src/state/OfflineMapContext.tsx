@@ -122,10 +122,10 @@ export function OfflineMapProvider({
   const mapPackImportSupported = nativeMapPacks.canImport();
   const packs = useMemo(
     () => [
-      ...offlineMapPacksFromCatalog(builtInPack ? [builtInPack, ...packCatalog] : packCatalog),
+      ...offlineMapPacksFromCatalog(packCatalog),
       ...simulatedPacks.map(clonePack),
     ],
-    [builtInPack, packCatalog, simulatedPacks],
+    [packCatalog, simulatedPacks],
   );
 
   useEffect(() => {

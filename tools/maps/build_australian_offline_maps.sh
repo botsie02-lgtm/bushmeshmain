@@ -3,6 +3,8 @@ set -euo pipefail
 work="$(realpath -m "$1")"
 out="$(realpath -m "$2")"
 mkdir -p "$work/natural-earth" "$out"
+mode="${3:-all}"
+case "$mode" in all|national|regional) ;; *) exit 2;; esac
 # Fixed upstream release, actual source file hashes recorded by the generator.
 ne="https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2"
 for layer in \
@@ -21,20 +23,58 @@ for layer in \
     fi
   done
 done
-python tools/maps/build_australian_offline_maps.py --natural-earth "$work/natural-earth" --output "$out" --region australia
-url="https://download.geofabrik.de/australia-oceania/australia/victoria-latest.osm.pbf"
-if [ ! -s "$work/victoria.osm.pbf" ]; then
-  curl -fLSs --retry 3 --max-time 600 --max-filesize 800000000 "$url" -o "$work/victoria.osm.pbf.part"
-  curl -fLSs --retry 3 --max-time 60 "$url.md5" -o "$work/victoria.md5"
-  mv "$work/victoria.osm.pbf.part" "$work/victoria.osm.pbf"
+if [ "$mode" != regional ]; then
+  python tools/maps/build_australian_offline_maps.py --natural-earth "$work/natural-earth" --output "$out" --region australia
+  (cd "$out" && sha256sum -c australia.sha256)
 fi
-expected="$(cut -d' ' -f1 "$work/victoria.md5")"
-actual="$(md5sum "$work/victoria.osm.pbf" | cut -d' ' -f1)"
-test "$expected" = "$actual"
+if [ "$mode" = national ]; then exit 0; fi
+
+# Prefer a state extract and supplier MD5. Alternate public raw-data providers
+# are only used after a failed acquisition, never as an unreported substitute.
+if [ ! -s "$work/victoria.osm.pbf" ]; then
+  acquired=0
+  for host in download.geofabrik.de download-ext.geofabrik.de download-ext2.geofabrik.de; do
+    url="https://$host/australia-oceania/australia/victoria-latest.osm.pbf"
+    echo "Trying raw OSM source: $url"
+    if curl -fLSs --retry 2 --retry-all-errors --connect-timeout 15 --max-time 600 --max-filesize 800000000 "$url" -o "$work/victoria.osm.pbf.part" &&
+       curl -fLSs --retry 2 --connect-timeout 15 --max-time 60 "$url.md5" -o "$work/victoria.md5.part"; then
+      expected="$(cut -d' ' -f1 "$work/victoria.md5.part")"
+      actual="$(md5sum "$work/victoria.osm.pbf.part" | cut -d' ' -f1)"
+      if [ "$expected" = "$actual" ]; then
+        mv "$work/victoria.osm.pbf.part" "$work/victoria.osm.pbf"
+        printf 'URL: %s\nSupplier MD5: %s\n' "$url" "$actual" > "$work/OSM-SOURCE.txt"
+        acquired=1
+        break
+      fi
+      echo "::warning::Supplier MD5 did not match for $url; rejected"
+    fi
+    rm -f "$work/victoria.osm.pbf.part" "$work/victoria.md5.part"
+  done
+  if [ "$acquired" -eq 0 ]; then
+    # BBBike publishes a nationwide PBF; OsmAnd also publishes a state PBF.
+    # No publisher checksum is assumed for these endpoints. TLS transfer,
+    # complete PBF decoding, bounds/feature gates and actual SHA-256 apply.
+    for url in \
+      "https://builder.osmand.net/osm-extract/australia-oceania_victoria_australia-oceania/australia-oceania_victoria_australia-oceania.pbf" \
+      "https://data.bbbike.org/osm/pbf/region/australia-oceania/australia.osm.pbf" \
+      "https://download.bbbike.org/osm/pbf/region/australia-oceania/australia.osm.pbf"; do
+      echo "Trying alternate raw OSM source: $url"
+      if curl -fLSs --retry 2 --retry-all-errors --connect-timeout 15 --max-time 900 --max-filesize 1600000000 "$url" -o "$work/victoria.osm.pbf.part" &&
+         osmium fileinfo -e "$work/victoria.osm.pbf.part" -F pbf > "$work/osm-fileinfo.txt"; then
+        mv "$work/victoria.osm.pbf.part" "$work/victoria.osm.pbf"
+        printf 'URL: %s\nSupplier checksum: not supplied by this endpoint; actual SHA-256 and full decode recorded\n' "$url" > "$work/OSM-SOURCE.txt"
+        acquired=1
+        break
+      fi
+      rm -f "$work/victoria.osm.pbf.part"
+    done
+  fi
+  test "$acquired" -eq 1 || { echo "::error::No permitted regional OSM raw-data source could be acquired"; exit 1; }
+fi
+test -s "$work/OSM-SOURCE.txt"
 {
   echo "Natural Earth release v5.1.2: $ne"
-  echo "OSM source: $url"
-  echo "OSM upstream MD5: $actual"
+  cat "$work/OSM-SOURCE.txt"
   sha256sum "$work/victoria.osm.pbf"
   osmium fileinfo "$work/victoria.osm.pbf"
   osmium --version

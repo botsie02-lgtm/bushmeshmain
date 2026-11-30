@@ -28,13 +28,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y osmium-tool fonts-dejavu-core
           python -m pip install Pillow==11.3.0 shapely==2.1.1 pyshp==2.3.1 osmium==4.1.1
-      - name: Generate and independently decode all raster tiles
-        run: bash tools/maps/build_australian_offline_maps.sh "$RUNNER_TEMP/map-sources" "$RUNNER_TEMP/map-output"
+      - name: Generate and decode national overview
+        run: bash tools/maps/build_australian_offline_maps.sh "$RUNNER_TEMP/map-sources" "$RUNNER_TEMP/map-output" national
+      - name: Retain actual national archive and preview even if optional source is unavailable
+        uses: actions/upload-artifact@v4
+        with:
+          name: australian-national-overview-${{ github.sha }}
+          path: ${{ runner.temp }}/map-output/australia*
+          if-no-files-found: error
+          retention-days: 14
+      - name: Generate and decode regional maps
+        run: bash tools/maps/build_australian_offline_maps.sh "$RUNNER_TEMP/map-sources" "$RUNNER_TEMP/map-output" regional
       - name: Upload exact build inputs and field-test regional archives
         uses: actions/upload-artifact@v4
         with:
           name: australian-map-archives-${{ github.sha }}
           path: ${{ runner.temp }}/map-output/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain exact regional source clips for reproducibility
+        uses: actions/upload-artifact@v4
+        with:
+          name: australian-regional-osm-source-clips-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/map-sources/melbourne.osm.pbf
+            ${{ runner.temp }}/map-sources/high-country.osm.pbf
+            ${{ runner.temp }}/map-sources/OSM-SOURCE.txt
           if-no-files-found: error
           retention-days: 14
   application:

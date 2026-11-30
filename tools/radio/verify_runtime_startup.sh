@@ -15,6 +15,12 @@ grep -qx 36 "$out/smoke-api.txt"
 case "$(adb get-serialno)" in emulator-*) ;; *) echo "CI emulator required" >&2; exit 2;; esac
 adb shell getprop ro.kernel.qemu | tr -d '\r' | grep -qx 1
 adb shell input keyevent 82
+if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ] && [ "$mode" != native ]; then
+  adb shell cmd connectivity airplane-mode enable
+  adb shell svc wifi disable
+  adb shell svc data disable
+  test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+fi
 adb install "$apk"
 adb install "$test_apk"
 adb logcat -G 16M || true
