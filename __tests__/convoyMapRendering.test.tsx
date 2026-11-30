@@ -1,6 +1,6 @@
 import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
-import {Image, Text} from 'react-native';
+import {Image, StyleSheet, Text, View, TouchableOpacity} from 'react-native';
 
 import {ConvoyMap, ConvoyMapTileSource} from '../src/maps/ConvoyMap';
 import {BushMeshMapPackCatalogEntry} from '../src/maps/mapPackCatalog';
@@ -263,4 +263,60 @@ describe('Wave 5 field positions are never convoy-member authority', () => {
     expect(JSON.stringify(tree.toJSON())).toContain('#64D6C0');
     await act(async () => tree.unmount());
   });
+});
+
+describe('operational full-screen map', () => {
+  it.each([{width: 320, height: 480}, {width: 412, height: 760}, {width: 760, height: 320}])(
+    'fills measured content area at %j with centred accessible floating controls',
+    async ({width, height}) => {
+      const onOpenRadio = jest.fn();
+      const onOpenConvoy = jest.fn();
+      const readTile = jest.fn(async () => 'file:///app/private/tiles/test.png');
+      let tree!: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        tree = TestRenderer.create(<ConvoyMap activeConvoyId="convoy-one"
+          authorisedMembers={[member]} selfFix={self} packCatalog={[readyPack()]}
+          tileSource={{isAvailable: () => true, readTile}} nowMs={now}
+          operationalControls={{onOpenRadio, onOpenConvoy}} />);
+      });
+      const view = (id: string) => tree.root.findAllByType(View).find(node => node.props.testID === id)!;
+      const button = (id: string) => tree.root.findAllByType(TouchableOpacity).find(node => node.props.testID === id)!;
+      const canvas = view('convoy-map-canvas');
+      expect(StyleSheet.flatten(canvas.props.style)).toMatchObject({flex: 1, borderWidth: 0});
+      await act(async () => {canvas.props.onLayout({nativeEvent: {layout: {width, height, x: 0, y: 0}}});});
+      expect(tree.root.findAllByType(View).some(node =>
+        StyleSheet.flatten(node.props.style)?.width === width &&
+        StyleSheet.flatten(node.props.style)?.height === height)).toBe(true);
+      const text = JSON.stringify(tree.toJSON());
+      expect(text).toContain('Lead');
+      expect(text).not.toContain('Offline convoy map');
+      expect(text).not.toContain('LOCAL MAP PACK');
+      expect(text).not.toContain('AUTHORISED MEMBERS');
+      expect(text).not.toContain('Vehicles');
+      expect(text).not.toContain('Convoy spread');
+      expect(text).not.toContain('Speed');
+      expect(readTile).toHaveBeenCalled();
+      const row = view('convoy-floating-controls');
+      expect(StyleSheet.flatten(row.props.style)).toMatchObject({
+        position: 'absolute', left: 0, right: 0, justifyContent: 'center', flexDirection: 'row',
+      });
+      expect(row.findAllByType(TouchableOpacity).map(node => node.props.testID)).toEqual([
+        'convoy-control-left', 'convoy-control-microphone', 'convoy-control-right',
+      ]);
+      const left = button('convoy-control-left');
+      const mic = button('convoy-control-microphone');
+      const right = button('convoy-control-right');
+      expect(StyleSheet.flatten(left.props.style).width).toBe(56);
+      expect(StyleSheet.flatten(right.props.style).width).toBe(56);
+      expect(StyleSheet.flatten(mic.props.style).width).toBe(68);
+      await act(async () => {left.props.onPress();});
+      expect(JSON.stringify(tree.toJSON())).toContain('VIEW PACK');
+      await act(async () => {left.props.onPress();});
+      expect(JSON.stringify(tree.toJSON())).not.toContain('VIEW PACK');
+      await act(async () => {mic.props.onPress(); right.props.onPress();});
+      expect(onOpenRadio).toHaveBeenCalledTimes(1);
+      expect(onOpenConvoy).toHaveBeenCalledTimes(1);
+      await act(async () => {tree.unmount();});
+    },
+  );
 });

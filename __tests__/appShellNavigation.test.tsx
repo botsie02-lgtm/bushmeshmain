@@ -246,6 +246,12 @@ test('Wave 4 secure enrolment host is visible but denies all live membership act
     renderer = ReactTestRenderer.create(<AppShell />);
   });
   await ReactTestRenderer.act(async () => { pressByLabel(renderer, 'Convoy'); });
+  const map = renderer.root.findByType(MapScreen);
+  expect(map.props.operationalControls).toBeDefined();
+  expect(map.props.authorisedMembers).toEqual([]);
+  expect(visibleText(renderer)).not.toContain('OFF-GRID VEHICLE NETWORK');
+  expect(renderedTabs(renderer)).toHaveLength(5);
+  await ReactTestRenderer.act(async () => {map.props.operationalControls.onOpenConvoy();});
   expect(visibleText(renderer)).toContain('Authenticated joining is disabled');
   await ReactTestRenderer.act(async () => {
     pressByLabel(renderer, 'View unavailable secure enrolment');
@@ -300,7 +306,9 @@ test('field pulse routes to existing five-tab destinations without ownership cha
     renderer.root.findByType(ConnectedFieldPulse).props.onOpen('convoy');
   });
   expect(renderedTabs(renderer)[2].props.accessibilityState.selected).toBe(true);
-  expect(visibleText(renderer)).toContain('Travel together. Stay informed.');
+  expect(renderer.root.findByType(MapScreen).props.operationalControls).toBeDefined();
+  expect(visibleText(renderer)).not.toContain('Travel together. Stay informed.');
+  expect(visibleText(renderer)).not.toContain('OFF-GRID VEHICLE NETWORK');
   expect(renderedTabs(renderer)).toHaveLength(5);
   await ReactTestRenderer.act(async () => {renderer.unmount();});
 });
@@ -398,4 +406,20 @@ test('direct composer voice setup dismisses keyboard and returns to same messeng
     expect(messenger.props.settingsVisible).toBe(false);
     expect(renderer.root.findAllByType(RadioMessagingSettingsScreen)).toHaveLength(0);
   }finally{if(renderer)await ReactTestRenderer.act(async()=>{renderer.unmount();});dismiss.mockRestore();}
+});
+
+test('Convoy map opens Radio and retains access to map packs and selection', async () => {
+  let renderer!: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(() => {renderer = ReactTestRenderer.create(<AppShell />);});
+  await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Convoy');});
+  const map = () => renderer.root.findByType(MapScreen);
+  await ReactTestRenderer.act(() => {map().props.operationalControls.onOpenConvoy();});
+  expect(visibleText(renderer)).toContain('Travel together. Stay informed.');
+  await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Back to map');});
+  await ReactTestRenderer.act(() => {map().props.operationalControls.onOpenRadio();});
+  expect(renderedTabs(renderer)[1].props.accessibilityState.selected).toBe(true);
+  await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Convoy');});
+  await ReactTestRenderer.act(() => {map().props.operationalControls.onManageMapPacks();});
+  expect(renderedTabs(renderer)[4].props.accessibilityState.selected).toBe(true);
+  await ReactTestRenderer.act(() => {renderer.unmount();});
 });

@@ -50,7 +50,7 @@ import {colors} from '../../theme/colors';
 
 export type MainTab = 'drive' | 'radio' | 'convoy' | 'contacts' | 'device';
 type DriveView = 'home' | 'dashboard' | 'map' | 'legacy';
-type ConvoyView = 'select' | 'tools' | 'enrolment';
+type ConvoyView = 'map' | 'select' | 'tools' | 'enrolment';
 type DeviceView = 'hub' | 'gps' | 'maps';
 
 /** Do not pass untrusted MeshCore contacts or legacy vehicle positions to
@@ -222,7 +222,7 @@ function LegacyNotice({kind}: {kind: 'map' | 'drive' | 'convoy'}): React.JSX.Ele
 export function AppShell(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<MainTab>('drive');
   const [driveView, setDriveView] = useState<DriveView>('home');
-  const [convoyView, setConvoyView] = useState<ConvoyView>('select');
+  const [convoyView, setConvoyView] = useState<ConvoyView>('map');
   const [deviceView, setDeviceView] = useState<DeviceView>('hub');
   const [gpsView, setGpsView] = useState<'controls' | 'preferences'>('controls');
   const [carrierProfile, setCarrierProfile] =
@@ -276,7 +276,7 @@ export function AppShell(): React.JSX.Element {
   }, [activeTab, radioSettingsOpen, closeMessagingSettings, backRadioSettings]);
 
   const openConvoy = () => {
-    setConvoyView('select');
+    setConvoyView('map');
     setActiveTab('convoy');
   };
 
@@ -312,7 +312,7 @@ export function AppShell(): React.JSX.Element {
             <Text style={styles.radioHeaderTitle}>{RADIO_SETTINGS_LABELS[radioPage]}</Text>
           </View>
         </View>
-      ) : null) : (
+      ) : null) : activeTab === 'convoy' && convoyView === 'map' ? null : (
       <View style={styles.header}>
         <View style={styles.headerTop}>
           <View>
@@ -453,12 +453,30 @@ export function AppShell(): React.JSX.Element {
         </View>}
 
         <ScreenMountGate active={activeTab === 'convoy'}>
-          {convoyView === 'select' ? (
-            <ConvoySelector
-              openTools={() => setConvoyView('tools')}
-              openEnrolment={() => setConvoyView('enrolment')}
-              openFieldSection={openFieldSection}
+          {convoyView === 'map' ? (
+            <MapScreen
+              activeConvoyId={activeConvoy?.convoyId ?? null}
+              authorisedMembers={NO_AUTHORISED_MAP_MEMBER_POSITIONS}
+              operationalControls={{
+                onOpenConvoy: () => setConvoyView('select'),
+                onOpenRadio: () => setActiveTab('radio'),
+                onManageMapPacks: () => {
+                  setDeviceView('maps');
+                  setActiveTab('device');
+                },
+              }}
             />
+          ) : convoyView === 'select' ? (
+            <View style={styles.screen}>
+              <View style={styles.subnav}>
+                <Action label="Back to map" onPress={() => setConvoyView('map')} secondary />
+              </View>
+              <ConvoySelector
+                openTools={() => setConvoyView('tools')}
+                openEnrolment={() => setConvoyView('enrolment')}
+                openFieldSection={openFieldSection}
+              />
+            </View>
           ) : convoyView === 'enrolment' ? (
             <View style={styles.screen}>
               <View style={styles.subnav}>

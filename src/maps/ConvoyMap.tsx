@@ -3,6 +3,7 @@ import {
   Image,
   LayoutChangeEvent,
   PanResponder,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -51,7 +52,15 @@ export type ConvoyMapTileSource = {
   }) => Promise<string | null>;
 };
 
+export type OperationalMapControls = {
+  onOpenConvoy: () => void;
+  onOpenRadio: () => void;
+  onManageMapPacks?: () => void;
+};
+
 export type ConvoyMapProps = {
+  /** Only the Convoy tab opts into the edge-to-edge presentation. */
+  operationalControls?: OperationalMapControls;
   /** Null means no active convoy: member coordinates are deliberately withheld. */
   activeConvoyId: string | null;
   /** The caller, not the map, must perform active-convoy membership authorisation. */
@@ -114,7 +123,9 @@ export function ConvoyMap({
   fieldChannelPositions = EMPTY_FIELD_POSITIONS,
   height = 350,
   nowMs,
+  operationalControls,
 }: ConvoyMapProps): React.JSX.Element {
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [clockMs, setClockMs] = useState(() => nowMs ?? Date.now());
   const [viewport, setViewport] = useState<ConvoyMapViewport>({width: 320, height});
   const [cameraMode, setCameraMode] = useState<ConvoyMapCameraMode>('follow-self');
@@ -327,8 +338,11 @@ export function ConvoyMap({
 
   const onLayout = (event: LayoutChangeEvent) => {
     const width = Math.round(event.nativeEvent.layout.width);
-    if (width > 0 && (width !== viewport.width || height !== viewport.height)) {
-      setViewport({width, height});
+    const measuredHeight = operationalControls
+      ? Math.round(event.nativeEvent.layout.height) : height;
+    if (width > 0 && measuredHeight > 0 &&
+        (width !== viewport.width || measuredHeight !== viewport.height)) {
+      setViewport({width, height: measuredHeight});
     }
   };
 
@@ -452,13 +466,7 @@ export function ConvoyMap({
     });
   }
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.topRow}>
-        <Text style={styles.title}>Offline convoy map</Text>
-        <Text style={styles.mapStatus}>{mapStatus}</Text>
-      </View>
-
+  const cameraControls = (
       <View style={styles.controls}>
         <MapButton label="FOLLOW" selected={cameraMode === 'follow-self'} onPress={() => {
           // Preserve a manually chosen pack centre when live GPS is absent.
@@ -498,8 +506,22 @@ export function ConvoyMap({
           />
         ) : null}
       </View>
-
-      <View style={[styles.canvas, {height}]} onLayout={onLayout} {...panResponder.panHandlers}>
+  );
+  return (
+    <View testID={operationalControls ? 'convoy-operational-map' : undefined}
+      style={operationalControls ? styles.operationalContainer : styles.container}>
+      {!operationalControls ? (
+        <>
+          <View style={styles.topRow}>
+            <Text style={styles.title}>Offline convoy map</Text>
+            <Text style={styles.mapStatus}>{mapStatus}</Text>
+          </View>
+          {cameraControls}
+        </>
+      ) : null}
+      <View testID="convoy-map-canvas"
+        style={[styles.canvas, operationalControls ? styles.operationalCanvas : {height}]}
+        onLayout={onLayout} {...panResponder.panHandlers}>
         {center ? (
           <View style={[styles.mapPlane, {width: viewport.width, height: viewport.height,
             transform: [{rotate: `${camera.rotationDegrees}deg`}]}]}>
@@ -525,13 +547,79 @@ export function ConvoyMap({
             <Text style={styles.emptyBody}>GPS is unavailable. A last-known fix or authorised convoy update will restore the view.</Text>
           </View>
         )}
-        <View pointerEvents="none" style={styles.bottomLegend}>
+        {!operationalControls ? <View pointerEvents="none" style={styles.bottomLegend}>
           <Text style={styles.legendText}>
             {loadedTiles}/{tileKeys.length} tiles loaded · {missingTiles} unavailable
           </Text>
-        </View>
+        </View> : null}
       </View>
 
+      {operationalControls ? (
+        <>
+          {mapStatus !== 'OFFLINE BASEMAP READY' ? (
+            <View pointerEvents="none" style={styles.operationalStatus}>
+              <Text style={styles.mapStatus}>{mapStatus}</Text>
+            </View>
+          ) : null}
+          {pack?.manifest.attribution ? (
+            <View pointerEvents="none" style={styles.operationalAttribution}>
+              <Text style={styles.attribution}>{pack.manifest.attribution}</Text>
+            </View>
+          ) : null}
+          {optionsOpen ? (
+            <ScrollView testID="convoy-map-options" style={styles.operationalOptions}
+              contentContainerStyle={styles.operationalOptionsContent}>
+              {cameraControls}
+              {packCatalog.length > 0 ? (
+                <View style={styles.controls}>
+                  {packCatalog.map(entry => (
+                    <MapButton key={entry.manifest.id}
+                      label={entry.manifest.name}
+                      selected={pack?.manifest.id === entry.manifest.id}
+                      onPress={() => setRequestedPackId(entry.manifest.id)} />
+                  ))}
+                  <MapButton label="AUTO" selected={requestedPackId === null}
+                    onPress={() => setRequestedPackId(null)} />
+                </View>
+              ) : null}
+              {operationalControls.onManageMapPacks ? (
+                <MapButton label="MANAGE OFFLINE MAP PACKS"
+                  onPress={operationalControls.onManageMapPacks} />
+              ) : null}
+              <Text style={styles.summaryText}>
+                {activeConvoyId === null ? 'NO ACTIVE CONVOY · OWN POSITION ONLY' :
+                  `${scene.memberCount} AUTHORISED MEMBERS · ${scene.missingMembers.length} WITHOUT POSITION`}
+              </Text>
+              {showFieldPositions ? (
+                <Text style={styles.warning}>Radio diagnostic observations are not authorised convoy members.</Text>
+              ) : null}
+            </ScrollView>
+          ) : null}
+          <View testID="convoy-floating-controls" pointerEvents="box-none" style={styles.floatingControls}>
+            <TouchableOpacity testID="convoy-control-left" accessibilityRole="button"
+              accessibilityLabel="Map options" accessibilityState={{expanded: optionsOpen}}
+              style={styles.floatingSideButton} onPress={() => setOptionsOpen(value => !value)}>
+              <Text style={styles.floatingIcon}>{optionsOpen ? '×' : '☷'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity testID="convoy-control-microphone" accessibilityRole="button"
+              accessibilityLabel="Open Radio for dictation"
+              accessibilityHint="Opens the existing Radio messenger. Does not start recording."
+              style={styles.floatingMicButton} onPress={operationalControls.onOpenRadio}>
+              <View pointerEvents="none" style={styles.micGlyph}>
+                <View style={styles.micCapsule} />
+                <View style={styles.micCradle} />
+                <View style={styles.micStem} />
+              </View>
+            </TouchableOpacity>
+            <TouchableOpacity testID="convoy-control-right" accessibilityRole="button"
+              accessibilityLabel="Convoy options" style={styles.floatingSideButton}
+              onPress={operationalControls.onOpenConvoy}>
+              <Text style={styles.floatingIcon}>◈</Text>
+            </TouchableOpacity>
+          </View>
+        </>
+      ) : (
+      <>
       {pack?.manifest.attribution ? (
         <Text style={styles.attribution}>{pack.manifest.attribution}</Text>
       ) : null}
@@ -587,11 +675,39 @@ export function ConvoyMap({
           Position unavailable: {scene.missingMembers.map(member => member.label).join(', ')}
         </Text>
       ) : null}
+      </>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  operationalContainer: {flex: 1, backgroundColor: '#101D23', position: 'relative'},
+  operationalCanvas: {flex: 1, borderRadius: 0, borderWidth: 0},
+  operationalStatus: {position: 'absolute', top: 8, alignSelf: 'center', maxWidth: '92%',
+    paddingVertical: 5, paddingHorizontal: 8, backgroundColor: 'rgba(16,29,35,0.88)', borderRadius: 6},
+  operationalAttribution: {position: 'absolute', bottom: 2, left: 5, right: 5,
+    alignItems: 'flex-start'},
+  operationalOptions: {position: 'absolute', bottom: 108, alignSelf: 'center',
+    width: '92%', maxWidth: 420, maxHeight: '55%', backgroundColor: colors.surface,
+    borderRadius: 14, borderWidth: 1, borderColor: colors.border},
+  operationalOptionsContent: {padding: 10, gap: 6},
+  floatingControls: {position: 'absolute', bottom: 30, left: 0, right: 0,
+    flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 16},
+  floatingSideButton: {width: 56, height: 56, borderRadius: 28,
+    backgroundColor: 'rgba(16,29,35,0.94)', borderWidth: 1, borderColor: colors.border,
+    justifyContent: 'center', alignItems: 'center', elevation: 4},
+  floatingMicButton: {width: 68, height: 68, borderRadius: 34,
+    backgroundColor: 'rgba(16,29,35,0.97)', borderWidth: 2, borderColor: colors.accent,
+    justifyContent: 'center', alignItems: 'center', elevation: 5},
+  floatingIcon: {fontSize: 26, fontWeight: '700', color: colors.textPrimary},
+  micGlyph: {width: 28, height: 34, alignItems: 'center'},
+  micCapsule: {position: 'absolute', top: 0, width: 12, height: 21, borderRadius: 6,
+    backgroundColor: colors.textPrimary},
+  micCradle: {position: 'absolute', top: 10, width: 22, height: 18,
+    borderWidth: 2, borderTopWidth: 0, borderBottomLeftRadius: 11,
+    borderBottomRightRadius: 11, borderColor: colors.textPrimary},
+  micStem: {position: 'absolute', bottom: 0, height: 7, width: 2, backgroundColor: colors.textPrimary},
   container: {backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 16, padding: 12, marginBottom: 14},
   topRow: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap'},
   title: {color: colors.textPrimary, fontSize: 17, fontWeight: '900'},

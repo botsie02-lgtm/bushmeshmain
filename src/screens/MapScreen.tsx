@@ -23,7 +23,7 @@ import {
   OperationalMarker,
   activeOperationalMarkers,
 } from '../convoy/operationalMarkers';
-import {ConvoyMap, ConvoyMapTileSource} from '../maps/ConvoyMap';
+import {ConvoyMap, ConvoyMapTileSource, OperationalMapControls} from '../maps/ConvoyMap';
 import {ConvoyMapMember, ConvoyMapOverlay} from '../maps/convoyMapModel';
 import {projectOfflinePolyline, projectOfflineTrack} from '../maps/offlineTrackProjection';
 import {projectFieldChannelPositions, type FieldChannelPosition} from '../maps/fieldChannelPositionAdapter';
@@ -79,6 +79,7 @@ function fieldTargetFromMarker(marker: OperationalMarker): FieldNavigationTarget
 }
 
 export type MapScreenProps = {
+  operationalControls?: OperationalMapControls;
   activeConvoyId?: string | null;
   authorisedMembers?: readonly ConvoyMapMember[];
   overlays?: readonly ConvoyMapOverlay[];
@@ -96,6 +97,7 @@ export function MapScreen({
   tileSource,
   onManageMapPacks,
   showChannelFieldTest = false,
+  operationalControls,
 }: MapScreenProps = {}): React.JSX.Element {
   const {
     vehicles,
@@ -184,6 +186,35 @@ export function MapScreen({
   const hasNavigationTarget =
     navigationTargetVehicleId !== null || navigationFieldTarget !== null;
 
+  const map = (
+    <ConvoyMap
+        activeConvoyId={activeConvoyId}
+        authorisedMembers={authorisedMembers}
+        selfFix={
+          latestFix
+            ? {
+                latitude: latestFix.latitude,
+                longitude: latestFix.longitude,
+                headingDegrees: latestFix.headingDegrees ?? null,
+                accuracyMeters: latestFix.accuracyMeters ?? null,
+                receivedAtMs: latestFix.timestampMs,
+              }
+            : localPosition
+              ? {...localPosition, headingDegrees: null, receivedAtMs: 0}
+              : null
+        }
+        packCatalog={packCatalog}
+        overlays={visibleOverlays}
+        fieldChannelPositions={fieldChannelPositions}
+        tileSource={tileSource}
+        operationalControls={operationalControls}
+      />
+  );
+
+  if (operationalControls) {
+    return map;
+  }
+
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <View style={styles.heroCard}>
@@ -213,27 +244,7 @@ export function MapScreen({
         </Text>
       </View>
 
-      <ConvoyMap
-        activeConvoyId={activeConvoyId}
-        authorisedMembers={authorisedMembers}
-        selfFix={
-          latestFix
-            ? {
-                latitude: latestFix.latitude,
-                longitude: latestFix.longitude,
-                headingDegrees: latestFix.headingDegrees ?? null,
-                accuracyMeters: latestFix.accuracyMeters ?? null,
-                receivedAtMs: latestFix.timestampMs,
-              }
-            : localPosition
-              ? {...localPosition, headingDegrees: null, receivedAtMs: 0}
-              : null
-        }
-        packCatalog={packCatalog}
-        overlays={visibleOverlays}
-        fieldChannelPositions={fieldChannelPositions}
-        tileSource={tileSource}
-      />
+      {map}
       {showChannelFieldTest ? <ConnectedChannelFieldLocation onPositions={setExplicitChannelMarkers} /> : null}
       {trail.displayCount > 0 ? (
         <Text style={styles.mapTrailHint}>
