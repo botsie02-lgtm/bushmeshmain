@@ -67,7 +67,7 @@ class BuiltInMapUiTest {
         val output = File(checkNotNull(context.getExternalFilesDir(null)), "builtin-map-first-launch.png")
         output.outputStream().use { assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
       } finally { screenshot.recycle() }
-      println("BUNDLED_MAP_OFFLINE_RENDERED bytes=" + archive.length() + " sha256=" + manifest.getString("sha256"))
+      android.util.Log.i("BushMeshBuiltInMapTest", "BUNDLED_MAP_OFFLINE_RENDERED bytes=" + archive.length() + " sha256=" + manifest.getString("sha256"))
     } finally {
       instrumentation.runOnMainSync { activity.finish() }
     }

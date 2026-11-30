@@ -28,7 +28,8 @@ adb logcat -c
 if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ] && [ "$mode" != native ]; then
   adb shell am instrument -w -r -e class com.bushmeshmain.radio.BuiltInMapUiTest "$runner" | tee "$out/smoke-BuiltInMapUiTest-first-launch.txt"
   grep -Eq 'OK \(1 test\)' "$out/smoke-BuiltInMapUiTest-first-launch.txt"
-  grep -Fq 'BUNDLED_MAP_OFFLINE_RENDERED' "$out/smoke-BuiltInMapUiTest-first-launch.txt"
+  adb logcat -d -s BushMeshBuiltInMapTest:I > "$out/smoke-built-in-map-proof.txt"
+  grep -Fq 'BUNDLED_MAP_OFFLINE_RENDERED' "$out/smoke-built-in-map-proof.txt"
   adb pull "/sdcard/Android/data/$pkg/files/builtin-map-first-launch.png" "$out/builtin-map-first-launch.png"
   test -s "$out/builtin-map-first-launch.png"
 fi

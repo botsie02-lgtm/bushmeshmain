@@ -10,7 +10,7 @@ This branch generates actual raster MBTiles from raw vector data. It never uses 
 | Melbourne and surrounds | 144.65,-38.12,145.48,-37.52 | 10–15 | 512 MiB |
 | Victorian High Country | 146.05,-37.55,147.65,-36.65 | 10–14 | 512 MiB |
 
-Natural Earth 1:10m is generalized overview geography, not a driving atlas. Regional detail is bounded by actual OSM coverage. No terrain, hillshade, contour lines, complete track coverage, routing, or road-access claims are made. Regional renderer uses named OSM road ways, waterways, settlements and mapped camp features; water polygon styling and road-label placement are preliminary. Representative previews require human review.
+At zooms 3–4, real global Natural Earth land/water provides viewport context; Australian detail is limited to the stated national bounds. Natural Earth 1:10m is generalized overview geography, not a driving atlas. Regional detail is bounded by actual OSM coverage. No terrain, hillshade, contour lines, complete track coverage, routing, or road-access claims are made. Regional renderer uses named OSM road ways, waterways, settlements and mapped camp features; water polygon styling and road-label placement are preliminary. Representative previews require human review.
 
 ## Source and licensing
 
