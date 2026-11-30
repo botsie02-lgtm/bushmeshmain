@@ -232,7 +232,8 @@ export function ConvoyMap({
     if (!pack || !center) return [];
     if (!builtIn) return planConvoyMapTiles(pack, center, displayZoom, viewport, camera.rotationDegrees);
     // Plan in display coordinates, including the overview beneath regional coverage.
-    const planner = {...builtIn, manifest: {...builtIn.manifest, maxZoom: maxDisplayZoom}};
+    const planner = {...builtIn, manifest: {...builtIn.manifest, maxZoom: maxDisplayZoom,
+      ...(displayZoom <= 4 ? {bounds: {west: -180, south: -85.05112878, east: 180, north: 85.05112878}} : {})}};
     const result = planConvoyMapTiles(planner, center, displayZoom, viewport, camera.rotationDegrees);
     const seen = new Set(result.map(tile => tile.renderKey));
     for (const region of readyPacks) {

@@ -24,6 +24,8 @@ from shapely.strtree import STRtree
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 LABEL = ImageFont.truetype(FONT, 11)
 SMALL = ImageFont.truetype(FONT, 9)
+WORLD_CONTEXT = (-180, -85.05112878, 180, 85.05112878)
+CAPITALS = {"Darwin", "Hobart", "Canberra", "Sydney", "Melbourne", "Brisbane", "Perth", "Adelaide"}
 CONFIG = {
     "australia": ("bushmesh-au-builtin-v1", "Australia overview", (110, -46, 155, -9), 3, 8, 80),
     "melbourne": ("bushmesh-melbourne-region-v1", "Melbourne and surrounds", (144.65, -38.12, 145.48, -37.52), 10, 15, 512),
@@ -33,7 +35,7 @@ NE_LAYERS = [
     ("10m_physical", "ne_10m_land", "land", 3),
     ("10m_physical", "ne_10m_lakes", "water", 4),
     ("10m_physical", "ne_10m_rivers_lake_centerlines", "river", 5),
-    ("10m_cultural", "ne_10m_admin_1_states_provinces_lines", "boundary", 4),
+    ("10m_cultural", "ne_10m_admin_1_states_provinces_lines", "boundary", 3),
     ("10m_cultural", "ne_10m_admin_1_states_provinces", "state", 4),
     ("10m_cultural", "ne_10m_roads", "major", 5),
     ("10m_cultural", "ne_10m_populated_places", "place", 3),
@@ -74,17 +76,18 @@ def load_natural_earth(root, bounds, overview):
     features = []
     clip = box(*bounds).buffer(2)
     for category, layer, kind, minimum in NE_LAYERS:
+        layer_clip = box(*WORLD_CONTEXT) if overview and kind in {"land", "water"} else clip
         reader = shapefile.Reader(str(root / category / layer), encoding="utf-8", encodingErrors="replace")
         for record in reader.iterShapeRecords():
             s = record.shape
             if s.shapeType == 0:
                 continue
-            if hasattr(s, "bbox") and not clip.intersects(box(*s.bbox)):
+            if hasattr(s, "bbox") and not layer_clip.intersects(box(*s.bbox)):
                 continue
             geometry = shape(s.__geo_interface__)
             if not geometry.is_valid:
                 geometry = shapely.make_valid(geometry)
-            geometry = geometry.intersection(clip)
+            geometry = geometry.intersection(layer_clip)
             attrs = {k.lower(): v for k, v in record.record.as_dict().items()}
             name = attrs.get("name") or attrs.get("nameascii") or ""
             rank = int(attrs.get("scalerank") or 0)
@@ -96,9 +99,9 @@ def load_natural_earth(root, bounds, overview):
                 name = name.upper()
             elif kind == "place":
                 population = int(attrs.get("pop_max") or 0)
-                zoom = 3 if population >= 500000 else 5 if population >= 50000 else 6 if population >= 5000 else 7
+                zoom = 3 if name in CAPITALS or population >= 500000 else 5 if population >= 50000 else 6 if population >= 5000 else 7
             elif kind == "major":
-                zoom = max(minimum, min(7, rank + 3))
+                zoom = 4 if rank <= 3 else 5 if rank <= 6 else 6
             add(features, geometry, kind, zoom, name if kind in {"place", "state"} else "", rank)
     # Each source must actually contribute Australian features.
     counts = Counter(f[1] for f in features)
@@ -165,13 +168,15 @@ def load_osm(path, bounds):
     return features
 
 
-def tiles(bounds, lo, hi):
+def tiles(bounds, lo, hi, overview=False):
     for z in range(lo, hi + 1):
         factor = 2 ** z
-        left, bottom = px(bounds[0], bounds[1])
-        right, top = px(bounds[2], bounds[3])
-        for x in range(int(left * factor // 256), int(right * factor // 256) + 1):
-            for y in range(int(top * factor // 256), int(bottom * factor // 256) + 1):
+        extent = WORLD_CONTEXT if overview and z <= 4 else bounds
+        left, bottom = px(extent[0], extent[1])
+        right, top = px(extent[2], extent[3])
+        clamp = lambda v: max(0, min(factor - 1, int(v * factor // 256)))
+        for x in range(clamp(left), clamp(right) + 1):
+            for y in range(clamp(top), clamp(bottom) + 1):
                 yield z, x, y
 
 
@@ -195,7 +200,7 @@ def paint(z, x, y, features, tree):
             if len(points) >= 2:
                 if kind == "road":
                     draw.line(points, fill="#bbbdb0", width=width + 1)
-                draw.line(points, fill=color, width=width)
+                draw.line(points, fill=color, width=1 if kind == "major" and z <= 4 else width)
         elif hasattr(g, "geoms"):
             for part in g.geoms:
                 geometry(part, kind)
@@ -211,11 +216,15 @@ def paint(z, x, y, features, tree):
             if not clipped.is_empty:
                 geometry(clipped, kind)
     occupied = []
-    for g, kind, name, priority in sorted(labels, key=lambda f: (f[1] == "street-label", f[3], f[2])):
+    for g, kind, name, priority in sorted(labels, key=lambda f: (f[2] not in CAPITALS, f[1] == "street-label", f[3], f[2])):
         a, b = xy([(g.x, g.y)])[0]
         if not 3 <= a < 253 or not 3 <= b < 253:
             continue
         font = SMALL if kind in {"street-label", "state"} else LABEL
+        if kind == "state" and z <= 5:
+            name = {"WESTERN AUSTRALIA": "WA", "SOUTH AUSTRALIA": "SA", "NORTHERN TERRITORY": "NT", "QUEENSLAND": "QLD", "NEW SOUTH WALES": "NSW", "VICTORIA": "VIC", "TASMANIA": "TAS"}.get(name, "")
+            if not name:
+                continue
         name = name[:42]
         text_width = draw.textlength(name, font=font)
         tx = min(max(2, a + 4), max(2, 254 - text_width))
@@ -262,7 +271,7 @@ def build(name, root, out, pbf):
                     minzoom=str(lo), maxzoom=str(hi), bounds=",".join(map(str, bounds)),
                     attribution=attribution)
         db.executemany("INSERT INTO metadata VALUES (?,?)", sorted(meta.items()))
-        for z, x, y in tiles(bounds, lo, hi):
+        for z, x, y in tiles(bounds, lo, hi, pbf is None):
             data = paint(z, x, y, features, tree)
             if not 0 < len(data) <= 1024 * 1024:
                 raise ValueError("Tile exceeds native safety limit")
@@ -287,6 +296,7 @@ def build(name, root, out, pbf):
                     source=dict(kind="import", displayName=archive.name), attribution=attribution)
     (out / f"{name}.manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     provenance = dict(manifest=manifest, tileCount=count,
+                      overviewContext="Natural Earth global land and water at z3–4" if pbf is None else None,
                       features=dict(Counter(f[1] for f in features)), generatorSha256=sha(Path(__file__)),
                       sourceFiles={str(p.relative_to(root)): sha(p) for p in sorted(root.rglob("*")) if p.is_file()},
                       osmClipSha256=sha(pbf) if pbf else None,
