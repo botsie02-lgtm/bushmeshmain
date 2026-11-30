@@ -10,8 +10,10 @@ export type DictationDestination = {
   isCurrent: () => boolean;
   draft: () => string;
   editDraft: (value: string) => void;
+  /** Optional finite Convoy turn only. Radio and setup retain explicit draft confirmation. */
+  autoSubmit?: {prepare: () => Promise<void>; submit: (text: string, finalGuard: () => boolean) => Promise<string>};
 };
-type Phase = 'idle' | 'permission' | 'starting' | 'listening' | 'processing' | 'review' | 'error';
+type Phase = 'idle' | 'permission' | 'starting' | 'listening' | 'processing' | 'review' | 'submitting' | 'error';
 type State = {phase: Phase; detail: string; level: number | null; transcript: string};
 type Turn = {
   id: string; destination: DictationDestination; phase: Phase; started: boolean;
@@ -22,8 +24,8 @@ let nextTurn = 0;
 const prefix = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 
 /** One explicit, finite, on-device recognition request. No transport or
- * command port. Android may end recognition early; only an explicit tick
- * can commit the final result. The draft is never changed by partials. */
+ * command port by default. Radio requires an explicit tick; Convoy supplies
+ * an explicitly scoped, verified auto-submit port. Partials never commit. */
 export function useDictation(destination: DictationDestination | undefined, visible: boolean, disabled = false) {
   const [state, setState] = useState<State>(idle);
   const turn = useRef<Turn | null>(null);
@@ -78,6 +80,7 @@ export function useDictation(destination: DictationDestination | undefined, visi
     let unsubscribeState: (() => void) | undefined;
     let unsubscribeLevel: (() => void) | undefined;
     try {
+      if (d.autoSubmit) {await d.autoSubmit.prepare(); if (!current(t)) return;}
       if (Platform.OS !== 'android' || !nativeSpeechRecognition.supportsHeldRecognition() ||
           !(await nativeSpeechRecognition.getStatus()).supported) {
         throw new Error('On-device recognition unavailable. Check speech-to-text setup.');
@@ -93,7 +96,7 @@ export function useDictation(destination: DictationDestination | undefined, visi
       }
       if (!current(t)) return;
       if (AppState.currentState !== 'active' || !live.current.visible) {
-        fail(t, 'Return to the conversation and tap the microphone again.');
+        fail(t, 'Return to the app and tap the microphone again.');
         return;
       }
       t.phase = 'starting';
@@ -118,15 +121,26 @@ export function useDictation(destination: DictationDestination | undefined, visi
       if (!current(t)) return;
       t.started = false;
       const text = result.text.trim();
-      if (!text) {fail(t, 'No speech recognised. Original draft retained.'); return;}
+      if (!text) {fail(t, d.autoSubmit ? 'No speech recognised. Nothing sent.' : 'No speech recognised. Original draft retained.'); return;}
       t.result = text;
-      if (t.confirmed) commit(t);
+      if (d.autoSubmit) {
+        // Claim the final result once; keep the turn alive through the guarded
+        // journal/readback operation so cancellation invalidates finalGuard.
+        t.phase = 'submitting';
+        setState({...idle, phase: 'submitting', detail: 'Submitting to radio…'});
+        const detail = await d.autoSubmit.submit(text, () => current(t) &&
+          live.current.visible && AppState.currentState === 'active' && t.phase === 'submitting');
+        if (turn.current === t) {
+          turn.current = null;
+          setState({...idle, detail});
+        }
+      } else if (t.confirmed) commit(t);
       else {
         t.phase = 'review';
         setState({...idle, phase: 'review', transcript: text, detail: 'Speech ready · tap ✓ to add'});
       }
     } catch (error) {
-      if (current(t)) fail(t, error instanceof Error ? error.message : 'Offline recognition failed. Original draft retained.');
+      if (current(t)) fail(t, error instanceof Error ? error.message : d.autoSubmit ? 'Offline recognition failed. Nothing sent.' : 'Offline recognition failed. Original draft retained.');
     } finally {
       unsubscribeState?.();
       unsubscribeLevel?.();
@@ -138,7 +152,7 @@ export function useDictation(destination: DictationDestination | undefined, visi
     if (!t || !current(t) || AppState.currentState !== 'active' || t.confirmed ||
         !['listening', 'processing', 'review'].includes(t.phase)) return;
     t.confirmed = true;
-    if (t.result) {commit(t); return;}
+    if (t.result) {if (!t.destination.autoSubmit) commit(t); return;}
     const needsStop = t.phase === 'listening';
     t.phase = 'processing';
     setState({...idle, phase: 'processing', detail: 'Processing speech…'});
@@ -148,7 +162,7 @@ export function useDictation(destination: DictationDestination | undefined, visi
         // its scoped result or failure is still the authoritative outcome.
         await nativeSpeechRecognition.finishHeld(t.id, false);
       } catch {
-        fail(t, 'Recognition could not finish. Original draft retained.');
+        fail(t, t.destination.autoSubmit ? 'Recognition could not finish. Nothing sent.' : 'Recognition could not finish. Original draft retained.');
       }
     }
   };

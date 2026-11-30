@@ -5,6 +5,7 @@ import {
   DevicePreferences,
   decodeDevicePreferences,
   encodeDevicePreferences,
+  decodeConvoyPreferences,
 } from './devicePreferenceCodec';
 
 type NativePreferencePort = {
@@ -38,6 +39,7 @@ export class DevicePreferencesStore {
   getSnapshot(): DevicePreferences {
     return {
       ...this.value,
+      ...(this.value.convoy ? {convoy: decodeConvoyPreferences(this.value.convoy)} : {}),
       previousVerified: this.value.previousVerified
         ? {...this.value.previousVerified,
           profile: {...this.value.previousVerified.profile}} : null,
