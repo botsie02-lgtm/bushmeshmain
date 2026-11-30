@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Image,
+  BackHandler,
   LayoutChangeEvent,
   PanResponder,
   ScrollView,
@@ -55,10 +56,31 @@ export type ConvoyMapTileSource = {
   }) => Promise<string | null>;
 };
 
+export type ConvoySettingsPage = 'hub' | 'display' | 'offline' | 'radio' | 'gps' | 'convoy' | 'speech';
+export type ConvoyMapMicrophone = {
+  label: string;
+  phase: string;
+  detail: string;
+  level: number | null;
+  active: boolean;
+  needsDestination: boolean;
+  onPress: () => void;
+  onCancel: () => void;
+};
 export type OperationalMapControls = {
   onOpenConvoy: () => void;
-  onOpenRadio: () => void;
+  /** Legacy preview/test-only port. Production Convoy supplies microphone. */
+  onOpenRadio?: () => void;
   onManageMapPacks?: () => void;
+  integratedMicrophone?: boolean;
+  microphone?: ConvoyMapMicrophone;
+  settingsPanels?: Partial<Record<ConvoySettingsPage, React.ReactNode>>;
+  onSettingsPageChange?: (page: ConvoySettingsPage | null) => void;
+  settingsPage?: ConvoySettingsPage | null;
+  preferredMapId?: string | null;
+  onMapPreference?: (id: string | null) => void;
+  preferredOrientation?: ConvoyMapOrientation;
+  onOrientationPreference?: (orientation: ConvoyMapOrientation) => void;
 };
 
 export type ConvoyMapProps = {
@@ -136,8 +158,31 @@ export function ConvoyMap({
   const [clockMs, setClockMs] = useState(() => nowMs ?? Date.now());
   const [viewport, setViewport] = useState<ConvoyMapViewport>({width: 320, height});
   const [cameraMode, setCameraMode] = useState<ConvoyMapCameraMode>('follow-self');
-  const [orientation, setOrientation] = useState<ConvoyMapOrientation>('north-up');
-  const [requestedPackId, setRequestedPackId] = useState<string | null>(null);
+  const [orientation, setOrientation] = useState<ConvoyMapOrientation>(operationalControls?.preferredOrientation ?? 'north-up');
+  const [requestedPackId, setRequestedPackId] = useState<string | null>(operationalControls?.preferredMapId ?? null);
+  const settingsPage = operationalControls?.settingsPage ?? null;
+  const onSettingsPageChange = operationalControls?.onSettingsPageChange;
+  const microphone = operationalControls?.microphone;
+  const [cameraNotice, setCameraNotice] = useState('');
+  useEffect(() => {
+    if (operationalControls?.preferredOrientation) setOrientation(operationalControls.preferredOrientation);
+  }, [operationalControls?.preferredOrientation]);
+  useEffect(() => {
+    if (operationalControls?.preferredMapId !== undefined) setRequestedPackId(operationalControls.preferredMapId);
+  }, [operationalControls?.preferredMapId]);
+  useEffect(() => {
+    if (!settingsPage && !optionsOpen) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (settingsPage) onSettingsPageChange?.(settingsPage === 'hub' ? null : 'hub');
+      else setOptionsOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [settingsPage, optionsOpen, onSettingsPageChange]);
+  const changeSettings = (page: ConvoySettingsPage | null) => {
+    setOptionsOpen(false);
+    onSettingsPageChange?.(page);
+  };
   const [showFieldPositions, setShowFieldPositions] = useState(false);
   const [zoom, setZoom] = useState(operationalControls && !selfFix ? 3 : 13);
   const [manualCenter, setManualCenter] = useState<MapCoordinate | null>(null);
@@ -551,6 +596,27 @@ export function ConvoyMap({
     });
   }
 
+  const choosePack = (id: string | null) => {
+    setRequestedPackId(id);
+    operationalControls?.onMapPreference?.(id);
+    const chosen = readyPacks.find(entry => entry.manifest.id === id);
+    if (chosen) {
+      setManualCenter(mapPackBoundsCenter(chosen.manifest));
+      setCameraMode('free');
+      setZoom(chosen === builtIn ? 3 : Math.min(chosen.manifest.maxZoom, 13));
+    }
+    if (microphone) setOptionsOpen(false);
+  };
+  const recenter = () => {
+    if (!scene.self || scene.self.lastKnown) {
+      setCameraNotice('No fresh GPS fix. Map position retained.');
+      return;
+    }
+    setCameraNotice('');
+    setManualCenter(null);
+    setCameraMode('follow-self');
+    if (displayZoom < 9) setZoom(Math.min(13, maxDisplayZoom));
+  };
   const cameraControls = (
       <View style={styles.controls}>
         <MapButton label="FOLLOW" selected={cameraMode === 'follow-self'} onPress={() => {
@@ -561,6 +627,10 @@ export function ConvoyMap({
           }
           setCameraMode('follow-self');
         }} />
+        {microphone ? <MapButton label="FREE BROWSING" selected={cameraMode === 'free'} onPress={() => {
+          if (center) setManualCenter(center);
+          setCameraMode('free');
+        }} /> : null}
         <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => setCameraMode('frame-convoy')} />
         {pack ? (
           <MapButton label="VIEW PACK" onPress={() => {
@@ -570,7 +640,11 @@ export function ConvoyMap({
           }} />
         ) : null}
         <MapButton label={orientation === 'north-up' ? 'NORTH ↑' : 'HEADING ↑'}
-          onPress={() => setOrientation(value => value === 'north-up' ? 'heading-up' : 'north-up')} />
+          onPress={() => {
+            const next = orientation === 'north-up' ? 'heading-up' : 'north-up';
+            setOrientation(next);
+            operationalControls?.onOrientationPreference?.(next);
+          }} />
         <MapButton label="−" onPress={() => {
           if (cameraMode === 'frame-convoy' && center) {
             setManualCenter(center); setCameraMode('free');
@@ -645,6 +719,18 @@ export function ConvoyMap({
 
       {operationalControls ? (
         <>
+          {microphone ? <View style={styles.topActions} pointerEvents="box-none">
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Convoy settings" testID="convoy-settings"
+              style={styles.topAction} onPress={() => changeSettings('hub')}>
+              <Text style={styles.floatingIcon}>⚙</Text>
+            </TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Recenter on GPS" testID="convoy-recenter"
+              accessibilityHint="Follows your fresh GPS fix when available; does not start GPS."
+              style={styles.topAction} onPress={recenter}>
+              <Text style={styles.floatingIcon}>⌖</Text>
+            </TouchableOpacity>
+          </View> : null}
+          {!!cameraNotice && microphone ? <View pointerEvents="none" style={styles.cameraNotice}><Text style={styles.mapStatus}>{cameraNotice}</Text></View> : null}
           {mapStatus !== 'OFFLINE BASEMAP READY' || (builtIn && displayZoom > builtIn.manifest.maxZoom) ? (
             <View pointerEvents="none" style={styles.operationalStatus}>
               <Text style={styles.mapStatus}>{mapStatus}{builtIn && displayZoom > builtIn.manifest.maxZoom ? ' · Overview enlarged where detail unavailable' : ''}</Text>
@@ -661,20 +747,18 @@ export function ConvoyMap({
               {cameraControls}
               {packCatalog.length > 0 ? (
                 <View style={styles.controls}>
-                  {packCatalog.map(entry => (
+                  {(microphone ? readyPacks : packCatalog).map(entry => (
                     <MapButton key={entry.manifest.id}
                       label={entry.manifest.name}
-                      selected={pack?.manifest.id === entry.manifest.id}
-                      onPress={() => {setRequestedPackId(entry.manifest.id); setManualCenter(mapPackBoundsCenter(entry.manifest)); setCameraMode('free'); setZoom(entry.manifest.id === BUILTIN_AUSTRALIA_ID ? 3 : Math.min(entry.manifest.maxZoom, 13));}} />
+                      selected={requestedPackId === entry.manifest.id}
+                      onPress={() => choosePack(entry.manifest.id)} />
                   ))}
                   <MapButton label="AUTO" selected={requestedPackId === null}
-                    onPress={() => setRequestedPackId(null)} />
+                    onPress={() => choosePack(null)} />
                 </View>
               ) : null}
-              {operationalControls.onManageMapPacks ? (
-                <MapButton label="MANAGE OFFLINE MAP PACKS"
-                  onPress={operationalControls.onManageMapPacks} />
-              ) : null}
+              {microphone ? <MapButton label="MANAGE OFFLINE MAP PACKS" onPress={() => changeSettings('offline')} /> :
+                operationalControls.onManageMapPacks ? <MapButton label="MANAGE OFFLINE MAP PACKS" onPress={operationalControls.onManageMapPacks} /> : null}
               <Text style={styles.summaryText}>
                 {activeConvoyId === null ? 'NO ACTIVE CONVOY · OWN POSITION ONLY' :
                   `${scene.memberCount} AUTHORISED MEMBERS · ${scene.missingMembers.length} WITHOUT POSITION`}
@@ -691,9 +775,16 @@ export function ConvoyMap({
               <Text style={styles.floatingIcon}>{optionsOpen ? '×' : '☷'}</Text>
             </TouchableOpacity>
             <TouchableOpacity testID="convoy-control-microphone" accessibilityRole="button"
-              accessibilityLabel="Open Radio for dictation"
-              accessibilityHint="Opens the existing Radio messenger. Does not start recording."
-              style={styles.floatingMicButton} onPress={operationalControls.onOpenRadio}>
+              accessibilityLabel={microphone ? 'Convoy microphone' : 'Open Radio for dictation'}
+              accessibilityHint={microphone ? (microphone.active ? 'Tap again to finish listening early.' : 'Tap to dictate and automatically submit final recognised speech to the selected Radio conversation.') : 'Opens the existing Radio messenger. Does not start recording.'}
+              accessibilityState={microphone ? {selected: microphone.phase === 'listening', disabled: microphone.phase === 'submitting'} : undefined}
+              disabled={microphone?.phase === 'submitting'}
+              style={[styles.floatingMicButton, microphone?.phase === 'listening' && styles.micListening]}
+              onPress={() => {
+                if (microphone?.needsDestination) changeSettings('radio');
+                else if (microphone) {setOptionsOpen(false); microphone.onPress();}
+                else operationalControls.onOpenRadio?.();
+              }}>
               <View pointerEvents="none" style={styles.micGlyph}>
                 <View style={styles.micCapsule} />
                 <View style={styles.micCradle} />
@@ -706,6 +797,57 @@ export function ConvoyMap({
               <Text style={styles.floatingIcon}>◈</Text>
             </TouchableOpacity>
           </View>
+          {microphone ? (
+            <View style={styles.micCaption} pointerEvents="box-none">
+              <Text style={styles.micDestination} numberOfLines={2} accessibilityLabel={'Microphone destination: ' + microphone.label}>{microphone.label}</Text>
+              {microphone.phase === 'listening' ? <View style={styles.micMeter} accessibilityLabel={microphone.level === null ? 'Audio level unavailable' : 'Live microphone activity'}>
+                {[0.35, 0.6, 0.85, 1, 0.85, 0.6, 0.35].map((weight, i) => <View key={i} style={[styles.micBar, {height: 4 + 16 * weight * (microphone.level ?? 0)}]} />)}
+              </View> : null}
+              {!!microphone.detail && <Text style={styles.micDetail} accessibilityLiveRegion="polite">{microphone.detail}</Text>}
+              {microphone.active && microphone.phase !== 'submitting' ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Cancel Convoy dictation" onPress={microphone.onCancel} style={styles.micCancel}>
+                <Text style={styles.settingsLabel}>× Cancel</Text>
+              </TouchableOpacity> : null}
+            </View>
+          ) : null}
+          {settingsPage && microphone ? (
+            <View style={styles.settingsSurface} testID="convoy-settings-panel" accessibilityViewIsModal>
+              <View style={styles.settingsHeader}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={settingsPage === 'hub' ? 'Close Convoy settings' : 'Back to Convoy settings'}
+                  onPress={() => changeSettings(settingsPage === 'hub' ? null : 'hub')} style={styles.settingsBack}>
+                  <Text style={styles.settingsLabel}>{settingsPage === 'hub' ? '× Close' : '‹ Back'}</Text>
+                </TouchableOpacity>
+                <Text style={styles.settingsTitle}>{settingsPage === 'hub' ? 'Convoy settings' : ({
+                  display: 'Map & display', offline: 'Offline maps', radio: 'Radio & microphone',
+                  gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Speech-to-text setup',
+                } as const)[settingsPage]}</Text>
+              </View>
+              <ScrollView style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+                {settingsPage === 'hub' ? ([
+                  ['display', 'Map & display', (requestedPackId ? 'Manual map' : 'Automatic maps') + ' · ' + orientation],
+                  ['offline', 'Offline maps', readyPacks.length + ' verified local maps'],
+                  ['radio', 'Radio & microphone', microphone.label],
+                  ['gps', 'GPS & tracking', scene.self && !scene.self.lastKnown ? 'Fresh position available' : 'No fresh GPS fix'],
+                  ['convoy', 'Convoy management', activeConvoyId ? 'Active convoy selected' : 'No active convoy'],
+                ] as const).map(([page, label, detail]) => <TouchableOpacity key={page} accessibilityRole="button" accessibilityLabel={label}
+                  style={styles.settingsRow} onPress={() => changeSettings(page)}>
+                  <Text style={styles.settingsLabel}>{label} ›</Text><Text style={styles.settingsDetail}>{detail}</Text>
+                </TouchableOpacity>) : null}
+                {settingsPage === 'display' ? <>
+                  <Text style={styles.settingsDetail}>Choose automatic regional coverage or view an installed map. Heading-up uses a valid fresh heading only.</Text>
+                  {cameraControls}
+                  <MapButton label="AUTO" selected={requestedPackId === null} onPress={() => choosePack(null)} />
+                  {readyPacks.map(entry => <MapButton key={entry.manifest.id} label={entry.manifest.name} selected={requestedPackId === entry.manifest.id}
+                    onPress={() => choosePack(entry.manifest.id)} />)}
+                  <MapButton label="RECENTER ON GPS" onPress={recenter} />
+                  {!!cameraNotice && <Text style={styles.settingsDetail}>{cameraNotice}</Text>}
+                  <MapButton label="RETURN TO MAP" onPress={() => changeSettings(null)} />
+                </> : null}
+                {settingsPage === 'radio' ? <MapButton label="SPEECH-TO-TEXT SETUP" onPress={() => changeSettings('speech')} /> : null}
+                {settingsPage === 'convoy' ? <MapButton label="OPEN CONVOY SELECTION" onPress={operationalControls.onOpenConvoy} /> : null}
+                {operationalControls.settingsPanels?.[settingsPage]}
+              </ScrollView>
+            </View>
+          ) : null}
         </>
       ) : (
       <>
@@ -772,12 +914,31 @@ export function ConvoyMap({
 
 const styles = StyleSheet.create({
   operationalContainer: {flex: 1, backgroundColor: '#101D23', position: 'relative'},
+  topActions: {position: 'absolute', top: 8, right: 8, gap: 8},
+  topAction: {width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', alignItems: 'center'},
+  cameraNotice: {position: 'absolute', top: 42, left: 8, right: 66, padding: 6, backgroundColor: colors.surface, borderRadius: 6},
+  micListening: {backgroundColor: '#26734b', borderColor: '#aaffb7'},
+  micCaption: {position: 'absolute', bottom: 104, left: '12%', right: '12%', alignItems: 'center', gap: 3},
+  micDestination: {color: colors.textPrimary, backgroundColor: colors.surface, borderRadius: 7, fontSize: 12, fontWeight: '700', textAlign: 'center', paddingHorizontal: 8, paddingVertical: 4},
+  micDetail: {color: colors.textPrimary, backgroundColor: colors.surface, borderRadius: 7, fontSize: 12, textAlign: 'center', padding: 6},
+  micMeter: {height: 22, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.surface, borderRadius: 6, paddingHorizontal: 8},
+  micBar: {width: 4, borderRadius: 2, backgroundColor: colors.accent},
+  micCancel: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.surface},
+  settingsSurface: {position: 'absolute', top: 6, left: 6, right: 6, bottom: 6, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, elevation: 12},
+  settingsHeader: {flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, borderBottomWidth: 1, borderColor: colors.border},
+  settingsBack: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 8},
+  settingsTitle: {color: colors.textPrimary, flex: 1, fontSize: 19, fontWeight: '800'},
+  settingsScroll: {flex: 1},
+  settingsBody: {padding: 12, gap: 12},
+  settingsRow: {borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 14, minHeight: 64, gap: 4},
+  settingsLabel: {color: colors.textPrimary, fontSize: 15, fontWeight: '700'},
+  settingsDetail: {color: colors.textSecondary, fontSize: 13},
   operationalCanvas: {flex: 1, borderRadius: 0, borderWidth: 0},
   operationalStatus: {position: 'absolute', top: 8, alignSelf: 'center', maxWidth: '92%',
     paddingVertical: 5, paddingHorizontal: 8, backgroundColor: 'rgba(16,29,35,0.88)', borderRadius: 6},
   operationalAttribution: {position: 'absolute', bottom: 2, left: 5, right: 5,
     alignItems: 'flex-start'},
-  operationalOptions: {position: 'absolute', bottom: 108, alignSelf: 'center',
+  operationalOptions: {position: 'absolute', bottom: 148, alignSelf: 'center',
     width: '92%', maxWidth: 420, maxHeight: '55%', backgroundColor: colors.surface,
     borderRadius: 14, borderWidth: 1, borderColor: colors.border},
   operationalOptionsContent: {padding: 10, gap: 6},
@@ -804,9 +965,9 @@ const styles = StyleSheet.create({
   controls: {flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginVertical: 10},
   button: {borderWidth: 1, borderColor: colors.border,
     backgroundColor: colors.surfaceSoft, paddingHorizontal: 10,
-    paddingVertical: 9, minHeight: 36, justifyContent: 'center', borderRadius: 9},
+    paddingVertical: 9, minHeight: 48, justifyContent: 'center', borderRadius: 9},
   selectedButton: {backgroundColor: colors.accent, borderColor: colors.accent},
-  buttonText: {color: colors.textSecondary, fontSize: 9, fontWeight: '900'},
+  buttonText: {color: colors.textSecondary, fontSize: 12, fontWeight: '900'},
   selectedText: {color: colors.background},
   canvas: {position: 'relative', overflow: 'hidden', borderRadius: 10, backgroundColor: '#101D23', borderColor: colors.border, borderWidth: 1},
   mapPlane: {position: 'absolute', left: 0, top: 0},

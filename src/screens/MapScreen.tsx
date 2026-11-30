@@ -24,6 +24,7 @@ import {
   activeOperationalMarkers,
 } from '../convoy/operationalMarkers';
 import {ConvoyMap, ConvoyMapTileSource, OperationalMapControls} from '../maps/ConvoyMap';
+import {ConvoyOperationalMap} from '../convoy/ConvoyOperationalMap';
 import {ConvoyMapMember, ConvoyMapOverlay} from '../maps/convoyMapModel';
 import {projectOfflinePolyline, projectOfflineTrack} from '../maps/offlineTrackProjection';
 import {projectFieldChannelPositions, type FieldChannelPosition} from '../maps/fieldChannelPositionAdapter';
@@ -218,7 +219,7 @@ export function MapScreen({
   );
 
   if (operationalControls) {
-    return map;
+    return operationalControls.integratedMicrophone ? <ConvoyOperationalMap map={map} /> : map;
   }
 
   return (

@@ -1,0 +1,210 @@
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {AppState, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {ConvoyMapProps, ConvoySettingsPage} from '../maps/ConvoyMap';
+import {devicePreferences} from '../device/devicePreferences';
+import {DEFAULT_CONVOY_PREFERENCES, ConvoyPreferences, ConvoyMicrophoneBinding} from '../device/devicePreferenceCodec';
+import {useChatManagement} from '../radio/chatManagement/useChatManagement';
+import {ChatConfiguration, chatPreferenceStore} from '../radio/chatManagement/chatPreferences';
+import {useRadioConnection} from '../state/RadioConnectionContext';
+import {useBushMesh} from '../state/BushMeshContext';
+import {useDictation, DictationDestination} from '../speech/VoiceComposerControls';
+import {VoiceReadinessPanel} from '../speech/VoiceReadinessPanel';
+import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
+import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
+import {colors} from '../theme/colors';
+import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
+
+let submissionSequence = 0;
+const submissionPrefix = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+
+function Choice({label, detail, selected, onPress, disabled = false}: {label: string; detail?: string; selected?: boolean; onPress: () => void; disabled?: boolean}) {
+  return <TouchableOpacity accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected, disabled}}
+    disabled={disabled} onPress={onPress} style={[styles.choice, selected && styles.selected]}>
+    <Text style={styles.label}>{label}</Text>{detail ? <Text style={styles.detail}>{detail}</Text> : null}
+  </TouchableOpacity>;
+}
+
+/** Operational Convoy UI only. Uses the same radio catalogue, owning service,
+ * encrypted journal and finite native dictation as Radio; no background listener. */
+export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapProps>}) {
+  const management = useChatManagement();
+  const radio = useRadioConnection();
+  const history = useBushMesh();
+  const [prefs, setPrefs] = useState<ConvoyPreferences>(DEFAULT_CONVOY_PREFERENCES);
+  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [page, setPage] = useState<ConvoySettingsPage | null>(null);
+  const [brief, setBrief] = useState(true);
+  const alive = useRef(true);
+  const savingRef = useRef(false);
+  const selectedRef = useRef<ConvoyMicrophoneBinding | null>(null);
+  const prefsRef = useRef(prefs);
+  useEffect(() => {
+    alive.current = true;
+    devicePreferences.initialize().then(() => {
+      if (!alive.current) return;
+      const next = devicePreferences.getSnapshot().convoy ?? DEFAULT_CONVOY_PREFERENCES;
+      prefsRef.current = next;
+      selectedRef.current = next.microphone;
+      setPrefs(next);
+      setError(devicePreferences.getError() ?? '');
+      setLoaded(devicePreferences.isSupported() && !devicePreferences.getError());
+    });
+    return () => {alive.current = false; selectedRef.current = null;};
+  }, []);
+  const persist = async (patch: Partial<ConvoyPreferences>) => {
+    if (!loaded || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setError('');
+    const next = {...prefsRef.current, ...patch};
+    // Invalidate old selection immediately; admit a replacement only after
+    // protected persistence reports successful completion.
+    if ('microphone' in patch) selectedRef.current = null;
+    try {
+      await devicePreferences.update({convoy: next});
+      if (devicePreferences.getError()) throw new Error('Convoy preferences could not be saved.');
+      if (!alive.current) return;
+      prefsRef.current = next;
+      selectedRef.current = next.microphone;
+      setPrefs(next);
+    } catch {
+      if (!alive.current) return;
+      setError('Convoy preferences could not be saved. Microphone selection is not ready.');
+      setLoaded(false);
+    } finally {
+      savingRef.current = false;
+      if (alive.current) setSaving(false);
+    }
+  };
+
+  // Only enumerate a real connected radio when the user opens the destination
+  // page, or when a previously configured microphone needs revalidation.
+  const attempted = useRef('');
+  const {radio: radioId, sessionEpoch: epoch, busy, radioBusy, refresh} = management;
+  useEffect(() => {
+    if (!radioId) {attempted.current = ''; return;}
+    if ((!prefs.microphone && page !== 'radio') || !loaded || busy || radioBusy) return;
+    const key = JSON.stringify([radioId, epoch]);
+    if (attempted.current === key) return;
+    attempted.current = key;
+    refresh().catch(() => undefined);
+  }, [radioId, epoch, busy, radioBusy, refresh, prefs.microphone, page, loaded]);
+
+  const binding = prefs.microphone;
+  const chat = management.ready && radioId === binding?.radioId ? resolveMicrophoneChat(binding, management.chats, management.preferences) : null;
+  const live = useRef({radio, history, chat, binding, loaded, page, epoch});
+  live.current = {radio, history, chat, binding, loaded, page, epoch};
+  const destination: DictationDestination | undefined = binding && chat && loaded ? (() => {
+    const captured = {...binding};
+    const capturedChat = {...chat};
+    const capturedEpoch = epoch;
+    const current = () => {
+      const state = live.current;
+      return alive.current && state.loaded && !savingRef.current && state.page === null &&
+        bindingMatches(captured, selectedRef.current) && bindingMatches(captured, state.binding) &&
+        state.chat?.id === capturedChat.id && state.radio.getChatRadio() === captured.radioId &&
+        state.radio.getChatSessionEpoch() === capturedEpoch && state.history.connectionStatus === 'Connected' &&
+        state.history.canSendChannelMessage;
+    };
+    const prepare = async () => {
+      const h = live.current.history;
+      if (!current() || !h.messageHistoryAvailable || h.messagePersistenceStatus !== 'ready' ||
+          unresolvedVoiceSubmission(h.channelMessages, bindingScope(captured))) {
+        throw new Error('Radio or encrypted history is unavailable, or a previous submission is unresolved. Nothing sent.');
+      }
+      if (!bindingMatches(captured, bindingFor(capturedChat, await chatPreferenceStore.load())) || !current()) {
+        throw new Error('Microphone destination changed. Select it again.');
+      }
+      await live.current.radio.verifyChatConfiguration(capturedChat);
+      if (!current()) throw new Error('Radio or destination changed. Nothing sent.');
+    };
+    return {key: JSON.stringify([bindingScope(captured), capturedEpoch]), isCurrent: current,
+      // Convoy never reads or modifies a Radio draft.
+      draft: () => '', editDraft: () => undefined,
+      autoSubmit: {prepare, submit: (text, guard) => {
+        const state = live.current;
+        return submitConvoyVoice({
+          sendVerifiedChat: state.radio.sendVerifiedChat,
+          loadPreferences: () => chatPreferenceStore.load(),
+          addDurableChannelMessage: state.history.addDurableChannelMessage,
+          finishDurableSubmission: state.history.finishDurableSubmission,
+        }, captured, capturedChat, text, 'convoy-voice-' + submissionPrefix + '-' + ++submissionSequence,
+        () => current() && guard() && AppState.currentState === 'active');
+      }}};
+  })() : undefined;
+  const dictation = useDictation(destination, page === null, !loaded);
+  const cancelRef = useRef(dictation.cancel);
+  cancelRef.current = dictation.cancel;
+  const changePage = useCallback((next: ConvoySettingsPage | null) => {
+    if (next) cancelRef.current();
+    // Synchronous guard invalidation before React renders the new settings page.
+    live.current.page = next;
+    setPage(next);
+  }, []);
+  useEffect(() => {
+    setBrief(true);
+    if (dictation.state.phase !== 'idle' || !dictation.state.detail) return;
+    const timer = setTimeout(() => setBrief(false), 5000);
+    return () => clearTimeout(timer);
+  }, [dictation.state.phase, dictation.state.detail]);
+  const label = !binding ? 'Choose microphone chat' :
+    (chat ? management.preferences[chat.id]?.displayName || chat.name : binding.channelName) + (!chat ? ' · unavailable' : '');
+  const detail = dictation.state.detail && brief ? dictation.state.detail :
+    !loaded ? 'Protected settings unavailable' : binding && !chat ? 'Connect / refresh or select a chat' : '';
+  const microphone = {
+    label, detail, phase: dictation.state.phase, level: dictation.state.level, active: dictation.active,
+    needsDestination: !binding || !chat,
+    onPress: () => {
+      if (dictation.state.phase === 'listening') {dictation.confirm().catch(() => undefined); return;}
+      if (dictation.active) return;
+      dictation.start().catch(() => undefined);
+    },
+    onCancel: dictation.cancel,
+  };
+  const select = (candidate: ChatConfiguration) => {
+    const next = bindingFor(candidate, management.preferences);
+    if (!next || !management.ready || radio.getChatRadio() !== next.radioId ||
+        radio.getChatSessionEpoch() !== epoch || management.busy || management.radioBusy) return;
+    dictation.cancel();
+    persist({microphone: next}).catch(() => undefined);
+  };
+  const radioPanel = <View style={styles.panel}>
+    <Text style={styles.label}>Microphone destination</Text>
+    <Text style={styles.detail}>Tap the map microphone to listen offline. Silence or a second tap finishes the turn and submits final recognised speech automatically. Cancel before submission. Radio acceptance does not mean peer delivery.</Text>
+    <Text style={styles.detail}>Only an explicitly selected, verified Radio chat can receive your message. This does not grant convoy membership. Your Radio drafts are unchanged.</Text>
+    <Text style={styles.label}>{label}</Text>
+    {!!error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{error}</Text>}
+    <Choice label="Refresh verified conversations" disabled={!radioId || busy || radioBusy} onPress={() => {refresh().catch(() => undefined);}} />
+    {!!management.error && <Text style={styles.detail}>{management.error}</Text>}
+    {!radioId ? <Text style={styles.detail}>Connect your radio in the existing Radio connection settings, then return here.</Text> : null}
+    {management.ready ? management.chats.flatMap(candidate => {
+      const next = bindingFor(candidate, management.preferences);
+      return next ? [<Choice key={candidate.id} label={management.preferences[candidate.id]?.displayName || candidate.name}
+        detail={'Channel ' + candidate.slot + ' · ' + candidate.name} selected={bindingMatches(binding, next)}
+        disabled={!loaded || saving || busy || radioBusy} onPress={() => select(candidate)} />] : [];
+    }) : <Text style={styles.detail}>Verified catalogue not ready. Refresh after connecting.</Text>}
+    <Choice label="Clear microphone destination" disabled={!loaded || saving || !binding} onPress={() => {persist({microphone: null}).catch(() => undefined);}} />
+  </View>;
+  return React.cloneElement(map, {operationalControls: {
+    ...map.props.operationalControls!,
+    microphone, settingsPage: page, onSettingsPageChange: changePage,
+    preferredMapId: prefs.mapId, preferredOrientation: prefs.orientation,
+    onMapPreference: id => {persist({mapId: id}).catch(() => undefined);},
+    onOrientationPreference: orientation => {persist({orientation}).catch(() => undefined);},
+    settingsPanels: {
+      radio: radioPanel, speech: <VoiceReadinessPanel />, offline: <MapPackCatalogPanel />,
+      gps: <DeviceGpsSettingsPanel />,
+      convoy: <Text style={styles.detail}>Select an available operational convoy or use the existing management tools. Radio chat selection is independent of authenticated membership.</Text>,
+      display: error ? <Text style={styles.detail}>{error}</Text> : null,
+    },
+  }});
+}
+const styles = StyleSheet.create({
+  panel: {gap: 10},
+  choice: {minHeight: 54, borderWidth: 1, borderColor: colors.border, borderRadius: 9, padding: 12, gap: 4},
+  selected: {borderColor: colors.accent, borderWidth: 2},
+  label: {color: colors.textPrimary, fontSize: 15, fontWeight: '700'},
+  detail: {color: colors.textSecondary, fontSize: 13},
+});

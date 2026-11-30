@@ -459,11 +459,7 @@ export function AppShell(): React.JSX.Element {
               authorisedMembers={NO_AUTHORISED_MAP_MEMBER_POSITIONS}
               operationalControls={{
                 onOpenConvoy: () => setConvoyView('select'),
-                onOpenRadio: () => setActiveTab('radio'),
-                onManageMapPacks: () => {
-                  setDeviceView('maps');
-                  setActiveTab('device');
-                },
+                integratedMicrophone: true,
               }}
             />
           ) : convoyView === 'select' ? (
