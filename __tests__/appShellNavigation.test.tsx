@@ -421,7 +421,7 @@ test('direct composer voice setup dismisses keyboard and returns to same messeng
   }finally{if(renderer)await ReactTestRenderer.act(async()=>{renderer.unmount();});dismiss.mockRestore();}
 });
 
-test('Convoy map opens Radio and retains access to map packs and selection', async () => {
+test('Convoy map opts into integrated microphone and retains ordinary navigation and selection', async () => {
   let renderer!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(() => {renderer = ReactTestRenderer.create(<AppShell />);});
   await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Convoy');});
@@ -429,10 +429,13 @@ test('Convoy map opens Radio and retains access to map packs and selection', asy
   await ReactTestRenderer.act(() => {map().props.operationalControls.onOpenConvoy();});
   expect(visibleText(renderer)).toContain('Travel together. Stay informed.');
   await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Back to map');});
-  await ReactTestRenderer.act(() => {map().props.operationalControls.onOpenRadio();});
+  expect(map().props.operationalControls.integratedMicrophone).toBe(true);
+  expect(map().props.operationalControls.onOpenRadio).toBeUndefined();
+  expect(map().props.operationalControls.onManageMapPacks).toBeUndefined();
+  expect(renderedTabs(renderer)[2].props.accessibilityState.selected).toBe(true);
+  await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Radio');});
   expect(renderedTabs(renderer)[1].props.accessibilityState.selected).toBe(true);
   await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Convoy');});
-  await ReactTestRenderer.act(() => {map().props.operationalControls.onManageMapPacks();});
-  expect(renderedTabs(renderer)[4].props.accessibilityState.selected).toBe(true);
+  expect(map().props.operationalControls.integratedMicrophone).toBe(true);
   await ReactTestRenderer.act(() => {renderer.unmount();});
 });

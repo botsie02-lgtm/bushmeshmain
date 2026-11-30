@@ -299,7 +299,9 @@ class RadioComposerKeyboardUiTest {
       awaitTab("Convoy", true)
       awaitTab("Radio", false)
       await("Map options")
-      await("Open Radio for dictation")
+      await("Convoy microphone")
+      await("Convoy settings")
+      await("Recenter on GPS")
       await("Convoy options")
       trace("CONVOY_STARTUP_VERIFIED")
       val deadline = SystemClock.uptimeMillis() + 20_000

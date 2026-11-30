@@ -106,7 +106,7 @@ export function useDictation(destination: DictationDestination | undefined, visi
         if (status.phase === 'listening' && t.phase === 'starting') {
           t.phase = 'listening';
           setState({...idle, phase: 'listening', detail: 'Listening…'});
-        } else if (status.phase === 'finishing' && t.phase !== 'review') {
+        } else if (status.phase === 'finishing' && ['starting', 'listening', 'processing'].includes(t.phase)) {
           t.phase = 'processing';
           setState({...idle, phase: 'processing', detail: 'Processing speech…'});
         }
@@ -126,6 +126,8 @@ export function useDictation(destination: DictationDestination | undefined, visi
       if (d.autoSubmit) {
         // Claim the final result once; keep the turn alive through the guarded
         // journal/readback operation so cancellation invalidates finalGuard.
+        unsubscribeState?.(); unsubscribeState = undefined;
+        unsubscribeLevel?.(); unsubscribeLevel = undefined;
         t.phase = 'submitting';
         setState({...idle, phase: 'submitting', detail: 'Submitting to radio…'});
         const detail = await d.autoSubmit.submit(text, () => current(t) &&

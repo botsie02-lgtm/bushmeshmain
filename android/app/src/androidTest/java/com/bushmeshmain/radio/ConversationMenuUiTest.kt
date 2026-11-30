@@ -268,7 +268,9 @@ class ConversationMenuUiTest {
       await("Convoy", true, tab = true)
       await("Radio", false, tab = true)
       await("Map options")
-      await("Open Radio for dictation")
+      await("Convoy microphone")
+      await("Convoy settings")
+      await("Recenter on GPS")
       await("Convoy options")
       checkpoint("convoy-before-fixture", screenshot = true)
       val fontScale = activity.resources.configuration.fontScale

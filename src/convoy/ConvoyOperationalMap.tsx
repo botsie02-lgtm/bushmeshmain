@@ -125,13 +125,16 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
       draft: () => '', editDraft: () => undefined,
       autoSubmit: {prepare, submit: (text, guard) => {
         const state = live.current;
+        const id = 'convoy-voice-' + submissionPrefix + '-' + ++submissionSequence;
         return submitConvoyVoice({
           sendVerifiedChat: state.radio.sendVerifiedChat,
           loadPreferences: () => chatPreferenceStore.load(),
           addDurableChannelMessage: state.history.addDurableChannelMessage,
           finishDurableSubmission: state.history.finishDurableSubmission,
-        }, captured, capturedChat, text, 'convoy-voice-' + submissionPrefix + '-' + ++submissionSequence,
-        () => current() && guard() && AppState.currentState === 'active');
+        }, captured, capturedChat, text, id,
+        () => current() && guard() && AppState.currentState === 'active' &&
+          live.current.history.messageHistoryAvailable && live.current.history.messagePersistenceStatus === 'ready' &&
+          !unresolvedVoiceSubmission(live.current.history.channelMessages.filter(message => message.id !== id), bindingScope(captured)));
       }}};
   })() : undefined;
   const dictation = useDictation(destination, page === null, !loaded);
@@ -191,6 +194,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     ...map.props.operationalControls!,
     microphone, settingsPage: page, onSettingsPageChange: changePage,
     preferredMapId: prefs.mapId, preferredOrientation: prefs.orientation,
+    settingsSaving: saving,
     onMapPreference: id => {persist({mapId: id}).catch(() => undefined);},
     onOrientationPreference: orientation => {persist({orientation}).catch(() => undefined);},
     settingsPanels: {

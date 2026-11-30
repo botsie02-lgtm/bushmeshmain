@@ -3,6 +3,9 @@ package com.bushmeshmain.radio
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
@@ -68,6 +71,54 @@ class BuiltInMapUiTest {
         output.outputStream().use { assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
       } finally { screenshot.recycle() }
       android.util.Log.i("BushMeshBuiltInMapTest", "BUNDLED_MAP_OFFLINE_RENDERED bytes=" + archive.length() + " sha256=" + manifest.getString("sha256"))
+      fun find(node: AccessibilityNodeInfo?, label: String): Rect? {
+        if (node == null) return null
+        if (node.isVisibleToUser && (node.contentDescription?.toString() == label || node.text?.toString() == label)) {
+          val bounds = Rect()
+          node.getBoundsInScreen(bounds)
+          if (!bounds.isEmpty) return bounds
+        }
+        for (index in 0 until node.childCount) find(node.getChild(index), label)?.let { return it }
+        return null
+      }
+      fun await(label: String): Rect {
+        val limit = SystemClock.uptimeMillis() + 20_000
+        while (SystemClock.uptimeMillis() < limit) {
+          val root = instrumentation.uiAutomation.rootInActiveWindow
+          if (root?.packageName?.toString() == context.packageName) find(root, label)?.let { return it }
+          SystemClock.sleep(200)
+        }
+        error("Convoy settings action unavailable: $label")
+      }
+      fun tap(label: String) {
+        val bounds = await(label)
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+          val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+          instrumentation.sendPointerSync(event)
+          event.recycle()
+        }
+        instrumentation.waitForIdleSync()
+      }
+      tap("Convoy settings")
+      await("Map & display")
+      await("Offline maps")
+      await("Radio & microphone")
+      tap("Radio & microphone")
+      await("Microphone destination")
+      await("Refresh verified conversations")
+      assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO))
+      tap("Back to Convoy settings")
+      tap("Close Convoy settings")
+      tap("Convoy microphone")
+      await("Microphone destination")
+      assertEquals("No configured destination must not request recording permission", PackageManager.PERMISSION_DENIED,
+        context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO))
+      tap("Back to Convoy settings")
+      tap("Close Convoy settings")
+      await("Convoy microphone")
+      await("Recenter on GPS")
+      android.util.Log.i("BushMeshBuiltInMapTest", "CONVOY_SETTINGS_AND_UNCONFIGURED_MIC_VERIFIED")
     } finally {
       instrumentation.runOnMainSync { activity.finish() }
     }
