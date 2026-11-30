@@ -362,3 +362,52 @@ describe('bundled Australia overview', () => {
     await act(async () => tree.unmount());
   });
 });
+
+describe('operational Convoy settings and quick actions', () => {
+  const mic = {label: 'Camp chat', phase: 'idle', detail: '', level: null, active: false, needsDestination: false, onPress: jest.fn(), onCancel: jest.fn()};
+  it('keeps map visible with accessible cog, mic and GPS recenter; opens settings locally', async () => {
+    const open = jest.fn();
+    let tree!: TestRenderer.ReactTestRenderer;
+    const view = (page: 'hub' | 'radio' | null, needsDestination = false) => <ConvoyMap activeConvoyId={null} authorisedMembers={[]} selfFix={null}
+      packCatalog={[readyPack()]} nowMs={now} operationalControls={{onOpenConvoy: jest.fn(),
+        microphone: {...mic, needsDestination}, settingsPage: page, onSettingsPageChange: open}}/>;
+    await act(async () => {tree = TestRenderer.create(view(null));});
+    const press = (label: string) => tree.root.findAllByType(TouchableOpacity).find(node => node.props.accessibilityLabel === label)!.props.onPress();
+    await act(async () => {press('Convoy settings');});
+    expect(open).toHaveBeenLastCalledWith('hub');
+    await act(async () => {tree.update(view('hub'));});
+    const text = JSON.stringify(tree.toJSON());
+    for (const label of ['Map & display', 'Offline maps', 'Radio & microphone', 'GPS & tracking', 'Convoy management']) expect(text).toContain(label);
+    await act(async () => {press('Radio & microphone');});
+    expect(open).toHaveBeenLastCalledWith('radio');
+    await act(async () => {tree.update(view(null, true)); press('Convoy microphone');});
+    expect(open).toHaveBeenLastCalledWith('radio');
+    expect(mic.onPress).not.toHaveBeenCalled();
+    await act(async () => {tree.update(view(null));});
+    await act(async () => {press('Recenter on GPS');});
+    expect(JSON.stringify(tree.toJSON())).toContain('No fresh GPS fix');
+    await act(async () => {press('Convoy microphone');});
+    expect(mic.onPress).toHaveBeenCalledTimes(1);
+    await act(async () => tree.unmount());
+  });
+
+  it('selects installed packs, persists the choice and returns to automatic selection', async () => {
+    const persist = jest.fn();
+    const pack = readyPack();
+    const other = {...pack, manifest: {...pack.manifest, id: 'other-pack', name: 'Second region'},
+      artifact: {...pack.artifact!, packId: 'other-pack'}};
+    const readTile = jest.fn(async () => 'file:///app/private/test.png');
+    let tree!: TestRenderer.ReactTestRenderer;
+    await act(async () => {tree = TestRenderer.create(<ConvoyMap activeConvoyId={null} authorisedMembers={[]} selfFix={self}
+      packCatalog={[pack, other]} nowMs={now} tileSource={{isAvailable: () => true, readTile}}
+      operationalControls={{onOpenConvoy: jest.fn(), microphone: mic, onMapPreference: persist, settingsPage: 'display'}}/>);});
+    const action = (label: string) => tree.root.findAllByType(TouchableOpacity).find(node =>
+      node.findAllByType(Text).some(child => child.props.children === label))!;
+    await act(async () => {action('Second region').props.onPress();});
+    expect(persist).toHaveBeenLastCalledWith('other-pack');
+    expect(readTile.mock.calls.length).toBeGreaterThan(0);
+    await act(async () => {action('AUTO').props.onPress();});
+    expect(persist).toHaveBeenLastCalledWith(null);
+    await act(async () => tree.unmount());
+  });
+});
