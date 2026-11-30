@@ -18,12 +18,23 @@ const LEGACY_MAP_STATE_SNAPSHOT_VERSION = 1 as const;
 const MAX_PACKS = 256;
 const MAX_REQUIRED_TRIP_POINTS = 20_000;
 
+export type MapBrowsingCamera = {center: MapCoordinate; zoom: number};
+
+export function isValidMapBrowsingCamera(value: unknown): value is MapBrowsingCamera {
+  if (!value || typeof value !== 'object') return false;
+  const camera = value as Partial<MapBrowsingCamera>;
+  return validCoordinate(camera.center) && Math.abs(camera.center.latitude) <= 85.05112878 &&
+    typeof camera.zoom === 'number' && Number.isInteger(camera.zoom) && camera.zoom >= 0 && camera.zoom <= 24;
+}
+
 export type BushMeshMapStateSnapshotV2 = {
   version: typeof BUSHMESH_MAP_STATE_SNAPSHOT_VERSION;
   savedAtMs: number;
   catalog: BushMeshMapPackCatalogEntry[];
   simulatedPacks: OfflineMapPack[];
   requiredTripPoints: MapCoordinate[];
+  /** Explicit map browsing only, never automatically recorded GPS fixes. */
+  browsingCamera?: MapBrowsingCamera;
 };
 
 type LegacyMapStateSnapshotV1 = {
@@ -232,6 +243,7 @@ export function createMapStateSnapshot(
   simulatedPacks: OfflineMapPack[],
   requiredTripPoints: MapCoordinate[],
   savedAtMs = Date.now(),
+  browsingCamera?: MapBrowsingCamera,
 ): BushMeshMapStateSnapshotV2 {
   const snapshot: BushMeshMapStateSnapshotV2 = {
     version: BUSHMESH_MAP_STATE_SNAPSHOT_VERSION,
@@ -239,6 +251,7 @@ export function createMapStateSnapshot(
     catalog: catalog.map(normalizeCatalogEntryForPersistence),
     simulatedPacks: simulatedPacks.map(clonePack),
     requiredTripPoints: requiredTripPoints.map(point => ({...point})),
+    ...(browsingCamera ? {browsingCamera: {center: {...browsingCamera.center}, zoom: browsingCamera.zoom}} : {}),
   };
   validateMapStateSnapshot(snapshot);
   return snapshot;
@@ -290,6 +303,9 @@ export function validateMapStateSnapshot(
   }
 
   validateCommonSnapshotParts(candidate.savedAtMs, candidate.requiredTripPoints);
+  if (candidate.browsingCamera !== undefined && !isValidMapBrowsingCamera(candidate.browsingCamera)) {
+    throw new Error('Bushmesh saved browsing camera is invalid.');
+  }
   if (!Array.isArray(candidate.catalog) || candidate.catalog.length > MAX_PACKS) {
     throw new Error('Bushmesh map-state catalog is invalid.');
   }

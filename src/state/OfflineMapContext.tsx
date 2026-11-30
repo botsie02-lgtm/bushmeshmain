@@ -32,7 +32,7 @@ import {
   nativeMapPacks,
 } from '../native/NativeMapPacks';
 import {androidMapStatePersistence} from '../persistence/AndroidMapStatePersistence';
-import {createMapStateSnapshot} from '../persistence/mapStateSnapshot';
+import {createMapStateSnapshot, isValidMapBrowsingCamera, MapBrowsingCamera} from '../persistence/mapStateSnapshot';
 
 export type MapPersistenceStatus =
   | 'restoring'
@@ -46,6 +46,8 @@ type OfflineMapContextValue = {
   builtInPack: BushMeshMapPackCatalogEntry | null;
   bundledRegionIds: readonly string[];
   builtInError: string | null;
+  browsingCamera: MapBrowsingCamera | null;
+  setBrowsingCamera: (camera: MapBrowsingCamera) => void;
   packProgressById: Record<string, BushMeshMapPackProgress>;
   requiredTripPoints: MapCoordinate[];
   coverage: TripMapCoverage;
@@ -100,6 +102,11 @@ export function OfflineMapProvider({
   const [builtInPack, setBuiltInPack] = useState<BushMeshMapPackCatalogEntry | null>(null);
   const [bundledRegions, setBundledRegions] = useState<BushMeshMapPackManifestV1[]>([]);
   const [builtInError, setBuiltInError] = useState<string | null>(null);
+  const [browsingCamera, setBrowsingCameraState] = useState<MapBrowsingCamera | null>(null);
+  const setBrowsingCamera = useCallback((camera: MapBrowsingCamera) => {
+    if (!isValidMapBrowsingCamera(camera)) return;
+    setBrowsingCameraState(previous => previous?.zoom === camera.zoom && previous.center.latitude === camera.center.latitude && previous.center.longitude === camera.center.longitude ? previous : {center: {...camera.center}, zoom: camera.zoom});
+  }, []);
   const bundledRegionIds = useMemo(() => bundledRegions.filter(region => packCatalog.some(entry => entry.manifest.id === region.id && entry.manifest.sha256 === region.sha256 && entry.manifest.version === region.version)).map(region => region.id), [bundledRegions, packCatalog]);
   const [packProgressById, setPackProgressById] = useState<
     Record<string, BushMeshMapPackProgress>
@@ -188,7 +195,7 @@ export function OfflineMapProvider({
           // Keep manifests for later registration, but never expose old
           // metadata as verified offline map coverage without a native check.
           const checkedCatalog = await revalidateRestoredMapCatalog(
-            persisted.catalog,
+            persisted.catalog.filter(entry => entry.manifest.id !== BUILTIN_AUSTRALIA_ID),
             manifest =>
               mapPackInstallSupported
                 ? nativeMapPacks.verify(manifest)
@@ -198,6 +205,7 @@ export function OfflineMapProvider({
             return;
           }
           setPackCatalog(checkedCatalog);
+          setBrowsingCameraState(current => current ?? persisted.browsingCamera ?? null);
           setSimulatedPacks(persisted.simulatedPacks.map(clonePack));
           setRequiredTripPointsState(
             persisted.requiredTripPoints.map(point => ({...point})),
@@ -266,13 +274,15 @@ export function OfflineMapProvider({
       packCatalog,
       simulatedPacks,
       requiredTripPoints,
+      Date.now(),
+      browsingCamera ?? undefined,
     );
     writeChainRef.current = writeChainRef.current
       .then(async () => {
         if (
           snapshot.catalog.length === 0 &&
           snapshot.simulatedPacks.length === 0 &&
-          snapshot.requiredTripPoints.length === 0
+          snapshot.requiredTripPoints.length === 0 && !snapshot.browsingCamera
         ) {
           await androidMapStatePersistence.clear();
           return;
@@ -291,6 +301,7 @@ export function OfflineMapProvider({
     packCatalog,
     simulatedPacks,
     requiredTripPoints,
+    browsingCamera,
     mapPersistenceStatus,
   ]);
 
@@ -505,6 +516,7 @@ export function OfflineMapProvider({
   const clearMapState = useCallback(() => {
     const realPackIds = packCatalog.map(entry => entry.manifest.id);
     setPackCatalog([]);
+    setBrowsingCameraState(null);
     setPackProgressById({});
     setSimulatedPacks([]);
     setRequiredTripPointsState([]);
@@ -533,6 +545,8 @@ export function OfflineMapProvider({
       builtInPack,
       bundledRegionIds,
       builtInError,
+      browsingCamera,
+      setBrowsingCamera,
       packProgressById,
       requiredTripPoints,
       coverage,
@@ -557,6 +571,8 @@ export function OfflineMapProvider({
       builtInPack,
       bundledRegionIds,
       builtInError,
+      browsingCamera,
+      setBrowsingCamera,
       packProgressById,
       requiredTripPoints,
       coverage,

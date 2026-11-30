@@ -25,6 +25,13 @@ adb install "$apk"
 adb install "$test_apk"
 adb logcat -G 16M || true
 adb logcat -c
+if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ] && [ "$mode" != native ]; then
+  adb shell am instrument -w -r -e class com.bushmeshmain.radio.BuiltInMapUiTest "$runner" | tee "$out/smoke-BuiltInMapUiTest-first-launch.txt"
+  grep -Eq 'OK \(1 test\)' "$out/smoke-BuiltInMapUiTest-first-launch.txt"
+  grep -Fq 'BUNDLED_MAP_OFFLINE_RENDERED' "$out/smoke-BuiltInMapUiTest-first-launch.txt"
+  adb pull "/sdcard/Android/data/$pkg/files/builtin-map-first-launch.png" "$out/builtin-map-first-launch.png"
+  test -s "$out/builtin-map-first-launch.png"
+fi
 # No -g and no permission grants before the fresh-install smoke.
 adb shell am start -W -n "$pkg/com.bushmeshmain.MainActivity" | tee "$out/smoke-launch.txt"
 grep -q 'Status: ok' "$out/smoke-launch.txt"
@@ -83,11 +90,10 @@ if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ]; then
   adb shell svc wifi disable || map_result=1
   adb shell svc data disable || map_result=1
   if [ "$map_result" -eq 0 ]; then
-    independent_test BuiltInMapUiTest || map_result=1
-    adb pull "/sdcard/Android/data/$pkg/files/builtin-map-first-launch.png" "$out/builtin-map-first-launch.png" || map_result=1
-    test -s "$out/builtin-map-first-launch.png" || map_result=1
     # A second independent process must reuse the verified private archive.
     independent_test BuiltInMapUiTest "-cold-restart" || map_result=1
+    adb pull "/sdcard/Android/data/$pkg/files/builtin-map-first-launch.png" "$out/builtin-map-cold-restart.png" || map_result=1
+    test -s "$out/builtin-map-cold-restart.png" || map_result=1
   fi
   if [ "$map_result" -eq 0 ]; then record_stage builtin-map-offline-startup passed; else record_stage builtin-map-offline-startup failed; fi
   adb shell cmd connectivity airplane-mode disable || overall=1

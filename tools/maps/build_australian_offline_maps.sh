@@ -12,6 +12,7 @@ for layer in \
   10m_physical/ne_10m_lakes \
   10m_physical/ne_10m_rivers_lake_centerlines \
   10m_cultural/ne_10m_admin_1_states_provinces_lines \
+  10m_cultural/ne_10m_admin_1_states_provinces \
   10m_cultural/ne_10m_roads \
   10m_cultural/ne_10m_populated_places; do
   mkdir -p "$work/natural-earth/$(dirname "$layer")"

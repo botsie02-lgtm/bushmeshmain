@@ -34,6 +34,7 @@ NE_LAYERS = [
     ("10m_physical", "ne_10m_lakes", "water", 4),
     ("10m_physical", "ne_10m_rivers_lake_centerlines", "river", 5),
     ("10m_cultural", "ne_10m_admin_1_states_provinces_lines", "boundary", 4),
+    ("10m_cultural", "ne_10m_admin_1_states_provinces", "state", 4),
     ("10m_cultural", "ne_10m_roads", "major", 5),
     ("10m_cultural", "ne_10m_populated_places", "place", 3),
 ]
@@ -42,7 +43,7 @@ STYLES = {
     "river": ("#7aaec8", 1), "boundary": ("#8b8e86", 1),
     "major": ("#c38a49", 2), "road": ("#fffbef", 2),
     "track": ("#9b7858", 1), "place": ("#263e40", 1),
-    "camp": ("#24623f", 1), "street-label": ("#454b45", 1),
+    "camp": ("#24623f", 1), "state": ("#60706c", 1), "street-label": ("#454b45", 1),
 }
 ORDER = {name: i for i, name in enumerate(STYLES)}
 
@@ -88,15 +89,20 @@ def load_natural_earth(root, bounds, overview):
             name = attrs.get("name") or attrs.get("nameascii") or ""
             rank = int(attrs.get("scalerank") or 0)
             zoom = minimum
-            if kind == "place":
+            if kind == "state":
+                if not overview or attrs.get("adm0_a3") != "AUS" or geometry.is_empty:
+                    continue
+                geometry = geometry.representative_point()
+                name = name.upper()
+            elif kind == "place":
                 population = int(attrs.get("pop_max") or 0)
                 zoom = 3 if population >= 500000 else 5 if population >= 50000 else 6 if population >= 5000 else 7
             elif kind == "major":
                 zoom = max(minimum, min(7, rank + 3))
-            add(features, geometry, kind, zoom, name if kind == "place" else "", rank)
+            add(features, geometry, kind, zoom, name if kind in {"place", "state"} else "", rank)
     # Each source must actually contribute Australian features.
     counts = Counter(f[1] for f in features)
-    for required in (("land", "water", "river", "boundary", "major", "place") if overview else ("land",)):
+    for required in (("land", "water", "river", "boundary", "major", "place", "state") if overview else ("land",)):
         if not counts[required]:
             raise ValueError(f"Natural Earth missing {required}")
     return features
@@ -143,7 +149,7 @@ def load_osm(path, bounds):
                 add(features, line, kind, minimum)
                 name = t.get("name") or t.get("ref")
                 if name and line.length > .001:
-                    add(features, line.representative_point(), "street-label", 13 if h in major else 15, name)
+                    add(features, line.representative_point(), "street-label", 13 if h in major else 14 if h in tracks else 15, name)
             elif camp:
                 add(features, line.representative_point(), "camp", 12, t.get("name") or "Campsite")
             elif water and len(points) >= 4 and points[0] == points[-1]:
@@ -197,7 +203,7 @@ def paint(z, x, y, features, tree):
     candidates = [f for f in candidates if f[2] <= z]
     labels = []
     for g, kind, minimum, name, priority in sorted(candidates, key=lambda f: (ORDER[f[1]], f[4], f[3])):
-        if kind in {"place", "camp", "street-label"}:
+        if kind in {"place", "camp", "state", "street-label"}:
             if g.geom_type == "Point" and name:
                 labels.append((g, kind, name, priority))
         else:
@@ -209,7 +215,7 @@ def paint(z, x, y, features, tree):
         a, b = xy([(g.x, g.y)])[0]
         if not 3 <= a < 253 or not 3 <= b < 253:
             continue
-        font = SMALL if kind == "street-label" else LABEL
+        font = SMALL if kind in {"street-label", "state"} else LABEL
         name = name[:42]
         text_width = draw.textlength(name, font=font)
         tx = min(max(2, a + 4), max(2, 254 - text_width))
@@ -219,7 +225,9 @@ def paint(z, x, y, features, tree):
             continue
         occupied.append(rectangle)
         color = STYLES[kind][0]
-        if kind != "street-label":
+        if kind == "camp":
+            draw.polygon([(a, b - 4), (a - 4, b + 3), (a + 4, b + 3)], fill=color)
+        elif kind == "place":
             draw.ellipse((a - 2, b - 2, a + 2, b + 2), fill=color)
         draw.text((tx, ty), name, font=font, fill=color, stroke_width=1, stroke_fill="#f9faf0")
     buf = io.BytesIO()

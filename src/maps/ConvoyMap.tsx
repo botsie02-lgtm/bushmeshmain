@@ -42,6 +42,7 @@ import type {FieldChannelPosition} from './fieldChannelPositionAdapter';
 import {BoundedOfflineTileQueue, tileRequestsNearestCentre} from './offlineTileQueue';
 import {projectOfflinePolyline} from './offlineTrackProjection';
 import {colors} from '../theme/colors';
+import type {MapBrowsingCamera} from '../persistence/mapStateSnapshot';
 
 export type ConvoyMapTileSource = {
   isAvailable: () => boolean;
@@ -63,6 +64,8 @@ export type OperationalMapControls = {
 export type ConvoyMapProps = {
   /** Only the Convoy tab opts into the edge-to-edge presentation. */
   operationalControls?: OperationalMapControls;
+  restoredBrowsingCamera?: MapBrowsingCamera | null;
+  onBrowsingCameraChange?: (camera: MapBrowsingCamera) => void;
   /** Null means no active convoy: member coordinates are deliberately withheld. */
   activeConvoyId: string | null;
   /** The caller, not the map, must perform active-convoy membership authorisation. */
@@ -126,6 +129,8 @@ export function ConvoyMap({
   height = 350,
   nowMs,
   operationalControls,
+  restoredBrowsingCamera,
+  onBrowsingCameraChange,
 }: ConvoyMapProps): React.JSX.Element {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [clockMs, setClockMs] = useState(() => nowMs ?? Date.now());
@@ -142,6 +147,16 @@ export function ConvoyMap({
   const activeScopeRef = useRef<string | null>(null);
   const stableCameraRef = useRef<ReturnType<typeof resolveConvoyMapCamera> | null>(null);
   const lastFixRef = useRef<ConvoyMapFix | null>(null);
+  const restoredCameraRef = useRef(false);
+
+  useEffect(() => {
+    if (restoredCameraRef.current || !restoredBrowsingCamera) return;
+    restoredCameraRef.current = true;
+    if (selfFix || manualCenter) return;
+    setManualCenter(restoredBrowsingCamera.center);
+    setZoom(restoredBrowsingCamera.zoom);
+    setCameraMode('free');
+  }, [restoredBrowsingCamera, selfFix, manualCenter]);
 
   useEffect(() => {
     if (nowMs !== undefined) {
@@ -206,6 +221,12 @@ export function ConvoyMap({
       pack.manifest.maxZoom,
     );
   }, [pack, builtIn, maxDisplayZoom, cameraMode, center, zoom, scene, viewport]);
+
+  useEffect(() => {
+    if (cameraMode !== 'free' || !manualCenter || !onBrowsingCameraChange) return;
+    const handle = setTimeout(() => onBrowsingCameraChange({center: manualCenter, zoom: displayZoom}), 350);
+    return () => clearTimeout(handle);
+  }, [cameraMode, manualCenter, displayZoom, onBrowsingCameraChange]);
 
   const tiles = useMemo(() => {
     if (!pack || !center) return [];
@@ -334,13 +355,40 @@ export function ConvoyMap({
   const livePanRef = useRef(panTo);
   livePanRef.current = panTo;
   const lastGestureRef = useRef({dx: 0, dy: 0, atMs: 0});
+  const pinchRef = useRef<number | null>(null);
+  const liveZoomRef = useRef<(step: number) => void>(() => undefined);
+  liveZoomRef.current = step => {
+    if (!center) return;
+    setManualCenter(center);
+    setCameraMode('free');
+    setZoom(Math.max(builtIn?.manifest.minZoom ?? pack?.manifest.minZoom ?? 0, Math.min(maxDisplayZoom, displayZoom + step)));
+  };
   const panResponder = useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponder: (_event, gesture) =>
-      Math.abs(gesture.dx) > 8 || Math.abs(gesture.dy) > 8,
+    onMoveShouldSetPanResponder: (event, gesture) =>
+      event.nativeEvent.touches.length >= 2 || Math.abs(gesture.dx) > 8 || Math.abs(gesture.dy) > 8,
     onPanResponderGrant: () => {
+      pinchRef.current = null;
       lastGestureRef.current = {dx: 0, dy: 0, atMs: 0};
     },
-    onPanResponderMove: (_event, gesture) => {
+    onPanResponderMove: (event, gesture) => {
+      const touches = event.nativeEvent.touches;
+      if (touches.length >= 2) {
+        const distance = Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
+        const previous = pinchRef.current;
+        if (distance > 0 && previous && (distance / previous > 1.5 || previous / distance > 1.5)) {
+          liveZoomRef.current(distance > previous ? 1 : -1);
+          pinchRef.current = distance;
+        } else if (previous === null && distance > 0) {
+          pinchRef.current = distance;
+        }
+        lastGestureRef.current = {dx: gesture.dx, dy: gesture.dy, atMs: Date.now()};
+        return;
+      }
+      if (pinchRef.current !== null) {
+        pinchRef.current = null;
+        lastGestureRef.current = {dx: gesture.dx, dy: gesture.dy, atMs: Date.now()};
+        return;
+      }
       const last = lastGestureRef.current;
       const atMs = Date.now();
       if (atMs - last.atMs < 32) return; // Bounded interaction updates (~30 Hz).
@@ -352,6 +400,11 @@ export function ConvoyMap({
       }
     },
     onPanResponderRelease: (_event, gesture) => {
+      if (pinchRef.current !== null) {
+        pinchRef.current = null;
+        lastGestureRef.current = {dx: 0, dy: 0, atMs: 0};
+        return;
+      }
       const last = lastGestureRef.current;
       const dx = gesture.dx - last.dx;
       const dy = gesture.dy - last.dy;
@@ -361,6 +414,7 @@ export function ConvoyMap({
       lastGestureRef.current = {dx: 0, dy: 0, atMs: 0};
     },
     onPanResponderTerminate: () => {
+      pinchRef.current = null;
       lastGestureRef.current = {dx: 0, dy: 0, atMs: 0};
     },
     onPanResponderTerminationRequest: () => true,
@@ -500,7 +554,10 @@ export function ConvoyMap({
       <View style={styles.controls}>
         <MapButton label="FOLLOW" selected={cameraMode === 'follow-self'} onPress={() => {
           // Preserve a manually chosen pack centre when live GPS is absent.
-          if (scene.self && !scene.self.lastKnown) setManualCenter(null);
+          if (scene.self && !scene.self.lastKnown) {
+            setManualCenter(null);
+            if (operationalControls && displayZoom < 9) setZoom(Math.min(13, maxDisplayZoom));
+          }
           setCameraMode('follow-self');
         }} />
         <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => setCameraMode('frame-convoy')} />

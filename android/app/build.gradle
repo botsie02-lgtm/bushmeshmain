@@ -112,3 +112,32 @@ dependencies {
         implementation jscFlavor
     }
 }
+
+// Refuse a release APK that silently omits the first-launch map.
+// The isolated workflow stages generated and independently verified assets first.
+def verifyAustralianMapAssets = tasks.register("verifyAustralianMapAssets") {
+    doLast {
+        def root = file("src/main/assets/bushmesh-maps")
+        def archive = new File(root, "australia.mbtiles")
+        def manifestFile = new File(root, "australia.manifest.json")
+        def regions = new File(root, "regions.json")
+        if (!archive.isFile() || !manifestFile.isFile() || !regions.isFile()) {
+            throw new GradleException("Missing bundled Australian map assets; run tools/maps/build_australian_offline_maps.sh and stage the generated assets.")
+        }
+        def manifest = new groovy.json.JsonSlurper().parse(manifestFile)
+        def digest = java.security.MessageDigest.getInstance("SHA-256")
+        archive.withInputStream { input ->
+            byte[] buffer = new byte[65536]
+            int count
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count)
+        }
+        if (manifest.id != "bushmesh-au-builtin-v1" ||
+                manifest.format != "mbtiles" || archive.length() != manifest.expectedBytes ||
+                digest.digest().encodeHex().toString() != manifest.sha256) {
+            throw new GradleException("Bundled Australia archive failed its build-time integrity gate.")
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn verifyAustralianMapAssets
+}

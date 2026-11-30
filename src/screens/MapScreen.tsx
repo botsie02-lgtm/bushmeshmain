@@ -122,6 +122,8 @@ export function MapScreen({
     packs,
     packCatalog,
     builtInPack,
+    browsingCamera,
+    setBrowsingCamera,
     coverage,
     requiredTripPoints,
     loadDemoHighCountryPack,
@@ -210,6 +212,8 @@ export function MapScreen({
         fieldChannelPositions={fieldChannelPositions}
         tileSource={tileSource}
         operationalControls={operationalControls}
+        restoredBrowsingCamera={operationalControls ? browsingCamera : null}
+        onBrowsingCameraChange={operationalControls ? setBrowsingCamera : undefined}
       />
   );
 
