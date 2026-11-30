@@ -8,6 +8,7 @@ import type {ConvoyMapTileSource} from './ConvoyMap';
  * SHA-256 verified by BushMeshMapPacks. No arbitrary path or online fallback.
  */
 type BushMeshOfflineTilesModule = {
+  readOverviewTileBase64?: (version: string, sourceZoom: number, z: number, x: number, y: number) => Promise<{mimeType: 'image/png'; base64: string} | null>;
   readTileBase64: (
     packId: string,
     manifestVersion: string,
@@ -31,7 +32,9 @@ export const nativeOfflineTileSource: ConvoyMapTileSource = {
     if (!nativeOfflineTileSource.isAvailable() || !nativeModule || !pack.artifact) {
       return null;
     }
-    const tile = await nativeModule.readTileBase64(
+    const tile = pack.manifest.id === 'bushmesh-au-builtin-v1' && z > pack.manifest.maxZoom
+      ? await nativeModule.readOverviewTileBase64?.(pack.manifest.version, pack.manifest.maxZoom, z, x, y)
+      : await nativeModule.readTileBase64(
       pack.manifest.id,
       pack.manifest.version,
       pack.manifest.format,

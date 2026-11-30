@@ -1,6 +1,8 @@
 package com.bushmeshmain.radio
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import android.util.Base64
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -76,6 +78,48 @@ class BushMeshOfflineTilesModule(
     } catch (_: RejectedExecutionException) {
       promise.resolve(null)
     }
+  }
+
+  /** Only the APK's built-in overview may be enlarged. Never claim new detail. */
+  @ReactMethod
+  fun readOverviewTileBase64(version: String, sourceZoom: Int, z: Int, x: Int, y: Int, promise: Promise) {
+    if (!BushMeshTileCoordinates.valid(z, x, y) || sourceZoom < 0 || z - sourceZoom !in 1..6) {
+      promise.resolve(null)
+      return
+    }
+    try {
+      executor.execute {
+        try {
+          val file = BushMeshVerifiedMapPackStore.resolve(reactContext.filesDir, "bushmesh-au-builtin-v1", version, "mbtiles")
+          val factor = 1 shl (z - sourceZoom)
+          val tile = file?.let { BushMeshMbTilesReader.read(it, sourceZoom, x / factor, y / factor) }
+          if (tile == null || !validRaster(tile.first, tile.second)) {
+            promise.resolve(null)
+            return@execute
+          }
+          val bitmap = BitmapFactory.decodeByteArray(tile.second, 0, tile.second.size)
+            ?: throw IllegalStateException("Invalid overview raster")
+          try {
+            val width = bitmap.width / factor
+            val height = bitmap.height / factor
+            val crop = Bitmap.createBitmap(bitmap, (x % factor) * width, (y % factor) * height, width, height)
+            try {
+              val scaled = Bitmap.createScaledBitmap(crop, 256, 256, true)
+              try {
+                val output = ByteArrayOutputStream()
+                check(scaled.compress(Bitmap.CompressFormat.PNG, 100, output))
+                val bytes = output.toByteArray()
+                check(bytes.size <= 1024 * 1024)
+                promise.resolve(Arguments.createMap().apply {
+                  putString("mimeType", "image/png")
+                  putString("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                })
+              } finally { if (scaled !== crop) scaled.recycle() }
+            } finally { if (crop !== bitmap) crop.recycle() }
+          } finally { bitmap.recycle() }
+        } catch (_: Exception) { promise.resolve(null) }
+      }
+    } catch (_: RejectedExecutionException) { promise.resolve(null) }
   }
 
   private fun validRaster(mimeType: String, bytes: ByteArray): Boolean {

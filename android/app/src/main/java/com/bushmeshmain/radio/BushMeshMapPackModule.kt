@@ -24,6 +24,7 @@ class BushMeshMapPackModule(
 ) : ReactContextBaseJavaModule(reactContext) {
 
   companion object {
+    private const val BUILTIN_ID = "bushmesh-au-builtin-v1"
     const val EVENT_PROGRESS = "BushMeshMapPackProgress"
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
@@ -82,6 +83,62 @@ class BushMeshMapPackModule(
   }
 
   override fun getName(): String = "BushMeshMapPacks"
+
+  /** The signed APK supplies both the fixed archive and its manifest, not JS or the network. */
+  @ReactMethod
+  fun provisionBundledMaps(promise: Promise) {
+    executor.execute {
+      try {
+        val assets = reactContext.assets
+        val raw = assets.open("bushmesh-maps/australia.manifest.json").bufferedReader().use { it.readText() }
+        val manifest = org.json.JSONObject(raw)
+        require(manifest.getString("id") == BUILTIN_ID && manifest.getString("format") == "mbtiles")
+        val version = manifest.getString("version")
+        val bytes = manifest.getLong("expectedBytes")
+        val digest = manifest.getString("sha256")
+        require(bytes in 1..(80L * 1024 * 1024) && SHA256_REGEX.matches(digest))
+        val directory = packDirectory(BUILTIN_ID)
+        require(directory.isDirectory || directory.mkdirs())
+        val target = File(directory, "pack.mbtiles")
+        val partial = File(directory, "pack.mbtiles.part")
+        partial.delete()
+        if (!target.isFile || target.length() != bytes || !sha256(target).equals(digest, true)) {
+          try {
+            require(directory.usableSpace >= bytes + 8L * 1024 * 1024) { "Not enough storage for built-in Australia map." }
+            assets.open("bushmesh-maps/australia.mbtiles").use { input ->
+              FileOutputStream(partial).use { output ->
+                val buffer = ByteArray(BUFFER_BYTES)
+                var total = 0L
+                while (true) {
+                  val count = input.read(buffer)
+                  if (count < 0) break
+                  total += count
+                  require(total <= bytes) { "Bundled map size exceeds manifest." }
+                  output.write(buffer, 0, count)
+                }
+                output.fd.sync()
+              }
+            }
+            require(partial.length() == bytes && sha256(partial).equals(digest, true)) { "Bundled map integrity check failed." }
+            BushMeshRasterPackInspection.assertRaster(partial, "mbtiles")
+            promoteVerifiedFile(partial, target)
+          } finally {
+            partial.delete()
+          }
+        }
+        BushMeshRasterPackInspection.assertRaster(target, "mbtiles")
+        BushMeshVerifiedMapPackStore.record(reactContext.filesDir, BUILTIN_ID, version, "mbtiles", bytes, digest)
+        val optional = assets.open("bushmesh-maps/regions.json").bufferedReader().use { it.readText() }
+        promise.resolve(Arguments.createMap().apply {
+          putString("manifestJson", raw)
+          putString("regionsJson", optional)
+          putMap("artifact", artifactResult(BUILTIN_ID, version, "mbtiles", target, bytes, digest, System.currentTimeMillis()))
+        })
+      } catch (error: Exception) {
+        promise.reject("BUSHMESH_BUILTIN_MAP_FAILED", error.message, error)
+      }
+    }
+  }
 
   @ReactMethod
   fun downloadPack(
@@ -419,7 +476,7 @@ class BushMeshMapPackModule(
 
     executor.execute {
       try {
-        require(PACK_ID_REGEX.matches(packId)) { "Invalid Bushmesh map-pack ID." }
+        require(PACK_ID_REGEX.matches(packId) && packId != BUILTIN_ID) { "Invalid or reserved Bushmesh map-pack ID." }
         val directory = packDirectory(packId)
         BushMeshVerifiedMapPackStore.forget(reactContext.filesDir, packId)
         val removed = !directory.exists() || directory.deleteRecursively()
@@ -469,7 +526,7 @@ class BushMeshMapPackModule(
     expectedSha256: String,
     format: String,
   ): String {
-    require(PACK_ID_REGEX.matches(packId)) { "Invalid Bushmesh map-pack ID." }
+    require(PACK_ID_REGEX.matches(packId) && packId != BUILTIN_ID) { "Invalid or reserved Bushmesh map-pack ID." }
     require(SHA256_REGEX.matches(expectedSha256)) {
       "Invalid Bushmesh map-pack SHA-256."
     }

@@ -42,7 +42,10 @@ type NativeMapPackProgress = {
   state?: unknown;
 };
 
+export const BUILTIN_AUSTRALIA_ID = 'bushmesh-au-builtin-v1';
+
 type NativeMapPackModule = {
+  provisionBundledMaps?: () => Promise<{manifestJson: string; regionsJson: string; artifact: NativeMapPackArtifact}>;
   downloadPack: (
     packId: string,
     manifestVersion: string,
@@ -182,6 +185,24 @@ function assertArtifactMatchesManifest(
 export const nativeMapPacks = {
   isSupported(): boolean {
     return Platform.OS === 'android' && module !== undefined;
+  },
+
+  async provisionBundledMaps(): Promise<{manifest: BushMeshMapPackManifestV1; artifact: BushMeshInstalledMapArtifact; regions: BushMeshMapPackManifestV1[]} | null> {
+    if (!this.isSupported() || !module?.provisionBundledMaps) return null;
+    const result = await module.provisionBundledMaps();
+    const manifest: unknown = JSON.parse(result.manifestJson);
+    validateMapPackManifest(manifest);
+    if (manifest.id !== BUILTIN_AUSTRALIA_ID) throw new Error('Unexpected built-in map identity.');
+    const artifact = artifactFromNative(result.artifact);
+    assertArtifactMatchesManifest(manifest, artifact);
+    const raw: unknown = JSON.parse(result.regionsJson);
+    if (!Array.isArray(raw) || raw.length > 100) throw new Error('Invalid bundled region catalogue.');
+    const regions = raw.map((entry: unknown) => {
+      validateMapPackManifest(entry);
+      if (entry.id === BUILTIN_AUSTRALIA_ID) throw new Error('Reserved map ID.');
+      return entry;
+    });
+    return {manifest, artifact, regions};
   },
 
   canImport(): boolean {

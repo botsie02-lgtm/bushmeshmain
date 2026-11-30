@@ -36,6 +36,8 @@ import {
 } from './convoyMapModel';
 import {MapCoordinate} from './offlineMapPacks';
 import {nativeOfflineTileSource} from './nativeOfflineTileSource';
+import {BUILTIN_AUSTRALIA_ID} from '../native/NativeMapPacks';
+import {tileIntersectsMapPack} from './convoyMapModel';
 import type {FieldChannelPosition} from './fieldChannelPositionAdapter';
 import {BoundedOfflineTileQueue, tileRequestsNearestCentre} from './offlineTileQueue';
 import {projectOfflinePolyline} from './offlineTrackProjection';
@@ -132,7 +134,7 @@ export function ConvoyMap({
   const [orientation, setOrientation] = useState<ConvoyMapOrientation>('north-up');
   const [requestedPackId, setRequestedPackId] = useState<string | null>(null);
   const [showFieldPositions, setShowFieldPositions] = useState(false);
-  const [zoom, setZoom] = useState(13);
+  const [zoom, setZoom] = useState(operationalControls && !selfFix ? 4 : 13);
   const [manualCenter, setManualCenter] = useState<MapCoordinate | null>(null);
   const [uris, setUris] = useState<Record<string, string>>({});
   const [tileState, setTileState] = useState<Record<string, TileLoadState>>({});
@@ -164,13 +166,11 @@ export function ConvoyMap({
     ),
     [effectiveSelf, activeConvoyId, authorisedMembers, nowMs, clockMs],
   );
-  const pack = useMemo(
-    () => selectRenderableMapPack(packCatalog, requestedPackId),
-    [packCatalog, requestedPackId],
-  );
+  const builtIn = useMemo(() => selectRenderableMapPack(packCatalog, BUILTIN_AUSTRALIA_ID), [packCatalog]);
+  const overview = useMemo(() => builtIn ? mapPackBoundsCenter(builtIn.manifest) : null, [builtIn]);
   const requestedCamera = useMemo(
-    () => resolveConvoyMapCamera(scene, cameraMode, orientation, manualCenter),
-    [scene, cameraMode, orientation, manualCenter],
+    () => resolveConvoyMapCamera(scene, cameraMode, orientation, manualCenter ?? overview),
+    [scene, cameraMode, orientation, manualCenter, overview],
   );
   const camera = useMemo(() => {
     const next = stabilizeConvoyMapCamera(stableCameraRef.current, requestedCamera, zoom);
@@ -178,12 +178,22 @@ export function ConvoyMap({
     return next;
   }, [requestedCamera, zoom]);
   const center = camera.center;
+  const readyPacks = useMemo(() => packCatalog.filter(entry => selectRenderableMapPack([entry], entry.manifest.id) !== null), [packCatalog]);
+  const pack = useMemo(() => {
+    if (!builtIn) return selectRenderableMapPack(packCatalog, requestedPackId);
+    const selected = readyPacks.find(entry => entry.manifest.id === requestedPackId);
+    if (selected && center && coordinateInManifest(center, selected.manifest)) return selected;
+    return readyPacks.filter(entry => entry !== builtIn && center && coordinateInManifest(center, entry.manifest) &&
+      zoom >= entry.manifest.minZoom && zoom <= entry.manifest.maxZoom)
+      .sort((a, b) => b.manifest.maxZoom - a.manifest.maxZoom)[0] ?? builtIn;
+  }, [builtIn, packCatalog, readyPacks, requestedPackId, center, zoom]);
+  const maxDisplayZoom = builtIn ? Math.max(builtIn.manifest.maxZoom + 6, ...readyPacks.map(entry => entry.manifest.maxZoom)) : pack?.manifest.maxZoom ?? 20;
   const displayZoom = useMemo(() => {
     if (!pack) {
       return zoom;
     }
     if (cameraMode !== 'frame-convoy' || !center) {
-      return Math.max(pack.manifest.minZoom, Math.min(pack.manifest.maxZoom, zoom));
+      return Math.max(builtIn?.manifest.minZoom ?? pack.manifest.minZoom, Math.min(maxDisplayZoom, zoom));
     }
     return fitConvoyZoom(
       (scene.points.some(point => !point.lastKnown)
@@ -195,15 +205,15 @@ export function ConvoyMap({
       pack.manifest.minZoom,
       pack.manifest.maxZoom,
     );
-  }, [pack, cameraMode, center, zoom, scene, viewport]);
+  }, [pack, builtIn, maxDisplayZoom, cameraMode, center, zoom, scene, viewport]);
 
-  const tiles = useMemo(
-    () =>
-      pack && center
-        ? planConvoyMapTiles(pack, center, displayZoom, viewport, camera.rotationDegrees)
-        : [],
-    [pack, center, displayZoom, viewport, camera.rotationDegrees],
-  );
+  const tiles = useMemo(() => {
+    if (!pack || !center) return [];
+    if (!builtIn) return planConvoyMapTiles(pack, center, displayZoom, viewport, camera.rotationDegrees);
+    // Plan in display coordinates, including the overview beneath regional coverage.
+    const planner = {...builtIn, manifest: {...builtIn.manifest, maxZoom: maxDisplayZoom}};
+    return planConvoyMapTiles(planner, center, displayZoom, viewport, camera.rotationDegrees);
+  }, [pack, builtIn, maxDisplayZoom, center, displayZoom, viewport, camera.rotationDegrees]);
 
   const tileKeys = useMemo(
     () => [...new Set(tiles.map(tile => tile.key))],
@@ -222,19 +232,28 @@ export function ConvoyMap({
 
   // Archive fingerprint is scoped to the existing native verification receipt.
   // No content URI or remotely supplied path is used to request a tile.
-  const artifactKey = pack?.artifact
-    ? [
-        pack.manifest.id, pack.manifest.version, pack.artifact.sha256,
-        String(pack.artifact.bytes), String(pack.artifact.verifiedAtMs),
-        pack.artifact.localUri,
-      ].join('/')
-    : null;
+  const artifactKey = pack?.artifact ? readyPacks.map(entry =>
+    [entry.manifest.id, entry.manifest.version, entry.artifact?.sha256,
+      entry.artifact?.verifiedAtMs].join('/')).join('|') + ':' + (requestedPackId ?? 'auto') : null;
 
   useEffect(() => {
     const queue = new BoundedOfflineTileQueue<ConvoyMapTile>(
-      tile => pack
-        ? tileSource.readTile({pack, z: tile.z, x: tile.x, y: tile.y})
-        : Promise.resolve(null),
+      async tile => {
+        if (!pack) return null;
+        if (!builtIn) return tileSource.readTile({pack, z: tile.z, x: tile.x, y: tile.y});
+        const candidates = readyPacks.filter(entry => entry !== builtIn &&
+          tile.z >= entry.manifest.minZoom && tile.z <= entry.manifest.maxZoom &&
+          tileIntersectsMapPack(tile, entry.manifest))
+          .sort((a, b) => Number(b.manifest.id === requestedPackId) - Number(a.manifest.id === requestedPackId) ||
+            b.manifest.maxZoom - a.manifest.maxZoom);
+        for (const candidate of [...candidates, builtIn]) {
+          try {
+            const uri = await tileSource.readTile({pack: candidate, z: tile.z, x: tile.x, y: tile.y});
+            if (uri && isOfflineTileUri(uri)) return uri;
+          } catch { /* Missing or corrupt optional archive: try the next local source. */ }
+        }
+        return null;
+      },
       view => {
         setUris(view.uris);
         setTileState(previous => {
@@ -253,7 +272,7 @@ export function ConvoyMap({
       queue.dispose();
       if (tileQueueRef.current === queue) tileQueueRef.current = null;
     };
-  }, [pack, tileSource]);
+  }, [pack, builtIn, readyPacks, requestedPackId, tileSource]);
 
   useEffect(() => {
     const scope = artifactKey && tileSource.isAvailable() ? artifactKey : null;
@@ -493,7 +512,7 @@ export function ConvoyMap({
           if (cameraMode === 'frame-convoy' && center) {
             setManualCenter(center); setCameraMode('free');
           }
-          setZoom(Math.min(pack?.manifest.maxZoom ?? 20, displayZoom + 1));
+          setZoom(Math.min(maxDisplayZoom, displayZoom + 1));
         }} />
         {missingTiles > 0 ? (
           <MapButton label="RETRY TILES" onPress={() => tileQueueRef.current?.retryVisible()} />
@@ -556,14 +575,14 @@ export function ConvoyMap({
 
       {operationalControls ? (
         <>
-          {mapStatus !== 'OFFLINE BASEMAP READY' ? (
+          {mapStatus !== 'OFFLINE BASEMAP READY' || (builtIn && displayZoom > builtIn.manifest.maxZoom) ? (
             <View pointerEvents="none" style={styles.operationalStatus}>
-              <Text style={styles.mapStatus}>{mapStatus}</Text>
+              <Text style={styles.mapStatus}>{mapStatus}{builtIn && displayZoom > builtIn.manifest.maxZoom ? ' · Overview enlarged where detail unavailable' : ''}</Text>
             </View>
           ) : null}
           {pack?.manifest.attribution ? (
             <View pointerEvents="none" style={styles.operationalAttribution}>
-              <Text style={styles.attribution}>{pack.manifest.attribution}</Text>
+              <Text style={styles.attribution}>{builtIn && readyPacks.length > 1 ? [...new Set(readyPacks.map(entry => entry.manifest.attribution).filter(Boolean))].join(' · ') : pack.manifest.attribution}</Text>
             </View>
           ) : null}
           {optionsOpen ? (
@@ -576,7 +595,7 @@ export function ConvoyMap({
                     <MapButton key={entry.manifest.id}
                       label={entry.manifest.name}
                       selected={pack?.manifest.id === entry.manifest.id}
-                      onPress={() => setRequestedPackId(entry.manifest.id)} />
+                      onPress={() => {setRequestedPackId(entry.manifest.id); setManualCenter(mapPackBoundsCenter(entry.manifest)); setCameraMode('free'); setZoom(entry.manifest.id === BUILTIN_AUSTRALIA_ID ? 4 : Math.min(entry.manifest.maxZoom, 13));}} />
                   ))}
                   <MapButton label="AUTO" selected={requestedPackId === null}
                     onPress={() => setRequestedPackId(null)} />

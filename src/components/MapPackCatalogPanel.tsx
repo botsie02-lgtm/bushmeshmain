@@ -86,6 +86,9 @@ function progressText(
 export function MapPackCatalogPanel(): React.JSX.Element {
   const {
     packCatalog,
+    builtInPack,
+    bundledRegionIds = [],
+    builtInError,
     packProgressById,
     mapPersistenceStatus,
     mapPersistenceError,
@@ -233,6 +236,14 @@ export function MapPackCatalogPanel(): React.JSX.Element {
       ) : null}
       {message ? <Text style={styles.message}>{message}</Text> : null}
 
+      <View style={styles.packCard}>
+        <Text style={styles.packName}>Australia · built-in overview</Text>
+        <Text style={styles.packDetail}>{builtInPack ? 'Included with app · verified · ' + formatBytes(builtInPack.manifest.expectedBytes) : 'Checking bundled archive…'}</Text>
+        <Text style={styles.packDetail}>{builtInPack?.manifest.attribution ?? 'Natural Earth · public domain'}</Text>
+        {builtInError ? <Text style={styles.packError}>{builtInError}</Text> : null}
+        <Text style={styles.packDetail}>Always retained. Overview roads only; install detailed regions for local navigation.</Text>
+      </View>
+      <Text style={styles.explainer}>Optional installed storage: {formatBytes(packCatalog.reduce((sum, entry) => sum + (entry.artifact?.bytes ?? 0), 0))}. Field-test regions use verified local file import; no permanent download host configured.</Text>
       <TrustedMapPackProvisioner />
 
       {packCatalog.length === 0 ? (
@@ -241,7 +252,7 @@ export function MapPackCatalogPanel(): React.JSX.Element {
           <Text style={styles.emptyText}>
             The demo coverage pack is intentionally excluded from this catalog.
             Use ADD REVIEWED MAP PACK above to register a locally generated,
-            independently reviewed archive manifest. No pack is bundled by default.
+            independently reviewed archive manifest. Built-in Australia is managed separately.
           </Text>
         </View>
       ) : (
@@ -281,7 +292,7 @@ export function MapPackCatalogPanel(): React.JSX.Element {
                     {formatBytes(manifest.expectedBytes)}
                   </Text>
                   <Text style={styles.packDetail}>
-                    v{manifest.version} · {manifest.source.kind === 'remote' ? 'HTTPS' : 'LOCAL IMPORT'}
+                    v{manifest.version} · {bundledRegionIds.includes(manifest.id) ? 'APP-BUNDLED CATALOGUE · FILE IMPORT' : manifest.source.kind === 'remote' ? 'HTTPS · OPERATOR REVIEWED' : 'USER IMPORT'}
                   </Text>
                 </View>
                 <Text
@@ -296,6 +307,7 @@ export function MapPackCatalogPanel(): React.JSX.Element {
                 </Text>
               </View>
 
+              {manifest.attribution ? <Text style={styles.packDetail}>{manifest.attribution}</Text> : null}
               {progressLabel ? (
                 <View style={styles.progressBlock}>
                   <Text style={styles.progressText}>{progressLabel}</Text>

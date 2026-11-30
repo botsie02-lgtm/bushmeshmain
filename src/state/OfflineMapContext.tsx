@@ -28,6 +28,7 @@ import {
 } from '../maps/offlineMapPacks';
 import {
   BushMeshMapPackProgress,
+  BUILTIN_AUSTRALIA_ID,
   nativeMapPacks,
 } from '../native/NativeMapPacks';
 import {androidMapStatePersistence} from '../persistence/AndroidMapStatePersistence';
@@ -42,6 +43,9 @@ export type MapPersistenceStatus =
 type OfflineMapContextValue = {
   packs: OfflineMapPack[];
   packCatalog: BushMeshMapPackCatalogEntry[];
+  builtInPack: BushMeshMapPackCatalogEntry | null;
+  bundledRegionIds: readonly string[];
+  builtInError: string | null;
   packProgressById: Record<string, BushMeshMapPackProgress>;
   requiredTripPoints: MapCoordinate[];
   coverage: TripMapCoverage;
@@ -93,6 +97,10 @@ export function OfflineMapProvider({
   const [packCatalog, setPackCatalog] = useState<BushMeshMapPackCatalogEntry[]>(
     [],
   );
+  const [builtInPack, setBuiltInPack] = useState<BushMeshMapPackCatalogEntry | null>(null);
+  const [bundledRegions, setBundledRegions] = useState<BushMeshMapPackManifestV1[]>([]);
+  const [builtInError, setBuiltInError] = useState<string | null>(null);
+  const bundledRegionIds = useMemo(() => bundledRegions.map(region => region.id), [bundledRegions]);
   const [packProgressById, setPackProgressById] = useState<
     Record<string, BushMeshMapPackProgress>
   >({});
@@ -114,11 +122,32 @@ export function OfflineMapProvider({
   const mapPackImportSupported = nativeMapPacks.canImport();
   const packs = useMemo(
     () => [
-      ...offlineMapPacksFromCatalog(packCatalog),
+      ...offlineMapPacksFromCatalog(builtInPack ? [builtInPack, ...packCatalog] : packCatalog),
       ...simulatedPacks.map(clonePack),
     ],
-    [packCatalog, simulatedPacks],
+    [builtInPack, packCatalog, simulatedPacks],
   );
+
+  useEffect(() => {
+    let active = true;
+    if (typeof nativeMapPacks.provisionBundledMaps !== 'function') return;
+    nativeMapPacks.provisionBundledMaps().then(result => {
+      if (!active || !result) return;
+      setBuiltInPack({manifest: result.manifest, artifact: result.artifact, installState: 'ready', lastError: null});
+      setBundledRegions(result.regions);
+    }).catch(error => {
+      if (active) setBuiltInError(errorMessage(error, 'Built-in Australian map could not be verified.'));
+    });
+    return () => {active = false;};
+  }, []);
+
+  useEffect(() => {
+    if (mapPersistenceStatus !== 'ready' || bundledRegions.length === 0) return;
+    setPackCatalog(current => {
+      const missing = bundledRegions.filter(region => !current.some(entry => entry.manifest.id === region.id));
+      return missing.reduce(registerCatalogManifest, current);
+    });
+  }, [mapPersistenceStatus, bundledRegions, packCatalog]);
 
   useEffect(() => {
     if (!mapPackInstallSupported) {
@@ -280,6 +309,9 @@ export function OfflineMapProvider({
 
   const registerMapPackManifest = useCallback(
     (manifest: BushMeshMapPackManifestV1) => {
+      if (manifest.id === BUILTIN_AUSTRALIA_ID || bundledRegionIds.includes(manifest.id)) {
+        throw new Error('This map ID is reserved for the app-bundled catalogue.');
+      }
       setPackCatalog(current => registerCatalogManifest(current, manifest));
       setPackProgressById(current => {
         const next = {...current};
@@ -290,7 +322,7 @@ export function OfflineMapProvider({
         current.filter(pack => pack.id !== manifest.id),
       );
     },
-    [],
+    [bundledRegionIds],
   );
 
   const installMapPack = useCallback(
@@ -498,6 +530,9 @@ export function OfflineMapProvider({
     () => ({
       packs,
       packCatalog,
+      builtInPack,
+      bundledRegionIds,
+      builtInError,
       packProgressById,
       requiredTripPoints,
       coverage,
@@ -519,6 +554,9 @@ export function OfflineMapProvider({
     [
       packs,
       packCatalog,
+      builtInPack,
+      bundledRegionIds,
+      builtInError,
       packProgressById,
       requiredTripPoints,
       coverage,

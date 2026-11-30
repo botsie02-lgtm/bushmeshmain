@@ -121,6 +121,7 @@ export function MapScreen({
   const {
     packs,
     packCatalog,
+    builtInPack,
     coverage,
     requiredTripPoints,
     loadDemoHighCountryPack,
@@ -155,6 +156,7 @@ export function MapScreen({
     () => activePlan ? projectOfflinePolyline(activePlan.geometry) : [],
     [activePlan],
   );
+  const renderCatalog = useMemo(() => builtInPack ? [builtInPack, ...packCatalog] : packCatalog, [builtInPack, packCatalog]);
   const visibleOverlays = useMemo<ConvoyMapOverlay[]>(() => [
     ...overlays,
     ...(projectedRoute.length >= 2 && activePlan ? [{
@@ -203,7 +205,7 @@ export function MapScreen({
               ? {...localPosition, headingDegrees: null, receivedAtMs: 0}
               : null
         }
-        packCatalog={packCatalog}
+        packCatalog={renderCatalog}
         overlays={visibleOverlays}
         fieldChannelPositions={fieldChannelPositions}
         tileSource={tileSource}
