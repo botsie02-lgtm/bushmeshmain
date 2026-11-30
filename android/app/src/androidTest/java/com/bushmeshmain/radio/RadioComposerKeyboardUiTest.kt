@@ -46,7 +46,7 @@ class RadioComposerKeyboardUiTest {
       return result.get()
     }
     // Start the real RN host. Radio is lazy-mounted; prepare the catalogue
-    // while the app is still on its initial Drive tab.
+    // while the app is still on its initial Convoy map tab.
     val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     val host = (context.applicationContext as MainApplication).reactHost
     var fixtureStore: BushMeshPersistenceModule? = null
@@ -59,15 +59,35 @@ class RadioComposerKeyboardUiTest {
     fun appRoot(): AccessibilityNodeInfo? = automation.windows.asSequence()
       .mapNotNull { it.root }.firstOrNull { it.packageName?.toString() == context.packageName }
       ?: automation.rootInActiveWindow?.takeIf { it.packageName?.toString() == context.packageName }
-    fun find(node: AccessibilityNodeInfo?, label: String): Rect? {
+    fun find(node: AccessibilityNodeInfo?, label: String, selected: Boolean? = null, within: Rect? = null): Rect? {
       if (node == null) return null
-      if (node.contentDescription?.toString() == label || node.text?.toString() == label) {
+      if ((node.contentDescription?.toString() == label || node.text?.toString() == label) &&
+          (selected == null || node.isSelected == selected)) {
         val rect = Rect()
         node.getBoundsInScreen(rect)
-        if (node.isVisibleToUser && !rect.isEmpty) return rect
+        if (node.isVisibleToUser && !rect.isEmpty &&
+            (within == null || within.contains(rect.centerX(), rect.centerY()))) return rect
       }
-      for (i in 0 until node.childCount) find(node.getChild(i), label)?.let { return it }
+      for (i in 0 until node.childCount) find(node.getChild(i), label, selected, within)?.let { return it }
       return null
+    }
+    fun navigationBounds(): Rect? {
+      val value = AtomicReference<Rect?>()
+      instrumentation.runOnMainSync {
+        val nav = activity.window.decorView.findViewWithTag<View>("radio-ime-bottom-navigation")
+        val rect = Rect()
+        if (nav != null && nav.isShown && nav.getGlobalVisibleRect(rect)) value.set(rect)
+      }
+      return value.get()
+    }
+    fun awaitTab(label: String, selected: Boolean): Rect {
+      val deadline = SystemClock.uptimeMillis() + 20_000
+      while (SystemClock.uptimeMillis() < deadline) {
+        val bounds = navigationBounds()
+        if (bounds != null) find(appRoot(), label, selected, bounds)?.let { return it }
+        SystemClock.sleep(200)
+      }
+      error("Tab unavailable: $label selected=$selected")
     }
     fun await(label: String): Rect {
       val deadline = SystemClock.uptimeMillis() + 20_000
@@ -77,8 +97,7 @@ class RadioComposerKeyboardUiTest {
       }
       error("UI action unavailable: " + label)
     }
-    fun tap(label: String) {
-      val r = await(label)
+    fun touch(r: Rect) {
       val now = SystemClock.uptimeMillis()
       for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
         val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, r.exactCenterX(), r.exactCenterY(), 0)
@@ -87,6 +106,7 @@ class RadioComposerKeyboardUiTest {
       }
       instrumentation.waitForIdleSync()
     }
+    fun tap(label: String) = touch(await(label))
     var phase = "startup"
     fun trace(message: String) {
       val line = "phase=$phase $message"
@@ -276,7 +296,12 @@ class RadioComposerKeyboardUiTest {
     }
     try {
       // Waiting for actual UI ensures the production React instance is running.
-      await("Radio")
+      awaitTab("Convoy", true)
+      awaitTab("Radio", false)
+      await("Map options")
+      await("Open Radio for dictation")
+      await("Convoy options")
+      trace("CONVOY_STARTUP_VERIFIED")
       val deadline = SystemClock.uptimeMillis() + 20_000
       var reactContext: ReactApplicationContext? = null
       while (reactContext == null && SystemClock.uptimeMillis() < deadline) {
@@ -298,7 +323,15 @@ class RadioComposerKeyboardUiTest {
       assertTrue(nativeCall { store.saveChatPreferences(fixture, it) } == true)
       fixtureSaved = true
       assertTrue("Encrypted catalogue readback mismatch", nativeCall { store.loadChatPreferences(it) } == fixture)
-      tap("Radio")
+      phase = "radio-selection"
+      touch(awaitTab("Radio", false))
+      awaitTab("Radio", true)
+      trace("RADIO_TAB_SELECTED")
+      phase = "catalogue-hydration"
+      await("Conversation inbox")
+      await("Open chat Keyboard Alpha")
+      await("Open chat Keyboard Bravo")
+      trace("CATALOGUE_READY")
       tap("Open chat Keyboard Alpha")
       phase = "alpha-initial-closed"
       val closedSend = await(sendLabel)

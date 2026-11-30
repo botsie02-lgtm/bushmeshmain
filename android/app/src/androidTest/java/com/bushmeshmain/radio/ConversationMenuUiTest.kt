@@ -44,7 +44,7 @@ class ConversationMenuUiTest {
       return result.get()
     }
     // Start the real RN host. Radio is lazy-mounted; prepare the catalogue
-    // while the app is still on its initial Drive tab.
+    // while the app is still on its initial Convoy map tab.
     val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     val host = (context.applicationContext as MainApplication).reactHost
     var fixtureStore: BushMeshPersistenceModule? = null
@@ -265,9 +265,12 @@ class ConversationMenuUiTest {
     }
     try {
       // Waiting for actual UI ensures the production React instance is running.
-      await("Drive", true, tab = true)
+      await("Convoy", true, tab = true)
       await("Radio", false, tab = true)
-      checkpoint("drive-before-fixture")
+      await("Map options")
+      await("Open Radio for dictation")
+      await("Convoy options")
+      checkpoint("convoy-before-fixture", screenshot = true)
       val fontScale = activity.resources.configuration.fontScale
       val viewport = activity.windowManager.currentWindowMetrics.bounds
       trace("MENU_VIEWPORT constrained=$constrained fontScale=$fontScale bounds=$viewport")

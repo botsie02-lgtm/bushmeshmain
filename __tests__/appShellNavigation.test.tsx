@@ -124,7 +124,7 @@ function pressByLabel(renderer: ReactTestRenderer.ReactTestRenderer, label: stri
   match.props.onPress();
 }
 
-test('five top tabs start on safe Drive, with no automatic public contacts or map', async () => {
+test('five tabs start on the full-screen Convoy map without unverified member positions', async () => {
   let renderer!: ReactTestRenderer.ReactTestRenderer;
   await ReactTestRenderer.act(() => {
     renderer = ReactTestRenderer.create(<AppShell />);
@@ -135,8 +135,20 @@ test('five top tabs start on safe Drive, with no automatic public contacts or ma
     'drive', 'radio', 'convoy', 'contacts', 'device',
   ]);
   expect(tabs).toHaveLength(5);
-  expect(tabs[0].props.accessibilityState.selected).toBe(true);
-  expect(StyleSheet.flatten(tabs[0].props.style).minHeight).toBeGreaterThanOrEqual(56);
+  expect(tabs.map(tab => tab.props.accessibilityState.selected)).toEqual([false, false, true, false, false]);
+  expect(StyleSheet.flatten(tabs[2].props.style).minHeight).toBeGreaterThanOrEqual(56);
+  const startupMap = renderer.root.findByType(MapScreen);
+  expect(startupMap.props.activeConvoyId).toBeNull();
+  expect(startupMap.props.authorisedMembers).toEqual([]);
+  expect(startupMap.props.operationalControls).toBeDefined();
+  expect(renderer.root.findAllByType(RadioScreen)).toHaveLength(0);
+  expect(renderer.root.findAllByType(ConnectedFieldReadinessDashboard)).toHaveLength(0);
+  expect(visibleText(renderer)).not.toContain('OFF-GRID VEHICLE NETWORK');
+  expect(visibleText(renderer)).not.toContain('Travel together. Stay informed.');
+  expect(visibleText(renderer)).not.toContain('UNTRUSTED PUBLIC DEVICE');
+
+  await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Drive');});
+  expect(renderedTabs(renderer)[0].props.accessibilityState.selected).toBe(true);
   expect(visibleText(renderer)).toContain('No verified convoy');
   const field = renderer.root.findByType(ConnectedFieldReadinessDashboard);
   expect(field.props.roster).toBeNull();
@@ -281,6 +293,7 @@ test('field pulse routes to existing five-tab destinations without ownership cha
   await ReactTestRenderer.act(async () => {
     renderer = ReactTestRenderer.create(<AppShell />);
   });
+  await ReactTestRenderer.act(async () => {pressByLabel(renderer, 'Drive');});
   const pulse = renderer.root.findByType(ConnectedFieldPulse);
   expect(pulse.props.compact).toBe(true);
   await ReactTestRenderer.act(async () => {pulse.props.onOpen('maps');});

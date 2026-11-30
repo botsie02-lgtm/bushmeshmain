@@ -220,7 +220,7 @@ function LegacyNotice({kind}: {kind: 'map' | 'drive' | 'convoy'}): React.JSX.Ele
 }
 
 export function AppShell(): React.JSX.Element {
-  const [activeTab, setActiveTab] = useState<MainTab>('drive');
+  const [activeTab, setActiveTab] = useState<MainTab>('convoy');
   const [driveView, setDriveView] = useState<DriveView>('home');
   const [convoyView, setConvoyView] = useState<ConvoyView>('map');
   const [deviceView, setDeviceView] = useState<DeviceView>('hub');

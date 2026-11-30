@@ -84,12 +84,12 @@ qualify_menu() {
     reset_synthetic_fixture || { record_stage "$prefix-fixture-isolation" failed; exit 1; }
   fi
   if [ "$menu_result" -eq 0 ]; then
-    local stages=(drive-before-fixture fixture-written radio-selected catalogue-ready alpha-menu back-dismissed bravo-menu button-dismissed)
+    local stages=(convoy-before-fixture fixture-written radio-selected catalogue-ready alpha-menu back-dismissed bravo-menu button-dismissed)
     if [ -z "$suffix" ]; then stages+=(backdrop-dismissed bravo-details details-returned complete); fi
     for stage in "${stages[@]}"; do
       test -s "$out/$prefix-$stage.txt" || menu_result=1
     done
-    for stage in alpha-menu bravo-menu; do
+    for stage in convoy-before-fixture alpha-menu bravo-menu; do
       test -s "$out/$prefix-$stage.png" || menu_result=1
     done
     test "$(grep -c 'HEADING_VISIBLE' "$out/$prefix-stages.txt")" -ge 2 || menu_result=1
@@ -125,6 +125,9 @@ for round in 1 2 3; do
   else
     fixture_contaminated=0
   fi
+  grep -Fq 'phase=startup CONVOY_STARTUP_VERIFIED' "$transitions" || round_result=1
+  grep -Fq 'phase=radio-selection RADIO_TAB_SELECTED' "$transitions" || round_result=1
+  grep -Fq 'phase=catalogue-hydration CATALOGUE_READY' "$transitions" || round_result=1
   grep -Fq 'phase=alpha-multiline DRAFT_EXACT expected="" observed="" focused=true' "$transitions" || round_result=1
   for screenshot in keyboard-closed.png keyboard-multiline.png keyboard-reopen-1.png keyboard-reopen-2.png keyboard-reopen-3.png keyboard-quick-message.png keyboard-final.png; do
     destination="$out/keyboard-run-$round-${screenshot#keyboard-}"
