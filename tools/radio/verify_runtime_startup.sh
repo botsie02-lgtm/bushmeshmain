@@ -70,6 +70,22 @@ if [ "$mode" != ui ]; then
   independent_test RuntimeLifecycleDeniedTest || overall=1
 fi
 if [ "$mode" != native ]; then
+if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ]; then
+  # No GPS permission, no mobile data or Wi-Fi; this must render actual packaged tiles.
+  map_result=0
+  adb shell cmd connectivity airplane-mode enable || map_result=1
+  adb shell svc wifi disable || map_result=1
+  adb shell svc data disable || map_result=1
+  if [ "$map_result" -eq 0 ]; then
+    independent_test BuiltInMapUiTest || map_result=1
+    adb pull "/sdcard/Android/data/$pkg/files/builtin-map-first-launch.png" "$out/builtin-map-first-launch.png" || map_result=1
+    test -s "$out/builtin-map-first-launch.png" || map_result=1
+    # A second independent process must reuse the verified private archive.
+    independent_test BuiltInMapUiTest "-cold-restart" || map_result=1
+  fi
+  if [ "$map_result" -eq 0 ]; then record_stage builtin-map-offline-startup passed; else record_stage builtin-map-offline-startup failed; fi
+  adb shell cmd connectivity airplane-mode disable || overall=1
+fi
 qualify_menu() {
   local suffix="$1" prefix="menu" menu_result=0
   if [ "$suffix" = "-constrained" ]; then prefix="menu-constrained"; fi

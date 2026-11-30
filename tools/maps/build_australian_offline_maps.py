@@ -69,7 +69,7 @@ def add(features, geometry, kind, minimum, name="", priority=0):
     features.append((project(geometry), kind, minimum, str(name)[:90], priority))
 
 
-def load_natural_earth(root, bounds):
+def load_natural_earth(root, bounds, overview):
     features = []
     clip = box(*bounds).buffer(2)
     for category, layer, kind, minimum in NE_LAYERS:
@@ -96,7 +96,7 @@ def load_natural_earth(root, bounds):
             add(features, geometry, kind, zoom, name if kind == "place" else "", rank)
     # Each source must actually contribute Australian features.
     counts = Counter(f[1] for f in features)
-    for required in ("land", "water", "river", "boundary", "major", "place"):
+    for required in (("land", "water", "river", "boundary", "major", "place") if overview else ("land",)):
         if not counts[required]:
             raise ValueError(f"Natural Earth missing {required}")
     return features
@@ -146,6 +146,10 @@ def load_osm(path, bounds):
                     add(features, line.representative_point(), "street-label", 13 if h in major else 15, name)
             elif camp:
                 add(features, line.representative_point(), "camp", 12, t.get("name") or "Campsite")
+            elif water and len(points) >= 4 and points[0] == points[-1]:
+                from shapely.geometry import Polygon
+                polygon = shapely.make_valid(Polygon(points)).intersection(clip)
+                add(features, polygon, "water", 11)
             else:
                 add(features, line, "river", 11 if t.get("waterway") == "river" else 13)
     Handler().apply_file(str(path), locations=True, idx="flex_mem")
@@ -228,9 +232,15 @@ def build(name, root, out, pbf):
     archive = out / f"{name}.mbtiles"
     if archive.exists():
         raise ValueError("Refusing to overwrite map")
-    features = load_natural_earth(root, bounds)
+    features = load_natural_earth(root, bounds, pbf is None)
     if pbf:
-        features.extend(load_osm(pbf, bounds))
+        regional = load_osm(pbf, bounds)
+        counts = Counter(f[1] for f in regional)
+        if name == "high-country" and not all(counts[k] for k in ("track", "river", "camp")):
+            raise ValueError("High Country source lacks mapped track, waterway or campsite features")
+        if name == "melbourne" and not counts["street-label"]:
+            raise ValueError("Melbourne source lacks named roads")
+        features.extend(regional)
     tree = STRtree([f[0] for f in features])
     attribution = "Natural Earth (public domain)"
     if pbf:

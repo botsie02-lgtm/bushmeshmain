@@ -83,7 +83,7 @@ class BushMeshOfflineTilesModule(
   /** Only the APK's built-in overview may be enlarged. Never claim new detail. */
   @ReactMethod
   fun readOverviewTileBase64(version: String, sourceZoom: Int, z: Int, x: Int, y: Int, promise: Promise) {
-    if (!BushMeshTileCoordinates.valid(z, x, y) || sourceZoom < 0 || z - sourceZoom !in 1..6) {
+    if (!BushMeshTileCoordinates.valid(z, x, y) || sourceZoom < 0 || z - sourceZoom !in 1..7) {
       promise.resolve(null)
       return
     }

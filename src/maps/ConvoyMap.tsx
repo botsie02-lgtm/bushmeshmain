@@ -134,7 +134,7 @@ export function ConvoyMap({
   const [orientation, setOrientation] = useState<ConvoyMapOrientation>('north-up');
   const [requestedPackId, setRequestedPackId] = useState<string | null>(null);
   const [showFieldPositions, setShowFieldPositions] = useState(false);
-  const [zoom, setZoom] = useState(operationalControls && !selfFix ? 4 : 13);
+  const [zoom, setZoom] = useState(operationalControls && !selfFix ? 3 : 13);
   const [manualCenter, setManualCenter] = useState<MapCoordinate | null>(null);
   const [uris, setUris] = useState<Record<string, string>>({});
   const [tileState, setTileState] = useState<Record<string, TileLoadState>>({});
@@ -187,7 +187,7 @@ export function ConvoyMap({
       zoom >= entry.manifest.minZoom && zoom <= entry.manifest.maxZoom)
       .sort((a, b) => b.manifest.maxZoom - a.manifest.maxZoom)[0] ?? builtIn;
   }, [builtIn, packCatalog, readyPacks, requestedPackId, center, zoom]);
-  const maxDisplayZoom = builtIn ? Math.max(builtIn.manifest.maxZoom + 6, ...readyPacks.map(entry => entry.manifest.maxZoom)) : pack?.manifest.maxZoom ?? 20;
+  const maxDisplayZoom = builtIn ? Math.max(builtIn.manifest.maxZoom + 7, ...readyPacks.map(entry => entry.manifest.maxZoom)) : pack?.manifest.maxZoom ?? 20;
   const displayZoom = useMemo(() => {
     if (!pack) {
       return zoom;
@@ -212,8 +212,19 @@ export function ConvoyMap({
     if (!builtIn) return planConvoyMapTiles(pack, center, displayZoom, viewport, camera.rotationDegrees);
     // Plan in display coordinates, including the overview beneath regional coverage.
     const planner = {...builtIn, manifest: {...builtIn.manifest, maxZoom: maxDisplayZoom}};
-    return planConvoyMapTiles(planner, center, displayZoom, viewport, camera.rotationDegrees);
-  }, [pack, builtIn, maxDisplayZoom, center, displayZoom, viewport, camera.rotationDegrees]);
+    const result = planConvoyMapTiles(planner, center, displayZoom, viewport, camera.rotationDegrees);
+    const seen = new Set(result.map(tile => tile.renderKey));
+    for (const region of readyPacks) {
+      if (region === builtIn || displayZoom < region.manifest.minZoom || displayZoom > region.manifest.maxZoom) continue;
+      for (const tile of planConvoyMapTiles(region, center, displayZoom, viewport, camera.rotationDegrees)) {
+        if (!seen.has(tile.renderKey)) {
+          result.push(tile);
+          seen.add(tile.renderKey);
+        }
+      }
+    }
+    return result;
+  }, [pack, builtIn, readyPacks, maxDisplayZoom, center, displayZoom, viewport, camera.rotationDegrees]);
 
   const tileKeys = useMemo(
     () => [...new Set(tiles.map(tile => tile.key))],
@@ -236,12 +247,12 @@ export function ConvoyMap({
     [entry.manifest.id, entry.manifest.version, entry.artifact?.sha256,
       entry.artifact?.verifiedAtMs].join('/')).join('|') + ':' + (requestedPackId ?? 'auto') : null;
 
+  const legacyPack = builtIn ? null : pack;
   useEffect(() => {
     const queue = new BoundedOfflineTileQueue<ConvoyMapTile>(
       async tile => {
-        if (!pack) return null;
-        if (!builtIn) return tileSource.readTile({pack, z: tile.z, x: tile.x, y: tile.y});
-        const candidates = readyPacks.filter(entry => entry !== builtIn &&
+        if (!builtIn) return legacyPack ? tileSource.readTile({pack: legacyPack, z: tile.z, x: tile.x, y: tile.y}) : null;
+        const candidates = readyPacks.filter(entry => requestedPackId !== BUILTIN_AUSTRALIA_ID && entry !== builtIn &&
           tile.z >= entry.manifest.minZoom && tile.z <= entry.manifest.maxZoom &&
           tileIntersectsMapPack(tile, entry.manifest))
           .sort((a, b) => Number(b.manifest.id === requestedPackId) - Number(a.manifest.id === requestedPackId) ||
@@ -272,7 +283,7 @@ export function ConvoyMap({
       queue.dispose();
       if (tileQueueRef.current === queue) tileQueueRef.current = null;
     };
-  }, [pack, builtIn, readyPacks, requestedPackId, tileSource]);
+  }, [legacyPack, builtIn, readyPacks, requestedPackId, tileSource]);
 
   useEffect(() => {
     const scope = artifactKey && tileSource.isAvailable() ? artifactKey : null;
@@ -547,6 +558,7 @@ export function ConvoyMap({
             {tiles.map(tile => uris[tile.key] ? (
               <Image
                 key={tile.renderKey}
+                testID={tileState[tile.key] === 'loaded' ? 'convoy-map-loaded-tile' : undefined}
                 source={{uri: uris[tile.key]}}
                 resizeMode="stretch"
                 onLoad={() => setTileState(current => current[tile.key] === 'loaded'
@@ -595,7 +607,7 @@ export function ConvoyMap({
                     <MapButton key={entry.manifest.id}
                       label={entry.manifest.name}
                       selected={pack?.manifest.id === entry.manifest.id}
-                      onPress={() => {setRequestedPackId(entry.manifest.id); setManualCenter(mapPackBoundsCenter(entry.manifest)); setCameraMode('free'); setZoom(entry.manifest.id === BUILTIN_AUSTRALIA_ID ? 4 : Math.min(entry.manifest.maxZoom, 13));}} />
+                      onPress={() => {setRequestedPackId(entry.manifest.id); setManualCenter(mapPackBoundsCenter(entry.manifest)); setCameraMode('free'); setZoom(entry.manifest.id === BUILTIN_AUSTRALIA_ID ? 3 : Math.min(entry.manifest.maxZoom, 13));}} />
                   ))}
                   <MapButton label="AUTO" selected={requestedPackId === null}
                     onPress={() => setRequestedPackId(null)} />

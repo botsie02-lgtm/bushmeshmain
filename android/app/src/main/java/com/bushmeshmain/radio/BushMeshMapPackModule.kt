@@ -96,7 +96,7 @@ class BushMeshMapPackModule(
         val version = manifest.getString("version")
         val bytes = manifest.getLong("expectedBytes")
         val digest = manifest.getString("sha256")
-        require(bytes in 1..(80L * 1024 * 1024) && SHA256_REGEX.matches(digest))
+        require(bytes in 1L..(80L * 1024 * 1024) && SHA256_REGEX.matches(digest))
         val directory = packDirectory(BUILTIN_ID)
         require(directory.isDirectory || directory.mkdirs())
         val target = File(directory, "pack.mbtiles")

@@ -320,3 +320,45 @@ describe('operational full-screen map', () => {
     },
   );
 });
+
+
+describe('bundled Australia overview', () => {
+  function builtInPack(): BushMeshMapPackCatalogEntry {
+    const entry = readyPack();
+    const id = 'bushmesh-au-builtin-v1';
+    return {...entry, manifest: {...entry.manifest, id, name: 'Australia overview',
+      bounds: {south: -46, west: 110, north: -9, east: 155},
+      minZoom: 3, maxZoom: 8}, artifact: {...entry.artifact!, packId: id}};
+  }
+
+  it('loads the national overview on first launch without GPS or membership', async () => {
+    const readTile = jest.fn(async () => 'file:///app/private/builtin.png');
+    let tree!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = TestRenderer.create(<ConvoyMap activeConvoyId={null} authorisedMembers={[]}
+        selfFix={null} packCatalog={[builtInPack()]} nowMs={now}
+        operationalControls={{onOpenConvoy: jest.fn(), onOpenRadio: jest.fn()}}
+        tileSource={{isAvailable: () => true, readTile}} />);
+    });
+    expect(readTile).toHaveBeenCalledWith(expect.objectContaining({z: 3}));
+    expect(tree.root.findAllByType(Image).length).toBeGreaterThan(0);
+    expect(JSON.stringify(tree.toJSON())).not.toContain('No position to center on');
+    await act(async () => tree.unmount());
+  });
+
+  it('tries actual regional coverage then falls back to the bundled overview on missing tiles', async () => {
+    const readTile = jest.fn<ReturnType<ConvoyMapTileSource['readTile']>, Parameters<ConvoyMapTileSource['readTile']>>(async ({pack}) =>
+      pack.manifest.id === 'regional-pack' ? null : 'file:///app/private/overview.png');
+    let tree!: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = TestRenderer.create(<ConvoyMap activeConvoyId={null} authorisedMembers={[]}
+        selfFix={self} packCatalog={[builtInPack(), readyPack()]} nowMs={now}
+        operationalControls={{onOpenConvoy: jest.fn(), onOpenRadio: jest.fn()}}
+        tileSource={{isAvailable: () => true, readTile}} />);
+    });
+    expect(readTile.mock.calls.some(([tile]) => tile.pack.manifest.id === 'regional-pack')).toBe(true);
+    expect(readTile.mock.calls.some(([tile]) => tile.pack.manifest.id === 'bushmesh-au-builtin-v1')).toBe(true);
+    expect(tree.root.findAllByType(Image).length).toBeGreaterThan(0);
+    await act(async () => tree.unmount());
+  });
+});

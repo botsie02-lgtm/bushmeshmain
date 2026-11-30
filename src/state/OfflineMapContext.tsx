@@ -100,7 +100,7 @@ export function OfflineMapProvider({
   const [builtInPack, setBuiltInPack] = useState<BushMeshMapPackCatalogEntry | null>(null);
   const [bundledRegions, setBundledRegions] = useState<BushMeshMapPackManifestV1[]>([]);
   const [builtInError, setBuiltInError] = useState<string | null>(null);
-  const bundledRegionIds = useMemo(() => bundledRegions.map(region => region.id), [bundledRegions]);
+  const bundledRegionIds = useMemo(() => bundledRegions.filter(region => packCatalog.some(entry => entry.manifest.id === region.id && entry.manifest.sha256 === region.sha256 && entry.manifest.version === region.version)).map(region => region.id), [bundledRegions, packCatalog]);
   const [packProgressById, setPackProgressById] = useState<
     Record<string, BushMeshMapPackProgress>
   >({});
@@ -309,7 +309,7 @@ export function OfflineMapProvider({
 
   const registerMapPackManifest = useCallback(
     (manifest: BushMeshMapPackManifestV1) => {
-      if (manifest.id === BUILTIN_AUSTRALIA_ID || bundledRegionIds.includes(manifest.id)) {
+      if (manifest.id === BUILTIN_AUSTRALIA_ID || bundledRegions.some(region => region.id === manifest.id)) {
         throw new Error('This map ID is reserved for the app-bundled catalogue.');
       }
       setPackCatalog(current => registerCatalogManifest(current, manifest));
@@ -322,7 +322,7 @@ export function OfflineMapProvider({
         current.filter(pack => pack.id !== manifest.id),
       );
     },
-    [bundledRegionIds],
+    [bundledRegions],
   );
 
   const installMapPack = useCallback(
