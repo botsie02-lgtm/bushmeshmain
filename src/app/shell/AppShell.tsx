@@ -240,6 +240,7 @@ export function AppShell(): React.JSX.Element {
     useState<ActiveConvoyCarrierProfile | null>(null);
   const {activeConvoy, status: convoyRestoreStatus} = useActiveOperationalConvoy();
   const [radioSettingsOpen, setRadioSettingsOpen] = useState(false);
+  const [settingsScope, setSettingsScope] = useState<RadioConversationScope | undefined>(undefined);
   const [radioPage, setRadioPage] = useState<RadioSettingsPage>('hub');
   const [directRadioPage, setDirectRadioPage] = useState(false);
   const [radioVisited, setRadioVisited] = useState(false);
@@ -248,15 +249,17 @@ export function AppShell(): React.JSX.Element {
   const [radioRoomKeyboardOpen, setRadioRoomKeyboardOpen] = useState(false);
   const hideRadioTabs = activeTab === 'radio' && !radioSettingsOpen && radioRoomKeyboardOpen;
   useEffect(() => {if (activeTab === 'radio') setRadioVisited(true);}, [activeTab]);
-  const openMessagingSettings = useCallback(() => {
+  const openMessagingSettings = useCallback((scope?: RadioConversationScope) => {
     Keyboard.dismiss();
+    setSettingsScope(scope);
     setDirectRadioPage(false);
-    setRadioPage('hub');
+    setRadioPage(scope ? 'speech' : 'hub');
     setRadioSettingsOpen(true);
   }, []);
-  const openRadioConnection = useCallback(() => {Keyboard.dismiss(); setDirectRadioPage(true); setRadioPage('connection'); setRadioSettingsOpen(true);}, []);
+  const openRadioConnection = useCallback(() => {Keyboard.dismiss(); setSettingsScope(undefined); setDirectRadioPage(true); setRadioPage('connection'); setRadioSettingsOpen(true);}, []);
   const openVoiceReadiness = useCallback(() => {
     Keyboard.dismiss();
+    setSettingsScope(undefined);
     setDirectRadioPage(true);
     setRadioPage('ptt');
     setRadioSettingsOpen(true);
@@ -267,6 +270,7 @@ export function AppShell(): React.JSX.Element {
   }, []);
   const backRadioSettings = useCallback(() => {
     if (radioPage === 'hub' || directRadioPage) closeMessagingSettings();
+    else if (radioPage === 'connection' || radioPage === 'quick' || radioPage === 'history') setRadioPage('radio');
     else setRadioPage('hub');
   }, [radioPage, directRadioPage, closeMessagingSettings]);
   const radioNavigation = useMemo(() => ({
@@ -461,7 +465,7 @@ export function AppShell(): React.JSX.Element {
                 }}
               />
             </View>
-            {radioSettingsOpen ? <RadioMessagingSettingsScreen page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings} onOpenConvoyManagement={() => {closeMessagingSettings(); setConvoyView('select'); setActiveTab('convoy');}}/> : null}
+            {radioSettingsOpen ? <RadioMessagingSettingsScreen scope={settingsScope} page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings} onOpenConvoyManagement={() => {closeMessagingSettings(); setConvoyView('select'); setActiveTab('convoy');}}/> : null}
           </RadioMessagingNavigationContext.Provider>
         </View>}
 
@@ -600,7 +604,7 @@ export function AppShell(): React.JSX.Element {
             <View style={styles.radioHeaderCopy}><Text style={styles.radioHeaderTitle}>{RADIO_SETTINGS_LABELS[radioPage]}</Text></View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close settings" style={styles.radioHeaderButton} onPress={closeMessagingSettings}><Text style={styles.radioHeaderAction}>Close</Text></TouchableOpacity>
           </View>
-          <RadioMessagingSettingsScreen page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings} onOpenConvoyManagement={() => {closeMessagingSettings(); setConvoyView('select'); setActiveTab('convoy');}}/>
+          <RadioMessagingSettingsScreen scope={settingsScope} page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings} onOpenConvoyManagement={() => {closeMessagingSettings(); setConvoyView('select'); setActiveTab('convoy');}}/>
         </View> : null}
       </View>
 

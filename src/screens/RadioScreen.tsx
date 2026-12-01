@@ -42,7 +42,7 @@ export type RadioScreenProps = {
   onJoinChat?: () => void;
   onOpenChatSettings?: (scope: RadioConversationScope) => void;
   onOpenConversationMenu?: (scope: RadioConversationScope) => void;
-  onOpenMessagingSettings?: () => void;
+  onOpenMessagingSettings?: (scope?: RadioConversationScope) => void;
   onOpenRadioConnection?: () => void;
   /** One-shot navigation only, with exact radio and configuration-generation identity. */
   requestedConversation?: RadioConversationScope | null;
@@ -808,7 +808,7 @@ function RadioMessenger({
           onSend={() => {submit().catch(() => undefined);}}
           onBack={closeRoom}
           onOpenSettings={management ? openChatManagement : onOpenChatSettings}
-          onOpenApplicationSettings={onOpenMessagingSettings}
+          onOpenApplicationSettings={onOpenMessagingSettings ? () => onOpenMessagingSettings(selectedScope) : undefined}
           onOpenMenu={management ? undefined : onOpenConversationMenu}
           persistentPin={!!management}
           personalisation={preferencesFor(selectedScope)}

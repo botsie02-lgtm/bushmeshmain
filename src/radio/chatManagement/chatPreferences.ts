@@ -165,6 +165,14 @@ export type ChatPreferencePatch = Partial<Omit<ChatPreferences, 'localCreator' |
 
 export class ChatPreferenceStore {
   private queue: Promise<unknown> = Promise.resolve();
+  private listeners = new Set<(entries: ChatPreferenceSnapshot) => void>();
+  subscribe(listener: (entries: ChatPreferenceSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    return () => {this.listeners.delete(listener);};
+  }
+  private publish(entries: ChatPreferenceSnapshot) {
+    for (const listener of this.listeners) {try {listener(entries);} catch { /* A UI listener cannot invalidate a committed write. */ }}
+  }
   constructor(private readonly storage: () => NativeStore = nativeStore) {}
 
   async load(): Promise<ChatPreferenceSnapshot> {
@@ -233,6 +241,7 @@ export class ChatPreferenceStore {
       if (!await storage.saveChatPreferences(encodePreferences(entries, sort, serialized))) {
         throw new Error('Chat preferences were not saved.');
       }
+      this.publish(entries);
       return entries;
     });
     this.queue = operation.catch(() => undefined);
@@ -260,6 +269,7 @@ export class ChatPreferenceStore {
       const next = encodePreferences(entries, sort, serialized);
       decodeChatPreferences(next);
       if (next !== serialized && !await storage.saveChatPreferences(next)) throw new Error('Chat catalogue was not saved.');
+      this.publish(entries);
       return entries;
     });
     this.queue = operation.catch(() => undefined);
@@ -290,6 +300,17 @@ export class ChatPreferenceStore {
          return [[key, [...new Set(next.filter(v => typeof v === 'string' && v.length > 0 && v.length <= 256 && !removed.has(v)))]]];
        })),
     });});
+  }
+
+  /** Local ordinary speech only: reject retired or replaced identities. */
+  updateSpeech(config: ChatConfiguration, incarnation: number, patch: Pick<ChatPreferencePatch, 'autoRead' | 'speechMutedUntilMs'>) {
+    return this.mutate(config.id, current => {
+      const c = current.configuration;
+      if (!c || current.retired !== false || current.incarnation !== incarnation || c.id !== config.id || c.radio !== config.radio || c.slot !== config.slot || c.name !== config.name || c.privateChannel !== config.privateChannel) throw new Error('Local conversation changed.');
+      if (patch.autoRead !== undefined && typeof patch.autoRead !== 'boolean') throw new Error('Invalid speech preference.');
+      if (patch.speechMutedUntilMs !== undefined && (!Number.isSafeInteger(patch.speechMutedUntilMs) || patch.speechMutedUntilMs < 0)) throw new Error('Invalid mute duration.');
+      return {...current, ...(patch.autoRead !== undefined ? {autoRead: patch.autoRead} : {}), ...(patch.speechMutedUntilMs !== undefined ? {speechMutedUntilMs: patch.speechMutedUntilMs} : {})};
+    });
   }
 
   /** Called only by the verified provisioning orchestration, not by settings. */

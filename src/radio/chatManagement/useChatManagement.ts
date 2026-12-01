@@ -27,10 +27,11 @@ export function useChatManagement() {
   const [sort, setSort] = useState<ChatSort>('recent');
   useEffect(() => {
     let active = true;
+    const unsubscribe = chatPreferenceStore.subscribe(entries => {if (active) setPreferences(entries);});
     chatPreferenceStore.loadState().then(({entries, sort: savedSort}) => {
       if (active && !busyRef.current) {setPreferences(entries); setSort(savedSort);setCatalogueStatus('ready');}
     }).catch(() => {if (active && !busyRef.current) {setCatalogueStatus('error');setError('Saved chats could not be restored.');}});
-    return () => {active = false;};
+    return () => {active = false; unsubscribe();};
   }, []);
 
   const run = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {

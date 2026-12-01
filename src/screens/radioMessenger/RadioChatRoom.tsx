@@ -184,6 +184,7 @@ export function RadioChatRoom({
               : 'Offline · read-only'}
           </Text>
         </View>
+        {onOpenApplicationSettings && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Voice and application settings" style={styles.more} onPress={() => {Keyboard.dismiss(); setMenuOpen(false); onOpenApplicationSettings();}}><Text style={styles.moreText}>⚙</Text></TouchableOpacity>}
         <TouchableOpacity accessibilityRole="button"
           accessibilityLabel="Chat room options"
           accessibilityState={{expanded: menuOpen}}

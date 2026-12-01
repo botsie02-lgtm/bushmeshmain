@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Linking, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View} from 'react-native';
 
 import {CarMessagingStatusBanner} from '../components/CarMessagingStatusBanner';
@@ -18,6 +18,8 @@ import {useBushMesh} from '../state/BushMeshContext';
 import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
 import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
 import {devicePreferences} from '../device/devicePreferences';
+import {ConversationVoiceSettings} from '../speech/ConversationVoiceSettings';
+import type {RadioConversationScope} from './radioMessenger/messengerModel';
 
 export type RadioSettingsPage = 'hub' | 'radio' | 'connection' | 'quick' | 'notifications' | 'speech' | 'ptt' | 'history' | 'privacy' | 'diagnostics' | 'maps' | 'gps' | 'convoy' | 'display';
 export const RADIO_SETTINGS_LABELS: Record<RadioSettingsPage, string> = {hub: 'Application settings', radio: 'Radio & messaging', connection: 'Radio connection', quick: 'Quick messages', notifications: 'Notifications and Android Auto', speech: 'Voice & audio', ptt: 'Voice & audio', history: 'Radio History', privacy: 'Privacy and storage', diagnostics: 'Advanced diagnostics', maps: 'Maps & navigation', gps: 'GPS & vehicle tracking', convoy: 'Convoy management', display: 'Display & appearance'};
@@ -52,19 +54,19 @@ function Section({
 }
 
 /** Presentation only: runtime providers and bridges live above the tab shell. */
-export function RadioMessagingSettingsScreen({page = 'hub', onNavigate, onBack, onOpenConvoyManagement}: {page?: RadioSettingsPage; onNavigate?: (page: RadioSettingsPage) => void; onBack?: () => void; onOpenConvoyManagement?: () => void}): React.JSX.Element {
+export function RadioMessagingSettingsScreen({page = 'hub', onNavigate, onBack, onOpenConvoyManagement, scope}: {scope?: RadioConversationScope; page?: RadioSettingsPage; onNavigate?: (page: RadioSettingsPage) => void; onBack?: () => void; onOpenConvoyManagement?: () => void}): React.JSX.Element {
   if (page === 'connection') return <NativeRadioSetupScreen/>;
   if (page === 'quick') return <GlobalQuickMessages onBack={onBack ?? (() => undefined)}/>;
   if (page === 'history') return <HistoryPage onBack={onBack ?? (() => undefined)}/>;
   if (page === 'hub' || page === 'radio') {
     const entries: readonly (readonly [RadioSettingsPage, string])[] = page === 'hub' ? APPLICATION_SETTINGS_CATEGORIES : [['connection', 'Manage the existing radio connection'], ['quick', 'Edit protected quick message templates'], ['history', 'Review stored radio messages']];
-    return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">{entries.map(([key, detail]) => <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={RADIO_SETTINGS_LABELS[key]} accessibilityHint={detail} style={styles.destination} onPress={() => onNavigate?.(key)}><View style={styles.destinationCopy}><Text style={styles.heading}>{RADIO_SETTINGS_LABELS[key]}</Text><Text style={styles.detail}>{detail}</Text></View><Text style={styles.actionText}>›</Text></TouchableOpacity>)}</ScrollView>;
+    return <ScrollView testID="application-settings-scroll" style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">{entries.map(([key, detail]) => <TouchableOpacity key={key} accessibilityRole="button" accessibilityLabel={RADIO_SETTINGS_LABELS[key]} accessibilityHint={detail} style={styles.destination} onPress={() => onNavigate?.(key)}><View style={styles.destinationCopy}><Text style={styles.heading}>{RADIO_SETTINGS_LABELS[key]}</Text><Text style={styles.detail}>{detail}</Text></View><Text style={styles.actionText}>›</Text></TouchableOpacity>)}</ScrollView>;
   }
-  if (page === 'speech' || page === 'ptt') return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"><VoiceAudioSettings /></ScrollView>;
+  if (page === 'speech' || page === 'ptt') return <ScrollView testID="application-settings-scroll" style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"><VoiceAudioSettings scope={scope} /></ScrollView>;
   if (page === 'gps') return <DeviceGpsSettingsPanel />;
-  if (page === 'maps') return <ScrollView style={styles.screen} contentContainerStyle={styles.content}><Section heading="Offline maps" detail="Install verified local maps. Waypoints, trips and route guidance remain in Convoy map controls."/><MapPackCatalogPanel /></ScrollView>;
-  if (page === 'display') return <ScrollView style={styles.screen} contentContainerStyle={styles.content}><DistanceUnits /><Section heading="Display" detail="BushMesh follows the system font size. Map orientation and installed-map selection remain in Convoy map settings."><TouchableOpacity accessibilityRole="button" style={styles.action} onPress={() => {Linking.openSettings().catch(() => undefined);}}><Text style={styles.actionText}>Open Android app settings</Text></TouchableOpacity></Section></ScrollView>;
-  if (page === 'convoy') return <ScrollView style={styles.screen} contentContainerStyle={styles.content}><Section heading="Convoy & travel groups" detail="Manage authorised membership and private Radio travel groups. The automatic microphone destination and map controls remain in Convoy settings.">{onOpenConvoyManagement && <TouchableOpacity accessibilityRole="button" style={styles.action} onPress={onOpenConvoyManagement}><Text style={styles.actionText}>Open convoy management</Text></TouchableOpacity>}</Section></ScrollView>;
+  if (page === 'maps') return <ScrollView testID="application-settings-scroll" style={styles.screen} contentContainerStyle={styles.content}><Section heading="Offline maps" detail="Install verified local maps. Waypoints, trips and route guidance remain in Convoy map controls."/><MapPackCatalogPanel /></ScrollView>;
+  if (page === 'display') return <ScrollView testID="application-settings-scroll" style={styles.screen} contentContainerStyle={styles.content}><DistanceUnits /><Section heading="Display" detail="BushMesh follows the system font size. Map orientation and installed-map selection remain in Convoy map settings."><TouchableOpacity accessibilityRole="button" style={styles.action} onPress={() => {Linking.openSettings().catch(() => undefined);}}><Text style={styles.actionText}>Open Android app settings</Text></TouchableOpacity></Section></ScrollView>;
+  if (page === 'convoy') return <ScrollView testID="application-settings-scroll" style={styles.screen} contentContainerStyle={styles.content}><Section heading="Convoy & travel groups" detail="Manage authorised membership and private Radio travel groups. The automatic microphone destination and map controls remain in Convoy settings.">{onOpenConvoyManagement && <TouchableOpacity accessibilityRole="button" style={styles.action} onPress={onOpenConvoyManagement}><Text style={styles.actionText}>Open convoy management</Text></TouchableOpacity>}</Section></ScrollView>;
   return <SettingsDetail page={page}/>;
 }
 function DistanceUnits() {
@@ -73,13 +75,14 @@ function DistanceUnits() {
   useEffect(() => {const sync = () => {setPrefs(devicePreferences.getSnapshot()); setError(devicePreferences.getError() ?? '');}; const unsubscribe = devicePreferences.subscribe(sync); devicePreferences.initialize().then(sync).catch(() => setError('Device preferences unavailable.')); return unsubscribe;}, []);
   return <Section heading="Distance units" detail={'Current: ' + prefs.distanceUnit + '. Applies to supported device readouts.'}>{(['metric', 'imperial'] as const).map(unit => <TouchableOpacity key={unit} accessibilityRole="radio" accessibilityState={{checked: prefs.distanceUnit === unit}} style={styles.action} onPress={() => devicePreferences.update({distanceUnit: unit}).catch(() => setError('Unable to save distance units.'))}><Text style={styles.actionText}>{unit === 'metric' ? 'Metric' : 'Imperial'}</Text></TouchableOpacity>)}{!!error && <Text style={styles.warning}>{error}</Text>}</Section>;
 }
-export function VoiceAudioSettings() {
+export function VoiceAudioSettings({scope}: {scope?: RadioConversationScope} = {}) {
   const {supported, runtimeState, languageTag, errorMessage, radioMessagesEnabled, criticalAlertsEnabled, setRadioMessagesEnabled, setCriticalAlertsEnabled} = useSpeech();
   const [busy, setBusy] = useState(false);
-  const toggle = async (setter: (value: boolean) => Promise<void>, value: boolean) => {setBusy(true); try {await setter(value);} finally {setBusy(false);}};
-  return <View style={{gap: 12}}><Section heading="Incoming message auto-read" detail="Each verified chat also has its own auto-read preference and timed speech mute. Open Chat details / settings inside the conversation. Read latest and repeat last readback are scoped to that conversation.">
+  const pending = useRef(false);
+  const toggle = async (setter: (value: boolean) => Promise<void>, value: boolean) => {if (pending.current) return; pending.current = true; setBusy(true); try {await setter(value);} finally {pending.current = false; setBusy(false);}};
+  return <View style={{gap: 12}}><Section heading="Incoming message auto-read" detail="Each verified chat also has its own auto-read preference and timed speech mute. Open Chat details / settings inside the conversation. Readback is limited to the matching saved conversation.">
     {supported ? <View style={styles.switchRow}><Text style={styles.switchLabel}>{radioMessagesEnabled ? 'Auto-read on' : 'Auto-read off'}</Text><Switch accessibilityLabel="Global incoming-message auto-read" value={radioMessagesEnabled} disabled={busy || runtimeState === 'loading'} onValueChange={value => {toggle(setRadioMessagesEnabled, value).catch(() => undefined);}}/></View> : <Text style={styles.detail}>Local speech is unavailable in this build.</Text>}
-  </Section><Section heading="Critical voice alerts" detail="Separate from ordinary incoming messages. Visual alerts remain active. Speech may be heard by nearby people.">
+  </Section><Section heading="Conversation voice preferences" detail="Ordinary speech only. A timed mute never changes critical alerts or native notifications."><ConversationVoiceSettings scope={scope} /></Section><Section heading="Critical voice alerts" detail="Separate from ordinary incoming messages. Visual alerts remain active. Speech may be heard by nearby people.">
     {supported && <View style={styles.switchRow}><Text style={styles.switchLabel}>{criticalAlertsEnabled ? 'Critical voice on' : 'Critical voice off'}</Text><Switch accessibilityLabel="Critical voice alerts" value={criticalAlertsEnabled} disabled={busy || runtimeState === 'loading'} onValueChange={value => {toggle(setCriticalAlertsEnabled, value).catch(() => undefined);}}/></View>}
     <Text style={styles.detail}>Voice runtime: {runtimeState}{languageTag ? ' · ' + languageTag : ''}</Text>{errorMessage && <Text style={styles.warning}>{errorMessage}</Text>}
   </Section><Section heading="Offline voice & microphone" detail="Choose an installed offline voice, test playback or set up local dictation. Opening settings never activates the microphone."><VoiceReadinessPanel /></Section></View>;
