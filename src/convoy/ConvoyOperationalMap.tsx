@@ -18,6 +18,8 @@ import {OperationalMessageWindow, DEFAULT_OVERLAY_DURATION_MS, OVERLAY_DURATIONS
 import {conversationKey} from '../screens/radioMessenger/messengerModel';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
 
+import {evaluateVerifiedOperationalOverview} from './verifiedOperationalOverview';
+
 const INFORMATIONAL_QUICK_MESSAGES = [
   {label: 'Regroup', text: 'Regroup requested.'},
   {label: 'Hazard', text: 'Hazard reported. Proceed with caution.'},
@@ -41,6 +43,15 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   const management = useChatManagement();
   const radio = useRadioConnection();
   const history = useBushMesh();
+  const verifiedInput = map.props.operationalControls?.verifiedOperationalInput ?? null;
+  const [, setOverviewClock] = useState(0);
+  useEffect(() => {
+    if (!verifiedInput) return;
+    const timer = setInterval(() => setOverviewClock(value => value + 1), 5000);
+    return () => clearInterval(timer);
+  }, [verifiedInput]);
+  const overview = verifiedInput?.roster.convoyId === map.props.activeConvoyId
+    ? evaluateVerifiedOperationalOverview(verifiedInput, Date.now()) : null;
   const [prefs, setPrefs] = useState<ConvoyPreferences>(DEFAULT_CONVOY_PREFERENCES);
   const [loaded, setLoaded] = useState(false);
   const [loadDone, setLoadDone] = useState(false);
@@ -295,6 +306,16 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   return React.cloneElement(map, {operationalControls: {
     ...map.props.operationalControls!,
     microphone, settingsPage: page, onSettingsPageChange: changePage,
+    verifiedOverviewPanel: <View style={styles.panel}>
+      <Text style={styles.label}>Authenticated operational status</Text>
+      {!overview ? <Text style={styles.detail}>Unavailable: current verified tracking and membership projection required.</Text> : <>
+        {overview.members.map(member => <Text key={member.id} style={styles.detail}>{member.label}: {member.contact.replace(/-/g, ' ')} · position {member.position}</Text>)}
+        {overview.members.length === 0 ? <Text style={styles.detail}>No other authorised members.</Text> : null}
+        {overview.gaps.map(gap => <Text key={JSON.stringify([gap.aheadId, gap.behindId])} style={styles.detail}>{gap.aheadId} – {gap.behindId}: {gap.decision.state} {gap.estimatedMeters !== null ? '· approx. ' + Math.round(gap.estimatedMeters) + ' m' : '· separation unavailable'}</Text>)}
+        {map.props.operationalControls?.onChangeFormationGapThresholds ? [[300, 600], [600, 1000], [1000, 1800]].map(([caution, critical]) => <Choice key={caution} label={'Gap thresholds: ' + caution + ' / ' + critical + ' m'} selected={verifiedInput?.formation.cautionGapMeters === caution && verifiedInput?.formation.criticalGapMeters === critical} onPress={() => map.props.operationalControls?.onChangeFormationGapThresholds?.(caution, critical)} />) : null}
+        <Text style={styles.detail}>Contact reflects authenticated updates, not guaranteed radio reachability. Gap status requires fresh positions and known accuracy.</Text>
+      </>}
+    </View>,
     informationalQuickMessages: <View style={styles.panel}>
       <Text style={styles.label}>Quick Radio messages</Text>
       <Text style={styles.detail}>To {label}. Ordinary, unverified requests; not emergency dispatch.</Text>
