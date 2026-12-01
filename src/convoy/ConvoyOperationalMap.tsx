@@ -238,7 +238,12 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
         </ScrollView>
         <View style={styles.incomingActions}>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss incoming message" onPress={() => setIncoming(null)} style={styles.incomingAction}><Text style={styles.label}>Dismiss</Text></TouchableOpacity>
-          {map.props.operationalControls?.onOpenRadio ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open Radio history" onPress={() => {setIncoming(null); map.props.operationalControls?.onOpenRadio?.();}} style={styles.incomingAction}><Text style={styles.label}>Radio history</Text></TouchableOpacity> : null}
+          {binding && map.props.operationalControls?.onOpenConversation ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open associated Radio conversation" onPress={() => {
+            if (!bindingMatches(binding, selectedRef.current) || !live.current.chat || !live.current.loaded) return;
+            setIncoming(null);
+            map.props.operationalControls?.onOpenConversation?.(bindingScope(binding));
+          }} style={styles.incomingAction}><Text style={styles.label}>Open chat</Text></TouchableOpacity> :
+            map.props.operationalControls?.onOpenRadio ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open Radio history" onPress={() => {setIncoming(null); map.props.operationalControls?.onOpenRadio?.();}} style={styles.incomingAction}><Text style={styles.label}>Radio history</Text></TouchableOpacity> : null}
         </View>
       </View> : null,
     preferredMapId: prefs.mapId, preferredOrientation: prefs.orientation,
