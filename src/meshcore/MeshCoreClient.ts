@@ -514,10 +514,14 @@ export class MeshCoreClient {
     );
   }
 
+  isCommandQueueIdle(): boolean {return this.commandQueue.isIdle();}
+
   async sendChannelMessage(
     channelIndex: number,
     message: string,
+    routineGuard?: () => boolean,
   ): Promise<MeshCoreLogItem> {
+    if (routineGuard && (!this.commandQueue.isIdle() || !routineGuard())) throw new Error('Routine position deferred.');
     this.validateKnownChannelIndex(channelIndex);
     const cleanMessage = message.trim();
 
@@ -550,6 +554,7 @@ export class MeshCoreClient {
         [0x00],
         'PACKET_OK',
       ),
+      routineGuard,
     );
 
     const acceptedLog: MeshCoreLogItem = {
@@ -1175,12 +1180,14 @@ export class MeshCoreClient {
   private enqueueCommand<T>(
     label: string,
     task: () => Promise<T>,
+    routineGuard?: () => boolean,
   ): Promise<T> {
     return this.commandQueue.enqueue(label, async () => {
       if (!this.transportActive || this.stopped) {
         throw new Error(`${label} cannot run while MeshCore is disconnected.`);
       }
       await this.ensureMtu();
+      if (routineGuard && (this.commandQueue.hasWaitingWork() || !routineGuard())) throw new Error('Routine position deferred.');
       return task();
     });
   }
