@@ -67,7 +67,11 @@ export function useOperationalFieldTracking(management: ChatManagementController
     management.preferences[c.id]?.retired === false) : [];
   const selected = eligible.find(c => c.id === destination);
   const enabled = snapshot?.sharingEnabled === true;
-  const gpsReady = location?.providerLabel === 'Android GPS' &&
+  useEffect(() => {
+    if ((running.current || busy) && (!selected || !management.ready)) stop('Sharing stopped: selected conversation unavailable.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, management.ready, busy]);
+  const gpsReady = location?.nativeSource === true && location?.providerLabel === 'Android GPS' &&
     (location.status === 'tracking' || location.status === 'tracking-no-link');
   const canStart = !!selected && consent && gpsReady && /^[A-Za-z0-9_-]{1,12}$/.test(name) &&
     !busy && !management.radioBusy && !management.busy;
@@ -76,16 +80,19 @@ export function useOperationalFieldTracking(management: ChatManagementController
     if (!canStart || !selected || running.current || AppState.currentState !== 'active') return;
     const attempt = ++generation.current;
     const config = {...selected};
+    const incarnation = management.preferences[config.id]?.incarnation;
     const current = () => alive.current && generation.current === attempt &&
       AppState.currentState === 'active' && live.current.destination === config.id &&
       live.current.management.radio === config.radio && live.current.management.sessionEpoch === epoch &&
-      live.current.location?.providerLabel === 'Android GPS';
+      live.current.management.preferences[config.id]?.incarnation === incarnation &&
+      live.current.management.preferences[config.id]?.retired === false &&
+      live.current.location?.nativeSource === true && live.current.location?.providerLabel === 'Android GPS';
     setBusy(true); setNotice('');
     try {
       await appRadioConnectionService.verifyFieldLocationCredential(config);
       if (!current()) throw new Error('Consent or radio changed.');
       const scope = appRadioConnectionService.captureFieldLocationScope(config.id);
-      if (!scope || !current()) throw new Error('Channel observation boundary unavailable.');
+      if (!scope || scope.incarnation !== incarnation || !current()) throw new Error('Channel observation boundary unavailable.');
       const port = createScopedFieldLocationPort(scope, Date.now(), current, () => live.current.messagingIdle);
       const session = new ChannelFieldLocationSession(port, () => {
         const gps = live.current.location;
@@ -138,7 +145,9 @@ export function useOperationalFieldTracking(management: ChatManagementController
       'Waiting for a fresh genuine GPS fix and available airtime.'} · {snapshot?.remoteMarkers.length ?? 0} unverified vehicles heard.</Text> : null}
   </View>;
 
-  return {panel, positions: snapshot?.sharingEnabled ? projectExplicitChannelMarkers(snapshot.remoteMarkers, Date.now()) : [],
+  return {panel, positions: snapshot?.sharingEnabled ? projectExplicitChannelMarkers(snapshot.remoteMarkers, Date.now()).map(position => ({
+      ...position, freshness: snapshot.remoteMarkers.find(marker => position.id === 'channel-field:' + marker.channelIndex + ':' + marker.claimedSession)?.freshness ?? 'lost',
+    })) : [],
     sharing: enabled || busy ? {label: enabled ? 'UNVERIFIED SHARING ON' : 'STARTING SHARING',
       onStop: () => stop('Sharing stopped. New consent required.')} : undefined};
 }
