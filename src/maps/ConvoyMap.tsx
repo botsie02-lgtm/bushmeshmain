@@ -56,7 +56,7 @@ export type ConvoyMapTileSource = {
   }) => Promise<string | null>;
 };
 
-export type ConvoySettingsPage = 'hub' | 'display' | 'offline' | 'radio' | 'gps' | 'convoy' | 'speech';
+export type ConvoySettingsPage = 'hub' | 'display' | 'offline' | 'radio' | 'gps' | 'convoy' | 'speech' | 'navigation';
 export type ConvoyMapMicrophone = {
   label: string;
   phase: string;
@@ -77,6 +77,10 @@ export type OperationalMapControls = {
   settingsPanels?: Partial<Record<ConvoySettingsPage, React.ReactNode>>;
   onSettingsPageChange?: (page: ConvoySettingsPage | null) => void;
   settingsPage?: ConvoySettingsPage | null;
+  /** Local user-authored waypoint controls; no additional location provider. */
+  onSaveWaypoint?: (coordinate: MapCoordinate) => void;
+  waypointSavingEnabled?: boolean;
+  navigationSummary?: string;
   preferredMapId?: string | null;
   settingsSaving?: boolean;
   onMapPreference?: (id: string | null) => void;
@@ -559,6 +563,8 @@ export function ConvoyMap({
       } else if (overlay.kind !== 'route' &&
         overlay.kind !== 'trail' && points[0]) {
         const xy = screenPixel(points[0], center, displayZoom, viewport);
+        if (overlay.kind === 'waypoint' && (xy.left < -100 || xy.top < -100 ||
+            xy.left > viewport.width + 100 || xy.top > viewport.height + 100)) return;
         overlayPoints.push(
           <View key={overlay.id} style={[styles.overlayAnchor, {left: xy.left, top: xy.top}]}>
             <View style={[styles.overlayPill, {transform: [{rotate: `${-camera.rotationDegrees}deg`}]}]}>
@@ -723,6 +729,11 @@ export function ConvoyMap({
             <Text style={styles.emptyBody}>GPS is unavailable. A last-known fix or authorised convoy update will restore the view.</Text>
           </View>
         )}
+        {optionsOpen && center && operationalControls?.onSaveWaypoint && !settingsPage ?
+          <View pointerEvents="none" style={{position: 'absolute', left: '50%', top: '50%', width: 24, height: 24,
+            marginLeft: -12, marginTop: -12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.border, borderRadius: 12}}>
+            <Text style={styles.mapStatus}>+</Text>
+          </View> : null}
         {!operationalControls ? <View pointerEvents="none" style={styles.bottomLegend}>
           <Text style={styles.legendText}>
             {loadedTiles}/{tileKeys.length} tiles loaded · {missingTiles} unavailable
@@ -759,6 +770,11 @@ export function ConvoyMap({
               contentContainerStyle={styles.operationalOptionsContent}>
               {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
               {cameraControls}
+              {operationalControls.onSaveWaypoint ? <>
+                <MapButton label="SAVE MAP CENTRE AS WAYPOINT" disabled={!center || !operationalControls.waypointSavingEnabled}
+                  onPress={() => {if (center) operationalControls.onSaveWaypoint?.(center);}} />
+                <MapButton label="WAYPOINTS & NAVIGATION" onPress={() => changeSettings('navigation')} />
+              </> : null}
               {packCatalog.length > 0 ? (
                 <View style={styles.controls}>
                   {(microphone ? readyPacks : packCatalog).map(entry => (
@@ -813,6 +829,7 @@ export function ConvoyMap({
           </View>
           {microphone && !optionsOpen && !settingsPage ? (
             <View style={styles.micCaption} pointerEvents="box-none">
+              {!!operationalControls.navigationSummary && !microphone.active && <Text style={styles.micDestination}>{operationalControls.navigationSummary}</Text>}
               <Text style={styles.micDestination} numberOfLines={2} accessibilityLabel={'Microphone destination: ' + microphone.label}>{microphone.label}</Text>
               {microphone.phase === 'listening' ? <View style={styles.micMeter} accessibilityLabel={microphone.level === null ? 'Audio level unavailable' : 'Live microphone activity'}>
                 {[0.35, 0.6, 0.85, 1, 0.85, 0.6, 0.35].map((weight, i) => <View key={i} style={[styles.micBar, {height: 4 + 16 * weight * (microphone.level ?? 0)}]} />)}
@@ -832,7 +849,7 @@ export function ConvoyMap({
                 </TouchableOpacity>
                 <Text style={styles.settingsTitle}>{settingsPage === 'hub' ? 'Convoy settings' : ({
                   display: 'Map & display', offline: 'Offline maps', radio: 'Radio & microphone',
-                  gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Speech-to-text setup',
+                  gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Speech-to-text setup', navigation: 'Waypoints & navigation',
                 } as const)[settingsPage]}</Text>
               </View>
               <ScrollView style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
@@ -842,6 +859,7 @@ export function ConvoyMap({
                   ['radio', 'Radio & microphone', microphone.label],
                   ['gps', 'GPS & tracking', scene.self && !scene.self.lastKnown ? 'Fresh position available' : 'No fresh GPS fix'],
                   ['convoy', 'Convoy management', activeConvoyId ? 'Active convoy selected' : 'No active convoy'],
+                  ...(operationalControls.onSaveWaypoint ? [['navigation', 'Waypoints & navigation', 'Saved destinations · direct guidance'] as const] : []),
                 ] as const).map(([page, label, detail]) => <TouchableOpacity key={page} accessibilityRole="button" accessibilityLabel={label}
                   style={styles.settingsRow} onPress={() => changeSettings(page)}>
                   <Text style={styles.settingsLabel}>{label} ›</Text><Text style={styles.settingsDetail}>{detail}</Text>
