@@ -140,6 +140,8 @@ export function LocationSessionProvider({
   const trackRecorderRef = useRef(new BushMeshTrackRecorder());
   const stopProviderRef = useRef<LocationProviderStop | null>(null);
   const providerGeneration = useRef(0);
+  const nativeGpsRunning = useRef(false);
+  const pendingNativeStart = useRef<Promise<void> | null>(null);
   const lastAcceptedFixTimestampRef = useRef<number | null>(null);
   const latestFixRef = useRef<BushMeshLocationFix | null>(null);
   const activeChannelRef = useRef(activeChannel);
@@ -298,6 +300,8 @@ export function LocationSessionProvider({
 
   const stop = useCallback(() => {
     providerGeneration.current += 1;
+    pendingNativeStart.current = null;
+    nativeGpsRunning.current = false;
     tripStore.markGap();
     stopProviderRef.current?.();
     stopProviderRef.current = null;
@@ -520,7 +524,10 @@ export function LocationSessionProvider({
 
   const startProvider = useCallback(
     (provider: BushMeshLocationProvider) => {
+      if (provider === androidGpsLocationProvider && nativeGpsRunning.current) return;
       const generation = ++providerGeneration.current;
+      pendingNativeStart.current = null;
+      nativeGpsRunning.current = provider === androidGpsLocationProvider;
       tripStore.markGap();
       stopProviderRef.current?.();
       plannerRef.current.reset();
@@ -545,6 +552,7 @@ export function LocationSessionProvider({
         }
       }, error => {
         if (generation !== providerGeneration.current) return;
+        nativeGpsRunning.current = false;
         tripStore.markGap();
         setStatus('error');
         setLastError(error.message);
@@ -554,30 +562,36 @@ export function LocationSessionProvider({
   );
 
   const startNativeGps = useCallback(async () => {
+    if (nativeGpsRunning.current) return;
+    if (pendingNativeStart.current) return pendingNativeStart.current;
     if (!androidGpsLocationProvider.isSupported()) {
       setStatus('error');
       setLastError('Native Android GPS is unavailable on this device.');
       return;
     }
-
-    try {
-      const granted = await requestAndroidPreciseLocationPermission();
-      if (!granted) {
+    // Map, tracking and trip controls share this single explicit start.
+    // Stopping or switching provider invalidates a pending permission response.
+    const generation = providerGeneration.current;
+    const task = (async () => {
+      try {
+        const granted = await requestAndroidPreciseLocationPermission();
+        if (generation !== providerGeneration.current) return;
+        if (!granted) {
+          setStatus('error');
+          setLastError('Precise location permission is required for offline GPS tracking.');
+          return;
+        }
+        startProvider(androidGpsLocationProvider);
+      } catch (error) {
+        if (generation !== providerGeneration.current) return;
+        nativeGpsRunning.current = false;
         setStatus('error');
-        setLastError(
-          'Precise location permission is required for offline GPS tracking.',
-        );
-        return;
+        setLastError(error instanceof Error ? error.message : 'Android GPS permission could not be requested.');
       }
-
-      startProvider(androidGpsLocationProvider);
-    } catch (error) {
-      setStatus('error');
-      setLastError(
-        error instanceof Error
-          ? error.message
-          : 'Android GPS permission could not be requested.',
-      );
+    })();
+    pendingNativeStart.current = task;
+    try {await task;} finally {
+      if (pendingNativeStart.current === task) pendingNativeStart.current = null;
     }
   }, [startProvider]);
 

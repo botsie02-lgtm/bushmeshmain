@@ -38,6 +38,8 @@ class BushMeshCarNotifications(context: Context) {
       "Android Auto channel index must be from 0 to 7."
     }
 
+    // Position packets remain radio history, but never become notification or reply prompts.
+    if (isChannelPositionFrame(text)) return
     val cleanText = text.trim()
     require(cleanText.isNotEmpty()) { "Android Auto message cannot be empty." }
     require(cleanText.length <= MAX_MESSAGE_CHARS) { "Android Auto message is too long." }
