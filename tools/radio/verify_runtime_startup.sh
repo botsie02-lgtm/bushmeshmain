@@ -268,6 +268,10 @@ fi
 independent_test ProtectedChannelKeyWindowTest || overall=1
 independent_test ProtectedInvitationWindowTest || overall=1
 independent_test HistoryNativeStorageTest || overall=1
+if [ "${BUSHMESH_REQUIRE_ADVANCED_NAV:-0}" = 1 ]; then
+  independent_test ConvoyGpxImportTest || overall=1
+  grep -Fq 'CONVOY_TRIP_NATIVE_SCALE points=6000' "$out/smoke-HistoryNativeStorageTest.txt" || overall=1
+fi
 history_result=0
 adb logcat -d -s BushMeshHistoryScale:I | tee "$out/smoke-native-history-scale.txt" || history_result=1
 for count in 1000 10000; do grep -Fq "RADIO_HISTORY_NATIVE_SCALE count=$count status=committed " "$out/smoke-native-history-scale.txt" || history_result=1; done
