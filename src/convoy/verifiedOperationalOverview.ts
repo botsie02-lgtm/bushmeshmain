@@ -66,7 +66,8 @@ export function evaluateVerifiedOperationalOverview(input: VerifiedOperationalIn
     const last = typeof observed === 'number' && Number.isSafeInteger(observed) && observed >= 0 && observed <= now ? observed : null;
     const age = last === null ? Infinity : now - last;
     const fix = row?.position;
-    const validTime = !!fix && Number.isSafeInteger(fix.receivedAtMs) && fix.receivedAtMs >= 0 && fix.receivedAtMs <= now;
+    const validTime = !!fix && Number.isFinite(fix.latitude) && Math.abs(fix.latitude) <= 90 &&
+      Number.isFinite(fix.longitude) && Math.abs(fix.longitude) <= 180 && Number.isSafeInteger(fix.receivedAtMs) && fix.receivedAtMs >= 0 && fix.receivedAtMs <= now;
     members.push({id: member.deviceId, label: member.label,
       lastAuthenticatedAtMs: last,
       contact: last === null ? 'not-observed' : age <= 120000 ? 'current-update' :
