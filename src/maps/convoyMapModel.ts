@@ -72,7 +72,7 @@ export type ConvoyMapViewport = {width: number; height: number};
 
 export type ConvoyMapOverlay = {
   id: string;
-  kind: 'route' | 'trail' | 'hazard' | 'checkpoint' | 'regroup' | 'waypoint';
+  kind: 'route' | 'trail' | 'hazard' | 'checkpoint' | 'regroup' | 'waypoint' | 'imported-route';
   label: string;
   points: MapCoordinate[];
 };
