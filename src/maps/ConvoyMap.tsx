@@ -781,6 +781,14 @@ export function ConvoyMap({
                 {activeConvoyId === null ? 'NO ACTIVE CONVOY · OWN POSITION ONLY' :
                   `${scene.memberCount} AUTHORISED MEMBERS · ${scene.missingMembers.length} WITHOUT POSITION`}
               </Text>
+              {activeConvoyId !== null ? <>
+                <Text style={styles.settingsLabel}>Authorised member positions</Text>
+                {scene.points.filter(point => point.kind === 'member').map(point =>
+                  <Text key={point.id} style={styles.settingsDetail}>{point.label} · {point.freshness === 'lost' ? 'Position updates lost' : point.freshness === 'stale' ? 'Stale position' : point.freshness === 'recent' ? 'Recent position' : 'Live position'} · {point.ageSeconds}s ago</Text>)}
+                {scene.missingMembers.map(member => <Text key={member.id} style={styles.settingsDetail}>{member.label} · No position available</Text>)}
+                {scene.memberCount === 0 ? <Text style={styles.settingsDetail}>No authorised position projection available. Separation and contact status unknown.</Text> : null}
+                <Text style={styles.settingsDetail}>Position freshness is not proof of radio reachability or rescue availability.</Text>
+              </> : null}
               {showFieldPositions ? (
                 <Text style={styles.warning}>Radio diagnostic observations are not authorised convoy members.</Text>
               ) : null}
