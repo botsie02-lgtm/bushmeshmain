@@ -448,9 +448,10 @@ export class ConvoyMembershipService implements AuthorizedConvoyDirectory {
       assertMemberId(request.id, 'request ID');
       assertMemberId(request.convoyId, 'convoy ID');
       const now = this.clock();
-      if (!Number.isSafeInteger(request.createdAt) ||
+      if (!Number.isSafeInteger(now) || now <= 0 ||
+        !Number.isSafeInteger(request.createdAt) || (request.createdAt as number) <= 0 ||
         (request.createdAt as number) > now + 5000 ||
-        now - (request.createdAt as number) > 10 * 60 * 1000) {
+        now - (request.createdAt as number) >= 10 * 60 * 1000) {
         throw new ConvoyMembershipError('INVALID_INPUT', 'Join request is outside its validity window');
       }
       const state = await this.store.load();
@@ -489,6 +490,15 @@ export class ConvoyMembershipService implements AuthorizedConvoyDirectory {
         throw new ConvoyMembershipError('CONFLICT', 'Rejected join request cannot be approved');
       }
       await this.security.assertTrustedPeer(request.deviceId, request.fingerprint);
+      // The UI's expiry label is not an authorization check. Recheck the
+      // request window at the mutation boundary, including idempotent retries.
+      const now = this.clock();
+      if (!Number.isSafeInteger(now) || now <= 0 ||
+        !Number.isSafeInteger(request.createdAt) || request.createdAt <= 0 ||
+        request.createdAt > now + 5000 ||
+        now - request.createdAt >= 10 * 60 * 1000) {
+        throw new ConvoyMembershipError('INVALID_INPUT', 'Join request expired or outside its validity window');
+      }
       if (request.state === 'approved-awaiting-security') {
         return request;
       }
