@@ -71,6 +71,7 @@ export type OperationalMapControls = {
   onOpenConvoy: () => void;
   /** Legacy preview/test-only port. Production Convoy supplies microphone. */
   onOpenRadio?: () => void;
+  onOpenConversation?: (scope: import('../screens/radioMessenger/messengerModel').RadioConversationScope) => void;
   onManageMapPacks?: () => void;
   integratedMicrophone?: boolean;
   microphone?: ConvoyMapMicrophone;
