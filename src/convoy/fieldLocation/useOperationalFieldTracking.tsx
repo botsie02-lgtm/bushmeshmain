@@ -1,15 +1,18 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {AppState, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {useOptionalLocationSession} from '../../state/LocationSessionContext';
 import {appRadioConnectionService} from '../../radio/AppRadioConnectionService';
 import type {ChatManagementController} from '../../radio/chatManagement/useChatManagement';
 import {colors} from '../../theme/colors';
 import {ChannelFieldLocationSession, CHANNEL_FIELD_PRIVACY_WARNING,
-  type ChannelFieldSnapshot, type FieldCadenceSeconds} from './ChannelFieldLocationSession';
+  FieldAirtimeLedger, type ChannelFieldSnapshot, type FieldCadenceSeconds} from './ChannelFieldLocationSession';
 import {FIELD_VEHICLE_COLORS, type FieldVehicleColor} from './channelFieldWire';
 import {createScopedFieldLocationPort} from './scopedFieldLocationPort';
 import {readRealAndroidLocation} from './existingPorts';
 import {projectExplicitChannelMarkers} from './mapProjection';
+
+// One conservative budget for this app process, including diagnostic and operational entry points.
+const processFieldLedger = new FieldAirtimeLedger();
 
 function Choice({label, selected, disabled, onPress}: {label: string; selected?: boolean; disabled?: boolean; onPress: () => void}) {
   return <TouchableOpacity accessibilityRole="button" accessibilityState={{selected, disabled}}
@@ -97,7 +100,7 @@ export function useOperationalFieldTracking(management: ChatManagementController
       const session = new ChannelFieldLocationSession(port, () => {
         const gps = live.current.location;
         return gps ? readRealAndroidLocation(gps) : {providerId: 'none', status: 'stopped', fix: null};
-      }, Date.now, {color, cadenceSeconds: cadence});
+      }, Date.now, {color, cadenceSeconds: cadence, ledger: processFieldLedger});
       const record = {session, unsubscribe: () => {}};
       running.current = record;
       let started = false;
@@ -116,6 +119,13 @@ export function useOperationalFieldTracking(management: ChatManagementController
     }
   }
 
+  const fix = location?.latestFix;
+  const fixAvailable = gpsReady && !!fix && Number.isFinite(fix.timestampMs) &&
+    Date.now() - fix.timestampMs <= 30_000 && fix.timestampMs <= Date.now() + 5_000 &&
+    fix.accuracyMeters != null && Number.isFinite(fix.accuracyMeters) && fix.accuracyMeters >= 0 && fix.accuracyMeters <= 100;
+  const positions = useMemo(() => snapshot?.sharingEnabled ? projectExplicitChannelMarkers(snapshot.remoteMarkers, Date.now()).map(position => ({
+      ...position, freshness: snapshot.remoteMarkers.find(marker => position.id === 'channel-field:' + marker.channelIndex + ':' + marker.claimedSession)?.freshness ?? 'lost' as const,
+    })) : [], [snapshot]);
   const panel = <View style={styles.panel}>
     <Text style={styles.title}>Private-channel vehicle tracking · {enabled ? 'ON' : 'OFF'}</Text>
     <Text style={styles.warning}>{CHANNEL_FIELD_PRIVACY_WARNING}</Text>
@@ -140,15 +150,13 @@ export function useOperationalFieldTracking(management: ChatManagementController
       <Choice label="Start unverified tracking" disabled={!canStart} onPress={() => {void start();}} />
     </> : <Choice label="Stop position sharing" onPress={() => stop('Sharing stopped. New consent required.')} />}
     {!!notice && <Text accessibilityLiveRegion="polite" style={styles.warning}>{notice}</Text>}
-    {enabled ? <Text style={styles.text}>{snapshot?.lastSubmission === 'submitted-to-meshcore' ? 'Submitted to radio; peer receipt unknown.' :
+    {enabled ? <Text style={styles.text}>{!fixAvailable ? 'GPS unavailable or stale; no position will be sent.' : snapshot?.lastSubmission === 'submitted-to-meshcore' ? 'Submitted to radio; peer receipt unknown.' :
       snapshot?.lastSubmission === 'failed-or-unknown' ? 'Routine send deferred or failed; no delivery claim.' :
       'Waiting for a fresh genuine GPS fix and available airtime.'} · {snapshot?.remoteMarkers.length ?? 0} unverified vehicles heard.</Text> : null}
   </View>;
 
-  return {panel, positions: snapshot?.sharingEnabled ? projectExplicitChannelMarkers(snapshot.remoteMarkers, Date.now()).map(position => ({
-      ...position, freshness: snapshot.remoteMarkers.find(marker => position.id === 'channel-field:' + marker.channelIndex + ':' + marker.claimedSession)?.freshness ?? 'lost',
-    })) : [],
-    sharing: enabled || busy ? {label: enabled ? 'UNVERIFIED SHARING ON' : 'STARTING SHARING',
+  return {panel, positions,
+    sharing: enabled || busy ? {label: enabled ? (fixAvailable ? 'UNVERIFIED SHARING ON' : 'SHARING ON · GPS UNAVAILABLE') : 'STARTING SHARING',
       onStop: () => stop('Sharing stopped. New consent required.')} : undefined};
 }
 
