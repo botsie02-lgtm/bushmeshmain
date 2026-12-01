@@ -542,7 +542,7 @@ export function ConvoyMap({
   if (center) {
     overlays.forEach(overlay => {
       const points = projectOfflinePolyline(overlay.points, 128);
-      if ((overlay.kind === 'route' || overlay.kind === 'trail') &&
+      if ((overlay.kind === 'route' || overlay.kind === 'trail' || overlay.kind === 'imported-route') &&
           points.length >= 2) {
         for (let i = 1; i < points.length; i += 1) {
           const a = screenPixel(points[i - 1], center, displayZoom, viewport);
@@ -555,13 +555,14 @@ export function ConvoyMap({
             <View key={`${overlay.id}:${i}`} style={[
               styles.routeLine,
               overlay.kind === 'trail' && styles.trailLine,
+              overlay.kind === 'imported-route' && styles.importedRouteLine,
               {left: a.left, top: a.top, width: length,
                 transform: [{rotate: `${Math.atan2(b.top - a.top, b.left - a.left) * 180 / Math.PI}deg`}]},
             ]} />,
           );
         }
       } else if (overlay.kind !== 'route' &&
-        overlay.kind !== 'trail' && points[0]) {
+        overlay.kind !== 'trail' && overlay.kind !== 'imported-route' && points[0]) {
         const xy = screenPixel(points[0], center, displayZoom, viewport);
         if (overlay.kind === 'waypoint' && (xy.left < -100 || xy.top < -100 ||
             xy.left > viewport.width + 100 || xy.top > viewport.height + 100)) return;
@@ -950,13 +951,13 @@ const styles = StyleSheet.create({
   topAction: {width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', alignItems: 'center'},
   cameraNotice: {position: 'absolute', top: 42, left: 8, right: 66, padding: 6, backgroundColor: colors.surface, borderRadius: 6},
   micListening: {backgroundColor: '#26734b', borderColor: '#aaffb7'},
-  micCaption: {position: 'absolute', bottom: 104, left: '12%', right: '12%', alignItems: 'center', gap: 3},
+  micCaption: {position: 'absolute', zIndex: 9, bottom: 104, left: '12%', right: '12%', alignItems: 'center', gap: 3},
   micDestination: {color: colors.textPrimary, backgroundColor: colors.surface, borderRadius: 7, fontSize: 12, fontWeight: '700', textAlign: 'center', paddingHorizontal: 8, paddingVertical: 4},
   micDetail: {color: colors.textPrimary, backgroundColor: colors.surface, borderRadius: 7, fontSize: 12, textAlign: 'center', padding: 6},
   micMeter: {height: 22, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.surface, borderRadius: 6, paddingHorizontal: 8},
   micBar: {width: 4, borderRadius: 2, backgroundColor: colors.accent},
   micCancel: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.surface},
-  settingsSurface: {position: 'absolute', top: 6, left: 6, right: 6, bottom: 6, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, elevation: 12},
+  settingsSurface: {position: 'absolute', zIndex: 20, top: 6, left: 6, right: 6, bottom: 6, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, elevation: 12},
   settingsHeader: {flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, borderBottomWidth: 1, borderColor: colors.border},
   settingsBack: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 8},
   settingsTitle: {color: colors.textPrimary, flex: 1, fontSize: 19, fontWeight: '800'},
@@ -975,7 +976,7 @@ const styles = StyleSheet.create({
     width: '92%', maxWidth: 420, maxHeight: '55%', backgroundColor: colors.surface,
     borderRadius: 14, borderWidth: 1, borderColor: colors.border},
   operationalOptionsContent: {padding: 10, gap: 6},
-  floatingControls: {position: 'absolute', bottom: 30, left: 0, right: 0,
+  floatingControls: {position: 'absolute', zIndex: 10, bottom: 30, left: 0, right: 0,
     flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 16},
   floatingSideButton: {width: 56, height: 56, borderRadius: 28,
     backgroundColor: 'rgba(16,29,35,0.94)', borderWidth: 1, borderColor: colors.border,
@@ -1023,6 +1024,7 @@ const styles = StyleSheet.create({
   legendText: {color: colors.textSecondary, fontSize: 9},
   routeLine: {height: 3, backgroundColor: colors.accent, position: 'absolute'},
   trailLine: {height: 2, backgroundColor: '#64D6C0'},
+  importedRouteLine: {height: 2, backgroundColor: '#D5A8FF'},
   accuracyRing: {position: 'absolute', borderWidth: 1, borderColor: '#70CBFF',
     backgroundColor: 'rgba(112,203,255,0.10)'},
   fieldAnchor: {position: 'absolute', width: 0, height: 0},
