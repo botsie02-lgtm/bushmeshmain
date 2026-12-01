@@ -28,6 +28,9 @@ class BushMeshPersistenceModule(
   companion object {
     private const val STORE_NAME = "bushmesh_secure_runtime_v1"
     private const val OUTBOX_KEY = "encrypted_outbox_snapshot"
+    private const val TRIPS_KEY = "encrypted_convoy_trips_v1"
+    private const val TRIPS_ALIAS = "bushmesh_convoy_trips_aes_v1"
+    private const val TRIPS_AAD = "v1:convoy-trips"
     private const val WAYPOINTS_KEY = "encrypted_convoy_waypoints_v1"
     private const val WAYPOINTS_KEY_ALIAS = "bushmesh_convoy_waypoints_aes_v1"
     private const val WAYPOINTS_AAD = "v1:convoy-waypoints"
@@ -88,6 +91,22 @@ class BushMeshPersistenceModule(
   @ReactMethod
   fun resetOutboxStorage(promise: Promise) {
     resetStorage(OUTBOX_KEY, OUTBOX_KEY_ALIAS, "BUSHMESH_OUTBOX_RESET_FAILED", "outbox", promise)
+  }
+
+  @ReactMethod
+  @Synchronized
+  fun loadConvoyTrips(promise: Promise) {
+    loadSecureValue(TRIPS_KEY, TRIPS_ALIAS, TRIPS_AAD, "convoy trips", "BUSHMESH_TRIPS_LOAD_FAILED", promise)
+  }
+
+  @ReactMethod
+  @Synchronized
+  fun saveConvoyTrips(serialized: String, promise: Promise) {
+    if (serialized.length > 1800000) {
+      promise.reject("BUSHMESH_TRIPS_CAPACITY", "Trip storage limit reached.")
+      return
+    }
+    saveSecureValue(TRIPS_KEY, TRIPS_ALIAS, TRIPS_AAD, "convoy trips", "BUSHMESH_TRIPS_SAVE_FAILED", serialized, promise)
   }
 
   // Explicitly saved local waypoints are location data, not UI preferences.
