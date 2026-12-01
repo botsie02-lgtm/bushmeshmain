@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Alert, AppState, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {ConvoyMapProps, ConvoySettingsPage} from '../maps/ConvoyMap';
 import {devicePreferences} from '../device/devicePreferences';
@@ -7,6 +7,8 @@ import {useChatManagement} from '../radio/chatManagement/useChatManagement';
 import {ChatConfiguration, chatPreferenceStore} from '../radio/chatManagement/chatPreferences';
 import {useRadioConnection} from '../state/RadioConnectionContext';
 import {useBushMesh} from '../state/BushMeshContext';
+import {nativeSpeech} from '../native/NativeSpeech';
+import {convoySpeechPolicy} from '../speech/convoySpeechPolicy';
 import {useDictation, DictationDestination} from '../speech/VoiceComposerControls';
 import {VoiceReadinessPanel} from '../speech/VoiceReadinessPanel';
 import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
@@ -153,16 +155,18 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickDetail, setQuickDetail] = useState('');
   const dictation = useDictation(destination, page === null, !loaded || quickBusy);
+  const speechOwner = useRef({});
+  const microphoneIntent = useRef(false);
   const dictationActive = useRef(dictation.active);
   dictationActive.current = dictation.active;
   const requestQuickMessage = (item: typeof INFORMATIONAL_QUICK_MESSAGES[number]) => {
     const captured = destination;
-    if (!captured?.autoSubmit || !captured.isCurrent() || quickRef.current || dictationActive.current) return;
+    if (!captured?.autoSubmit || !captured.isCurrent() || quickRef.current || dictationActive.current || microphoneIntent.current) return;
     Alert.alert('Send ' + item.label.toLowerCase() + ' message?', 'To ' + binding?.channelName + ': ' + item.text +
       '\n\nOrdinary Radio message; sender authentication and peer delivery are not guaranteed. Does not dispatch emergency services.', [
       {text: 'Cancel', style: 'cancel'},
       {text: 'Send', onPress: () => {
-        if (!captured.isCurrent() || quickRef.current || dictationActive.current || AppState.currentState !== 'active') return;
+        if (!captured.isCurrent() || quickRef.current || dictationActive.current || microphoneIntent.current || AppState.currentState !== 'active') return;
         const now = Date.now();
         if (lastQuickAt.current !== null && now - lastQuickAt.current < 15000) {
           setQuickDetail('Wait before sending another quick message. Review Radio if the last outcome was uncertain.');
@@ -190,6 +194,15 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     history.messagePersistenceStatus === 'ready' && history.connectionStatus === 'Connected';
   const scopeKey = scopeReady && binding ? conversationKey(bindingScope(binding)) : null;
   const duration = prefs.messageOverlayDurationMs ?? DEFAULT_OVERLAY_DURATION_MS;
+  useLayoutEffect(() => {
+    const owner = speechOwner.current;
+    convoySpeechPolicy.activate(owner);
+    return () => convoySpeechPolicy.release(owner);
+  }, []);
+  useLayoutEffect(() => {
+    convoySpeechPolicy.update(speechOwner.current, scopeReady && binding ? bindingScope(binding) : null,
+      !foreground || page !== null || dictation.active || quickBusy);
+  }, [binding, scopeReady, foreground, page, dictation.active, quickBusy]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
     return () => subscription.remove();
@@ -235,8 +248,20 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     needsDestination: !binding || !chat,
     onPress: () => {
       if (dictation.state.phase === 'listening') {dictation.confirm().catch(() => undefined); return;}
-      if (dictation.active || quickRef.current) return;
-      dictation.start().catch(() => undefined);
+      if (dictation.active || quickRef.current || microphoneIntent.current) return;
+      microphoneIntent.current = true;
+      const owner = speechOwner.current;
+      convoySpeechPolicy.setCapture(owner, true);
+      const start = async () => {
+        // Existing application speech bridge owns ordinary output; stop
+        // that output before asking the existing finite recognizer to start.
+        if (convoySpeechPolicy.hasOrdinaryPlayback()) await nativeSpeech.stopOrdinary();
+        if (alive.current && live.current.page === null && AppState.currentState === 'active') await dictation.start();
+      };
+      start().catch(() => undefined).finally(() => {
+        microphoneIntent.current = false;
+        convoySpeechPolicy.setCapture(owner, false);
+      });
     },
     onCancel: dictation.cancel,
   };
