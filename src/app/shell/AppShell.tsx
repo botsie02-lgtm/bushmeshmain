@@ -116,9 +116,10 @@ function Surface({
   );
 }
 
-function ConvoySelector({openTools, openEnrolment, openFieldSection}: {
+function ConvoySelector({openTools, openEnrolment, openFieldSection, openRadio}: {
   openTools: () => void;
   openEnrolment: () => void;
+  openRadio: () => void;
   openFieldSection: (section: FieldPulseKind) => void;
 }): React.JSX.Element {
   const {
@@ -147,7 +148,7 @@ function ConvoySelector({openTools, openEnrolment, openFieldSection}: {
         eyebrow="OPERATIONAL STATE"
         title={activeConvoy?.displayName ?? 'No active convoy'}
         description={activeConvoy
-          ? 'Verified for the current local identity.'
+          ? 'Verified for the current local identity. Leaving the active convoy clears your selection only; it does not revoke membership or group keys.'
           : status === 'checking'
             ? 'Validating identity and saved selection…'
             : 'Connect a trusted identity and choose an authorised membership.'}>
@@ -195,6 +196,12 @@ function ConvoySelector({openTools, openEnrolment, openFieldSection}: {
         title="Authenticated joining is disabled"
         description="Preview the reviewed enrolment interface. No production Security v1 identity or Security v2 group transaction is connected, and no requests, approvals or group-key changes can be sent.">
         <Action label="View unavailable secure enrolment" onPress={openEnrolment} secondary />
+      </Surface>
+      <Surface
+        eyebrow="PRIVATE CHANNEL TRAVEL GROUP · NOT AUTHENTICATED"
+        title="Travel together using Radio"
+        description="Use the existing Radio chat creation and protected invitation flow to share a private channel. Channel access does not identify verified members, grant roles, or enable authenticated location sharing.">
+        <Action label="Open Radio chats and invitations" onPress={openRadio} secondary />
       </Surface>
       <Surface
         eyebrow="CARRIER SETUP"
@@ -470,6 +477,7 @@ export function AppShell(): React.JSX.Element {
               <ConvoySelector
                 openTools={() => setConvoyView('tools')}
                 openEnrolment={() => setConvoyView('enrolment')}
+                openRadio={() => setActiveTab('radio')}
                 openFieldSection={openFieldSection}
               />
             </View>
