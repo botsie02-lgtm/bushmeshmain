@@ -339,7 +339,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: BUSHMESH_REQUIRE_BUILTIN_MAP=1 BUSHMESH_REQUIRE_CONVOY_SETTINGS=1 bash tools/radio/verify_runtime_startup.sh field-test/bushmesh-radio-redesign.apk field-test/runtime-tests.apk field-test ${{ matrix.mode }}
+          script: BUSHMESH_REQUIRE_ADVANCED_NAV=1 BUSHMESH_REQUIRE_BUILTIN_MAP=1 BUSHMESH_REQUIRE_CONVOY_SETTINGS=1 bash tools/radio/verify_runtime_startup.sh field-test/bushmesh-radio-redesign.apk field-test/runtime-tests.apk field-test ${{ matrix.mode }}
       - name: Upload emulator diagnostics
         if: always()
         uses: actions/upload-artifact@v4
