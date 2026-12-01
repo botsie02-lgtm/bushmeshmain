@@ -64,6 +64,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [page, setPage] = useState<ConvoySettingsPage | null>(null);
+  const applicationSettingsVisible = map.props.operationalControls?.applicationSettingsVisible === true;
   const [brief, setBrief] = useState(true);
   const alive = useRef(true);
   const savingRef = useRef(false);
@@ -124,15 +125,15 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
 
   const binding = prefs.microphone;
   const chat = management.ready && radioId === binding?.radioId ? resolveMicrophoneChat(binding, management.chats, management.preferences) : null;
-  const live = useRef({radio, history, chat, binding, loaded, page, epoch});
-  live.current = {radio, history, chat, binding, loaded, page, epoch};
+  const live = useRef({radio, history, chat, binding, loaded, page, epoch, applicationSettingsVisible});
+  live.current = {radio, history, chat, binding, loaded, page, epoch, applicationSettingsVisible};
   const destination: DictationDestination | undefined = binding && chat && loaded ? (() => {
     const captured = {...binding};
     const capturedChat = {...chat};
     const capturedEpoch = epoch;
     const current = () => {
       const state = live.current;
-      return alive.current && state.loaded && !savingRef.current && state.page === null &&
+      return alive.current && state.loaded && !savingRef.current && state.page === null && !state.applicationSettingsVisible &&
         bindingMatches(captured, selectedRef.current) && bindingMatches(captured, state.binding) &&
         state.chat?.id === capturedChat.id && state.radio.getChatRadio() === captured.radioId &&
         state.radio.getChatSessionEpoch() === capturedEpoch && state.history.connectionStatus === 'Connected' &&
@@ -172,7 +173,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
   const lastQuickAt = useRef<number | null>(null);
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickDetail, setQuickDetail] = useState('');
-  const dictation = useDictation(destination, page === null, !loaded || quickBusy);
+  const dictation = useDictation(destination, page === null && !applicationSettingsVisible, !loaded || quickBusy);
   const speechOwner = useRef({});
   const microphoneIntent = useRef(false);
   const microphoneAttempt = useRef(0);
@@ -231,8 +232,8 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
   }, []);
   useLayoutEffect(() => {
     convoySpeechPolicy.update(speechOwner.current, scopeReady && binding ? bindingScope(binding) : null,
-      !foreground || page !== null || dictation.active || quickBusy);
-  }, [binding, scopeReady, foreground, page, dictation.active, quickBusy]);
+      !foreground || page !== null || applicationSettingsVisible || dictation.active || quickBusy);
+  }, [binding, scopeReady, foreground, page, applicationSettingsVisible, dictation.active, quickBusy]);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'background') {quickConfirmation.current = null; microphoneAttempt.current++;}
@@ -246,11 +247,11 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
     setIncoming(null);
   }, [scopeKey, binding, foreground, epoch]);
   useEffect(() => {
-    const visible = foreground && page === null && !dictation.active && !quickBusy && scopeReady;
+    const visible = foreground && page === null && !applicationSettingsVisible && !dictation.active && !quickBusy && scopeReady;
     const notice = messageWindow.current.consume(history.channelMessages, Date.now(), duration, visible);
     if (!visible) {incomingRef.current = null; setIncoming(null);}
     else if (notice) {incomingRef.current = notice; setIncoming(notice);}
-  }, [history.channelMessages, foreground, page, dictation.active, quickBusy, scopeReady, duration, scopeKey, epoch]);
+  }, [history.channelMessages, foreground, page, applicationSettingsVisible, dictation.active, quickBusy, scopeReady, duration, scopeKey, epoch]);
   useEffect(() => {
     if (!incoming) return;
     const timer = setTimeout(() => {if (incomingRef.current === incoming) {incomingRef.current = null; setIncoming(null);}}, duration);

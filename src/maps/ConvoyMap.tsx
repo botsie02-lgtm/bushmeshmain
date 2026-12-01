@@ -72,6 +72,7 @@ export type ConvoyMapMicrophone = {
 export type OperationalMapControls = {
   onOpenConvoy: () => void;
   onOpenApplicationSettings?: () => void;
+  applicationSettingsVisible?: boolean;
   /** Legacy preview/test-only port. Production Convoy supplies microphone. */
   onOpenRadio?: () => void;
   onOpenConversation?: (scope: import('../screens/radioMessenger/messengerModel').RadioConversationScope) => void;
@@ -969,7 +970,7 @@ export function ConvoyMap({
                   style={styles.settingsRow} onPress={() => changeSettings(page)}>
                   <Text style={styles.settingsLabel}>{label} ›</Text><Text style={styles.settingsDetail}>{detail}</Text>
                 </TouchableOpacity>) : null}
-                {settingsPage === 'hub' && operationalControls.onOpenApplicationSettings ? <MapButton label="APPLICATION SETTINGS" onPress={operationalControls.onOpenApplicationSettings} /> : null}
+                {settingsPage === 'hub' && operationalControls.onOpenApplicationSettings ? <MapButton label="APPLICATION SETTINGS" onPress={() => {changeSettings(null); operationalControls.onOpenApplicationSettings?.();}} /> : null}
                 {settingsPage === 'display' ? <>
                   <Text style={styles.settingsDetail}>Choose automatic regional coverage or view an installed map. Heading-up uses a valid fresh heading only.</Text>
                   {cameraControls}
