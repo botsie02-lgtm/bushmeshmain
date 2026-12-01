@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {AppState, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {ConvoyMapProps, ConvoySettingsPage} from '../maps/ConvoyMap';
 import {devicePreferences} from '../device/devicePreferences';
 import {DEFAULT_CONVOY_PREFERENCES, ConvoyPreferences, ConvoyMicrophoneBinding} from '../device/devicePreferenceCodec';
@@ -12,6 +12,8 @@ import {VoiceReadinessPanel} from '../speech/VoiceReadinessPanel';
 import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
 import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
 import {colors} from '../theme/colors';
+import {OperationalMessageWindow, DEFAULT_OVERLAY_DURATION_MS, OVERLAY_DURATIONS_MS, type IncomingConvoyNotice} from './operationalMessageWindow';
+import {conversationKey} from '../screens/radioMessenger/messengerModel';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
 
 let submissionSequence = 0;
@@ -140,6 +142,32 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
       }}};
   })() : undefined;
   const dictation = useDictation(destination, page === null, !loaded);
+  const messageWindow = useRef(new OperationalMessageWindow());
+  const [incoming, setIncoming] = useState<IncomingConvoyNotice | null>(null);
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  const scopeReady = loaded && !!chat && !!binding && history.messageHistoryAvailable &&
+    history.messagePersistenceStatus === 'ready' && history.connectionStatus === 'Connected';
+  const scopeKey = scopeReady && binding ? conversationKey(bindingScope(binding)) : null;
+  const duration = prefs.messageOverlayDurationMs ?? DEFAULT_OVERLAY_DURATION_MS;
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => subscription.remove();
+  }, []);
+  useEffect(() => {
+    messageWindow.current.reset(scopeKey && binding && foreground ? bindingScope(binding) : null, Date.now());
+    setIncoming(null);
+  }, [scopeKey, binding, foreground, epoch]);
+  useEffect(() => {
+    const visible = foreground && page === null && !dictation.active && scopeReady;
+    const notice = messageWindow.current.consume(history.channelMessages, Date.now(), duration, visible);
+    if (!visible) setIncoming(null);
+    else if (notice) setIncoming(notice);
+  }, [history.channelMessages, foreground, page, dictation.active, scopeReady, duration, scopeKey, epoch]);
+  useEffect(() => {
+    if (!incoming) return;
+    const timer = setTimeout(() => setIncoming(null), duration);
+    return () => clearTimeout(timer);
+  }, [incoming, duration]);
   const cancelRef = useRef(dictation.cancel);
   cancelRef.current = dictation.cancel;
   const changePage = useCallback((next: ConvoySettingsPage | null) => {
@@ -193,11 +221,26 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
         detail={'Channel ' + candidate.slot + ' · ' + candidate.name} selected={bindingMatches(binding, next)}
         disabled={!loaded || saving || busy || radioBusy} onPress={() => select(candidate)} />] : [];
     }) : <Text style={styles.detail}>Verified catalogue not ready. Refresh after connecting.</Text>}
+    <Text style={styles.label}>Incoming message display</Text>
+    <Text style={styles.detail}>Only newly received messages locally associated with the selected microphone chat. Sender identity is unverified; all messages remain in Radio history.</Text>
+    {OVERLAY_DURATIONS_MS.map(value => <Choice key={value} label={(value / 1000) + ' seconds'} selected={duration === value} disabled={!loaded || saving} onPress={() => {persist({messageOverlayDurationMs: value}).catch(() => undefined);}} />)}
     <Choice label="Clear microphone destination" disabled={!loaded || saving || !binding} onPress={() => {persist({microphone: null}).catch(() => undefined);}} />
   </View>;
   return React.cloneElement(map, {operationalControls: {
     ...map.props.operationalControls!,
     microphone, settingsPage: page, onSettingsPageChange: changePage,
+    incomingMessageOverlay: incoming && scopeReady && foreground && !dictation.active && page === null ?
+      <View style={styles.incoming} accessibilityLiveRegion="polite">
+        <Text style={styles.label} numberOfLines={1}>{incoming.conversation} · {new Date(incoming.receivedAtMs).toLocaleTimeString()}</Text>
+        <Text style={styles.detail}>{incoming.sender} · Informational only</Text>
+        <ScrollView style={styles.incomingText} nestedScrollEnabled>
+          <Text style={styles.label}>{incoming.text}</Text>
+        </ScrollView>
+        <View style={styles.incomingActions}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss incoming message" onPress={() => setIncoming(null)} style={styles.incomingAction}><Text style={styles.label}>Dismiss</Text></TouchableOpacity>
+          {map.props.operationalControls?.onOpenRadio ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open Radio history" onPress={() => {setIncoming(null); map.props.operationalControls?.onOpenRadio?.();}} style={styles.incomingAction}><Text style={styles.label}>Radio history</Text></TouchableOpacity> : null}
+        </View>
+      </View> : null,
     preferredMapId: prefs.mapId, preferredOrientation: prefs.orientation,
     settingsSaving: saving,
     onMapPreference: id => {persist({mapId: id}).catch(() => undefined);},
@@ -212,6 +255,10 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
 }
 const styles = StyleSheet.create({
   panel: {gap: 10},
+  incoming: {flexShrink: 1, padding: 8, gap: 4, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 10},
+  incomingText: {flexShrink: 1},
+  incomingActions: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  incomingAction: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 8},
   choice: {minHeight: 54, borderWidth: 1, borderColor: colors.border, borderRadius: 9, padding: 12, gap: 4},
   selected: {borderColor: colors.accent, borderWidth: 2},
   label: {color: colors.textPrimary, fontSize: 15, fontWeight: '700'},
