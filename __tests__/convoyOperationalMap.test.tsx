@@ -299,6 +299,7 @@ test.each(quickCases)('confirmed %s message uses the exact verified ordinary Rad
   await chooseBravo();
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   await press('Map options');
+  await press('Quick Radio messages');
   await press(label);
   expect(alert).toHaveBeenCalledTimes(1);
   expect(alert.mock.calls[0][1]).toContain('Does not dispatch emergency services');
@@ -323,6 +324,7 @@ test('cancelled and stale quick confirmations do not transmit or journal', async
   await chooseBravo();
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   await press('Map options');
+  await press('Quick Radio messages');
   await press('Hazard');
   const actions = alert.mock.calls[0][2]!;
   await act(async () => {
@@ -344,6 +346,7 @@ test('quick messages throttle bursts and a journalled uncertain acceptance preve
   const now = jest.spyOn(Date, 'now').mockReturnValue(clock);
   mockRadio.sendVerifiedChat.mockImplementationOnce(async (_chat, _text, before) => {await before(); throw new Error('timed out');});
   await press('Map options');
+  await press('Quick Radio messages');
   const sendQuick = async () => {
     await press('Assistance');
     const actions = alert.mock.calls[alert.mock.calls.length - 1][2]!;

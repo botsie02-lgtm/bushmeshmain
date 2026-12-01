@@ -36,6 +36,7 @@ function WaypointPanel({snapshot, summary}: {snapshot: WaypointSnapshot; summary
   };
   return <View style={styles.panel}>
     <Text style={styles.label}>Saved waypoints</Text>
+    {snapshot.ready && !snapshot.busy && snapshot.state.waypoints.length === 0 ? <Text style={styles.detail}>No saved waypoints</Text> : null}
     <Text style={styles.detail}>Pan the map to a location, then open Map options and save the map centre. No GPS or internet is needed to browse.</Text>
     <Text style={styles.detail}>Direct-to guidance is straight-line distance and true-north bearing, not a road route. Road routing is unavailable without a verified routable graph. Tracks may be closed, private or unsafe.</Text>
     {!!snapshot.error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{snapshot.error}</Text>}

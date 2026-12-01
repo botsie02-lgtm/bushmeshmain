@@ -32,6 +32,11 @@ if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ] && [ "$mode" != native ]; then
   grep -Fq 'BUNDLED_MAP_OFFLINE_RENDERED' "$out/smoke-built-in-map-proof.txt"
   if [ "${BUSHMESH_REQUIRE_CONVOY_SETTINGS:-0}" = 1 ]; then
     grep -Fq 'CONVOY_SETTINGS_AND_UNCONFIGURED_MIC_VERIFIED' "$out/smoke-built-in-map-proof.txt"
+    grep -Fq 'CONVOY_OFFLINE_WAYPOINT_CREATED name=Waypoint 1' "$out/smoke-built-in-map-proof.txt"
+    adb pull "/sdcard/Android/data/$pkg/files/builtin-map-options.png" "$out/builtin-map-options.png"
+    adb pull "/sdcard/Android/data/$pkg/files/builtin-map-waypoint-created.png" "$out/builtin-map-waypoint-created.png"
+    test -s "$out/builtin-map-options.png"
+    test -s "$out/builtin-map-waypoint-created.png"
     adb pull "/sdcard/Android/data/$pkg/files/builtin-map-convoy-settings.png" "$out/builtin-map-convoy-settings.png"
     test -s "$out/builtin-map-convoy-settings.png"
   fi
@@ -54,6 +59,9 @@ run_test() {
   local extra=()
   if [ "$class" = ConversationMenuUiTest ] && [ "$suffix" = "-constrained" ]; then
     extra=(-e menuConstrained true)
+  fi
+  if [ "$class" = BuiltInMapUiTest ] && [ "$suffix" = "-cold-restart" ]; then
+    extra=(-e waypointTestColdRestart true)
   fi
   adb shell am instrument -w -r -e class "com.bushmeshmain.radio.$class" "${extra[@]}" "$runner" | tee "$report" || return 1
   grep -Eq 'OK \([1-9][0-9]* tests?\)' "$report" || return 1
@@ -103,8 +111,16 @@ if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ]; then
       test "$(adb shell settings get system font_scale | tr -d '\r')" = "1.30" ||
         test "$(adb shell settings get system font_scale | tr -d '\r')" = "1.3" || map_result=1
     fi
+    adb logcat -c || map_result=1
     independent_test BuiltInMapUiTest "-cold-restart" || map_result=1
     if [ "${BUSHMESH_REQUIRE_CONVOY_SETTINGS:-0}" = 1 ]; then
+      adb logcat -d -s BushMeshBuiltInMapTest:I > "$out/smoke-built-in-map-cold-restart-proof.txt" || map_result=1
+      grep -Fq 'CONVOY_OFFLINE_WAYPOINT_RETAINED' "$out/smoke-built-in-map-cold-restart-proof.txt" || map_result=1
+      grep -Fq 'CONVOY_OFFLINE_WAYPOINT_CREATED name=Waypoint 2' "$out/smoke-built-in-map-cold-restart-proof.txt" || map_result=1
+      adb pull "/sdcard/Android/data/$pkg/files/builtin-map-options.png" "$out/builtin-map-options-large-font.png" || map_result=1
+      adb pull "/sdcard/Android/data/$pkg/files/builtin-map-waypoint-created.png" "$out/builtin-map-waypoint-created-large-font.png" || map_result=1
+      test -s "$out/builtin-map-options-large-font.png" || map_result=1
+      test -s "$out/builtin-map-waypoint-created-large-font.png" || map_result=1
       adb pull "/sdcard/Android/data/$pkg/files/builtin-map-convoy-settings.png" "$out/builtin-map-convoy-settings-large-font.png" || map_result=1
       test -s "$out/builtin-map-convoy-settings-large-font.png" || map_result=1
       if [ "$old_font_scale" = "null" ] || [ -z "$old_font_scale" ]; then

@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
@@ -23,6 +24,11 @@ class BuiltInMapUiTest {
   @Test fun actualBundledMapRendersWithoutLocationOrNetwork() {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val context = instrumentation.targetContext
+    val coldRestart = InstrumentationRegistry.getArguments().getString("waypointTestColdRestart") == "true"
+    val automation = instrumentation.uiAutomation
+    val serviceInfo = automation.serviceInfo
+    serviceInfo.flags = serviceInfo.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+    automation.serviceInfo = serviceInfo
     assertEquals("com.bushmeshmain.radioredesign", context.packageName)
     assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0))
     assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION))
@@ -71,21 +77,54 @@ class BuiltInMapUiTest {
         output.outputStream().use { assertTrue(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it)) }
       } finally { screenshot.recycle() }
       android.util.Log.i("BushMeshBuiltInMapTest", "BUNDLED_MAP_OFFLINE_RENDERED bytes=" + archive.length() + " sha256=" + manifest.getString("sha256"))
-      fun find(node: AccessibilityNodeInfo?, label: String): Rect? {
+      fun find(node: AccessibilityNodeInfo?, label: String, requireEnabled: Boolean = false): Rect? {
         if (node == null) return null
-        if (node.isVisibleToUser && (node.contentDescription?.toString() == label || node.text?.toString() == label)) {
+        if (node.isVisibleToUser && (!requireEnabled || node.isEnabled) &&
+          (node.contentDescription?.toString() == label || node.text?.toString() == label)) {
           val bounds = Rect()
           node.getBoundsInScreen(bounds)
           if (!bounds.isEmpty) return bounds
         }
-        for (index in 0 until node.childCount) find(node.getChild(index), label)?.let { return it }
+        for (index in 0 until node.childCount) find(node.getChild(index), label, requireEnabled)?.let { return it }
         return null
       }
-      fun await(label: String): Rect {
+      // Scroll the actual visible Convoy ScrollView, never swipe the map or an unrelated screen.
+      fun scrollContainer(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val candidates = mutableListOf<AccessibilityNodeInfo>()
+        fun visit(node: AccessibilityNodeInfo?) {
+          if (node == null || !node.isVisibleToUser) return
+          if (node.isScrollable && node.className?.toString() == "android.widget.ScrollView") candidates.add(node)
+          for (index in 0 until node.childCount) visit(node.getChild(index))
+        }
+        visit(root)
+        return candidates.firstOrNull { node ->
+          val id = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+          id == "convoy-map-options" || id == "convoy-settings-scroll"
+        } ?: candidates.singleOrNull()
+      }
+      fun await(label: String, scroll: Boolean = false, requireEnabled: Boolean = false): Rect {
         val limit = SystemClock.uptimeMillis() + 20_000
+        var direction = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        var attempts = 0
+        var reversed = false
         while (SystemClock.uptimeMillis() < limit) {
-          val root = instrumentation.uiAutomation.rootInActiveWindow
-          if (root?.packageName?.toString() == context.packageName) find(root, label)?.let { return it }
+          val root = automation.rootInActiveWindow
+          if (root != null && root.packageName?.toString() == context.packageName) {
+            find(root, label, requireEnabled)?.let { return it }
+            // If the action is visible but disabled, wait for real storage readiness.
+            if (scroll && attempts < 24 && find(root, label) == null) {
+              val container = scrollContainer(root)
+              if (container != null) {
+                attempts++
+                if (!container.performAction(direction) && !reversed) {
+                  direction = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                  reversed = true
+                }
+                SystemClock.sleep(300)
+                continue
+              }
+            }
+          }
           SystemClock.sleep(200)
         }
         val failed = instrumentation.uiAutomation.takeScreenshot()
@@ -94,7 +133,7 @@ class BuiltInMapUiTest {
             failed.compress(Bitmap.CompressFormat.PNG, 100, it)
           }
         } finally { failed?.recycle() }
-        error("Convoy settings action unavailable: $label")
+        error("Convoy settings action unavailable: $label (accessibility scroll attempts=$attempts, enabled=$requireEnabled)")
       }
       fun awaitGone(label: String) {
         val limit = SystemClock.uptimeMillis() + 10_000
@@ -104,8 +143,8 @@ class BuiltInMapUiTest {
         }
         error("Convoy settings did not close: $label")
       }
-      fun tap(label: String) {
-        val bounds = await(label)
+      fun tap(label: String, scroll: Boolean = false) {
+        val bounds = await(label, scroll, requireEnabled = true)
         val now = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
           val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
@@ -115,40 +154,83 @@ class BuiltInMapUiTest {
         instrumentation.waitForIdleSync()
       }
       tap("Convoy settings")
-      await("Map & display")
-      await("Offline maps")
-      await("Radio & microphone")
+      await("Map & display", scroll = true)
+      await("Offline maps", scroll = true)
+      await("Radio & microphone", scroll = true)
       val settingsShot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
       try {
         File(checkNotNull(context.getExternalFilesDir(null)), "builtin-map-convoy-settings.png").outputStream().use {
           assertTrue(settingsShot.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
       } finally { settingsShot.recycle() }
-      tap("Radio & microphone")
-      await("Microphone destination")
-      await("Refresh verified conversations")
+      tap("Radio & microphone", scroll = true)
+      await("Microphone destination", scroll = true)
+      await("Refresh verified conversations", scroll = true)
       assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO))
       tap("Back to Convoy settings")
       tap("Close Convoy settings")
       awaitGone("Close Convoy settings")
       tap("Convoy microphone")
-      await("Microphone destination")
+      await("Microphone destination", scroll = true)
       assertEquals("No configured destination must not request recording permission", PackageManager.PERMISSION_DENIED,
         context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO))
       tap("Back to Convoy settings")
       tap("Close Convoy settings")
       await("Convoy microphone")
       await("Recenter on GPS")
+      fun capture(name: String) {
+        val shot = checkNotNull(automation.takeScreenshot())
+        try {
+          File(checkNotNull(context.getExternalFilesDir(null)), name).outputStream().use {
+            assertTrue(shot.compress(Bitmap.CompressFormat.PNG, 100, it))
+          }
+        } finally { shot.recycle() }
+      }
+      val fontScale = context.resources.configuration.fontScale
+      if (coldRestart) assertTrue("Enlarged font must apply to the running application", fontScale >= 1.29f)
       tap("Map options")
-      await("SAVE MAP CENTRE AS WAYPOINT")
-      tap("WAYPOINTS & NAVIGATION")
-      await("Saved waypoints")
-      await("Import GPX waypoints and routes")
+      // These two essential controls must be visible on opening, without scrolling.
+      await("SAVE MAP CENTRE AS WAYPOINT", requireEnabled = true)
+      await("WAYPOINTS & NAVIGATION")
+      capture("builtin-map-options.png")
+      tap("Quick Radio messages", scroll = true)
+      for (label in listOf("Regroup", "Hazard", "Stop", "Assistance")) await(label, scroll = true)
+      tap("Quick Radio messages", scroll = true)
+      tap("Authenticated operational status", scroll = true)
+      await("Unavailable: current verified tracking and membership projection required.", scroll = true)
+      tap("Authenticated operational status", scroll = true)
+      tap("WAYPOINTS & NAVIGATION", scroll = true)
+      await("Saved waypoints", scroll = true)
+      await("Import GPX waypoints and routes", scroll = true)
+      if (coldRestart) {
+        await("Waypoint 1", scroll = true)
+        await("Direct to Waypoint 1", scroll = true, requireEnabled = true)
+        android.util.Log.i("BushMeshBuiltInMapTest", "CONVOY_OFFLINE_WAYPOINT_RETAINED")
+      } else {
+        await("No saved waypoints", scroll = true)
+      }
+      tap("Back to Convoy settings")
+      tap("Close Convoy settings")
+      awaitGone("Close Convoy settings")
+      tap("Map options")
+      tap("SAVE MAP CENTRE AS WAYPOINT")
+      await("Saved waypoints", scroll = true)
+      val created = if (coldRestart) "Waypoint 2" else "Waypoint 1"
+      await(created, scroll = true)
+      tap("Direct to $created", scroll = true)
+      await("Direct to $created · Waiting for fresh, accurate GPS", scroll = true)
+      await("Stop direct-to guidance", scroll = true, requireEnabled = true)
+      capture("builtin-map-waypoint-created.png")
       assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION))
+      assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION))
+      assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0))
+      tap("Stop direct-to guidance", scroll = true)
+      await("Direct to $created", scroll = true, requireEnabled = true)
       tap("Back to Convoy settings")
       tap("Close Convoy settings")
       awaitGone("Close Convoy settings")
       await("Convoy microphone")
+      android.util.Log.i("BushMeshBuiltInMapTest", "CONVOY_OFFLINE_WAYPOINT_CREATED name=$created fontScale=$fontScale")
       android.util.Log.i("BushMeshBuiltInMapTest", "CONVOY_SETTINGS_AND_UNCONFIGURED_MIC_VERIFIED")
     } finally {
       instrumentation.runOnMainSync { activity.finish() }

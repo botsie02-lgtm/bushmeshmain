@@ -392,6 +392,49 @@ describe('operational Convoy settings and quick actions', () => {
     await act(async () => tree.unmount());
   });
 
+  it('prioritises offline waypoint actions and exposes secondary panels with accessible expansion', async () => {
+    const pack = readyPack();
+    pack.manifest.id = 'bushmesh-au-builtin-v1';
+    pack.artifact!.packId = pack.manifest.id;
+    const save = jest.fn(), navigate = jest.fn(), quick = jest.fn();
+    let tree!: TestRenderer.ReactTestRenderer;
+    const view = (ready: boolean) => <ConvoyMap activeConvoyId={null} authorisedMembers={[]} selfFix={null}
+      packCatalog={[pack]} nowMs={now} operationalControls={{onOpenConvoy: jest.fn(), microphone: mic,
+        onSaveWaypoint: save, waypointSavingEnabled: ready, onSettingsPageChange: navigate,
+        informationalQuickMessages: <TouchableOpacity accessibilityLabel="Test quick action" onPress={quick}><Text>Test quick action</Text></TouchableOpacity>,
+        verifiedOverviewPanel: <Text>Test verified status detail</Text>}} />;
+    await act(async () => {tree = TestRenderer.create(view(false));});
+    const button = (label: string) => tree.root.findAllByType(TouchableOpacity).find(node => node.props.accessibilityLabel === label)!;
+    const press = async (label: string) => {await act(async () => {button(label).props.onPress();});};
+    const body = () => JSON.stringify(tree.toJSON());
+    await press('Map options');
+    expect(button('SAVE MAP CENTRE AS WAYPOINT').props.disabled).toBe(true);
+    expect(body().indexOf('SAVE MAP CENTRE AS WAYPOINT')).toBeLessThan(body().indexOf('Quick Radio messages'));
+    expect(body().indexOf('WAYPOINTS & NAVIGATION')).toBeLessThan(body().indexOf('Authenticated operational status'));
+    expect(button('Quick Radio messages').props.accessibilityState.expanded).toBe(false);
+    expect(button('Authenticated operational status').props.accessibilityState.expanded).toBe(false);
+    expect(body()).not.toContain('Test quick action');
+    expect(body()).not.toContain('Test verified status detail');
+    await press('Quick Radio messages');
+    expect(button('Quick Radio messages').props.accessibilityState.expanded).toBe(true);
+    await press('Test quick action');
+    expect(quick).toHaveBeenCalledTimes(1);
+    await press('Quick Radio messages');
+    expect(body()).not.toContain('Test quick action');
+    await press('Authenticated operational status');
+    expect(body()).toContain('Test verified status detail');
+    await act(async () => {tree.update(view(true));});
+    expect(button('SAVE MAP CENTRE AS WAYPOINT').props.disabled).toBe(false);
+    await press('SAVE MAP CENTRE AS WAYPOINT');
+    expect(save).toHaveBeenCalledWith({latitude: -37.5, longitude: 146.5});
+    expect(body()).not.toContain('SAVE MAP CENTRE AS WAYPOINT');
+    await press('Map options');
+    expect(button('Authenticated operational status').props.accessibilityState.expanded).toBe(false);
+    await press('WAYPOINTS & NAVIGATION');
+    expect(navigate).toHaveBeenCalledWith('navigation');
+    await act(async () => tree.unmount());
+  });
+
   it('selects installed packs, persists the choice and returns to automatic selection', async () => {
     const persist = jest.fn();
     const pack = readyPack();

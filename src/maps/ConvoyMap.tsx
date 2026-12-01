@@ -142,6 +142,7 @@ function MapButton({label, onPress, selected = false, disabled = false}: {
   return (
     <TouchableOpacity
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{selected, disabled}}
       disabled={disabled}
       style={[styles.button, selected && styles.selectedButton, disabled && {opacity: 0.5}]}
@@ -149,6 +150,21 @@ function MapButton({label, onPress, selected = false, disabled = false}: {
       <Text style={[styles.buttonText, selected && styles.selectedText]}>{label}</Text>
     </TouchableOpacity>
   );
+}
+
+/** Keep the primary map actions visible while secondary content remains discoverable.
+ * Unmounting the options resets expansion; operational state belongs to the caller. */
+function MapOptionsSection({label, children}: {label: string; children: React.ReactNode}) {
+  const [expanded, setExpanded] = useState(false);
+  return <View style={styles.optionsSection}>
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{expanded}} style={styles.optionsSectionButton}
+      onPress={() => setExpanded(value => !value)}>
+      <Text style={styles.optionsSectionLabel}>{label}</Text>
+      <Text importantForAccessibility="no" style={styles.settingsLabel}>{expanded ? '−' : '+'}</Text>
+    </TouchableOpacity>
+    {expanded ? <View style={styles.optionsSectionBody}>{children}</View> : null}
+  </View>;
 }
 
 /**
@@ -818,15 +834,24 @@ export function ConvoyMap({
           ) : null}
           {optionsOpen && !settingsPage ? (
             <ScrollView testID="convoy-map-options" style={styles.operationalOptions}
-              contentContainerStyle={styles.operationalOptionsContent}>
-              {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
-              {operationalControls.informationalQuickMessages}
-              {operationalControls.verifiedOverviewPanel}
+              contentContainerStyle={styles.operationalOptionsContent} keyboardShouldPersistTaps="handled">
               {operationalControls.onSaveWaypoint ? <>
                 <MapButton label="SAVE MAP CENTRE AS WAYPOINT" disabled={!center || !operationalControls.waypointSavingEnabled}
-                  onPress={() => {if (center) operationalControls.onSaveWaypoint?.(center);}} />
+                  onPress={() => {
+                    if (center && operationalControls.waypointSavingEnabled) {
+                      setOptionsOpen(false);
+                      operationalControls.onSaveWaypoint?.(center);
+                    }
+                  }} />
                 <MapButton label="WAYPOINTS & NAVIGATION" onPress={() => changeSettings('navigation')} />
               </> : null}
+              {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
+              {operationalControls.informationalQuickMessages ? <MapOptionsSection label="Quick Radio messages">
+                {operationalControls.informationalQuickMessages}
+              </MapOptionsSection> : null}
+              {operationalControls.verifiedOverviewPanel ? <MapOptionsSection label="Authenticated operational status">
+                {operationalControls.verifiedOverviewPanel}
+              </MapOptionsSection> : null}
               {cameraControls}
               {liveFields.length ? <>
                 <Text style={styles.warning}>UNVERIFIED VEHICLE CLAIMS · not authenticated members</Text>
@@ -930,7 +955,7 @@ export function ConvoyMap({
                   gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Speech-to-text setup', navigation: 'Waypoints & navigation',
                 } as const)[settingsPage]}</Text>
               </View>
-              <ScrollView key={settingsPage} style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+              <ScrollView key={settingsPage} testID="convoy-settings-scroll" style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
                 {settingsPage === 'hub' ? ([
                   ['display', 'Map & display', mapSelectionLabel + ' · ' + orientation],
                   ['offline', 'Offline maps', readyPacks.length + ' verified local maps'],
@@ -1055,6 +1080,10 @@ const styles = StyleSheet.create({
     width: '92%', maxWidth: 420, maxHeight: '55%', backgroundColor: colors.surface,
     borderRadius: 14, borderWidth: 1, borderColor: colors.border},
   operationalOptionsContent: {padding: 10, gap: 6},
+  optionsSection: {borderWidth: 1, borderColor: colors.border, borderRadius: 9},
+  optionsSectionButton: {minHeight: 48, paddingHorizontal: 10, paddingVertical: 9, flexDirection: 'row', alignItems: 'center', gap: 10},
+  optionsSectionLabel: {flex: 1, color: colors.textPrimary, fontSize: 14, fontWeight: '700'},
+  optionsSectionBody: {padding: 10, paddingTop: 0},
   floatingControls: {position: 'absolute', zIndex: 10, bottom: 30, left: 0, right: 0,
     flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 16},
   floatingSideButton: {width: 56, height: 56, borderRadius: 28,

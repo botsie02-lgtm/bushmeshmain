@@ -346,7 +346,6 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
     ...map.props.operationalControls!,
     microphone, trackingSharing: tracking.sharing, settingsPage: page, onSettingsPageChange: changePage,
     verifiedOverviewPanel: <View style={styles.panel}>
-      <Text style={styles.label}>Authenticated operational status</Text>
       {!overview ? <Text style={styles.detail}>Unavailable: current verified tracking and membership projection required.</Text> : <>
         {overview.members.map(member => <Text key={member.id} style={styles.detail}>{member.label}: {member.contact.replace(/-/g, ' ')} · position {member.position}</Text>)}
         {overview.members.length === 0 ? <Text style={styles.detail}>No other authorised members.</Text> : null}
@@ -356,7 +355,6 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
       </>}
     </View>,
     informationalQuickMessages: <View style={styles.panel}>
-      <Text style={styles.label}>Quick Radio messages</Text>
       <Text style={styles.detail}>To {label}. Ordinary, unverified requests; not emergency dispatch.</Text>
       {INFORMATIONAL_QUICK_MESSAGES.map(item => <Choice key={item.label} label={item.label} disabled={!destination || quickBusy || dictation.active} onPress={() => requestQuickMessage(item)} />)}
       {!!quickDetail && <Text style={styles.detail} accessibilityLiveRegion="polite">{quickDetail}</Text>}
