@@ -85,7 +85,7 @@ jobs:
         run: python -m unittest discover -s tools/maps -p 'test_*.py'
 
   android-debug:
-    if: startsWith(github.ref, 'refs/heads/integration/')
+    if: startsWith(github.ref, 'refs/heads/integration/') || github.ref == 'refs/heads/feature/unified-application-settings-v1'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -195,7 +195,7 @@ jobs:
       - name: Assemble self-contained release validation APK (not field approval)
         working-directory: android
         run: |
-          if [[ "$GITHUB_REF" == 'refs/heads/integration/bushmesh-convoy-complete-v1' ]]; then
+          if [[ "$GITHUB_REF" == 'refs/heads/integration/bushmesh-convoy-complete-v1' || "$GITHUB_REF" == 'refs/heads/feature/unified-application-settings-v1' ]]; then
             ./gradlew :app:assembleRelease -PradioRedesignFieldTest --no-daemon
           else
             ./gradlew assembleRelease --no-daemon

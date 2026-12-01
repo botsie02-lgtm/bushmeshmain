@@ -402,7 +402,7 @@ jobs:
       - name: Upload approved combined field-test APK and provenance
         uses: actions/upload-artifact@v4
         with:
-          name: bushmesh-convoy-complete-v1-approved-field-test-${{ github.sha }}
+          name: ${{ github.ref == 'refs/heads/feature/unified-application-settings-v1' && 'bushmesh-unified-application-settings-v1-approved-field-test' || 'bushmesh-convoy-complete-v1-approved-field-test' }}-${{ github.sha }}
           path: field-test/
           if-no-files-found: error
           retention-days: 14

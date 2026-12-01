@@ -651,7 +651,7 @@ const styles = StyleSheet.create({
   radioHeaderButton: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 8},
   radioHeaderAction: {color: colors.accent, fontWeight: '800', fontSize: 14},
   radioCovered: {display: 'none'},
-  applicationSettingsOverlay: {...StyleSheet.absoluteFillObject, backgroundColor: colors.background, zIndex: 20},
+  applicationSettingsOverlay: {position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: colors.background, zIndex: 20},
   headerTop: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   brand: {color: colors.textPrimary, fontSize: 23, fontWeight: '800'},
   brandDetail: {color: colors.textSecondary, fontSize: 10, letterSpacing: 1, marginTop: 2},
