@@ -9,7 +9,7 @@ import {matchesConfirmedFieldObservation, type FieldLocationScope} from './field
  * Adapter for an explicit foreground consent lifetime. No background service,
  * new BLE owner or trusted roster. Caller MUST invalidate consent synchronously
  * on stop/unmount/background and explicitly confirm a privately shared key.
- * Not yet mounted in operational Convoy; queue priority qualification required.
+ * Operational Convoy supplies the consent and microphone-idle guards.
  */
 export function createScopedFieldLocationPort(scope: FieldLocationScope,
   consentAtMs: number, consentCurrent: () => boolean,
@@ -42,11 +42,9 @@ export function createScopedFieldLocationPort(scope: FieldLocationScope,
       if (!privateSlot(index) || !idle() || appRadioConnectionService.getSnapshot().isWriting) {
         throw new Error('Routine position deferred: radio or messaging busy.');
       }
-      // The canonical command re-reads the actual firmware configuration.
-      // The final guard also checks consent after all async work.
-      await appRadioConnectionService.sendVerifiedChat(captured.config, text,
-        async () => {await requireCatalogue(); if (!idle()) throw new Error('Messaging busy.');},
-        () => current() && idle());
+      // Canonical radio command queue rejects routine work when busy, and
+      // rechecks the guard after readiness before writing the RF command.
+      await appRadioConnectionService.sendRoutineFieldLocation(captured, text, () => current() && idle());
     },
   };
 }
