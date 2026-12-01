@@ -82,7 +82,15 @@ export type FieldSubmitResult =
 type RemoteRecord = UnverifiedChannelRemotePosition & {sequence: number};
 type Listener = () => void;
 export type FieldCadenceSeconds = 60 | 120 | 180;
-export type OperationalFieldOptions = {color: FieldVehicleColor; cadenceSeconds: FieldCadenceSeconds};
+/** Process-local shared budget: stop/re-consent cannot reset the rolling cap.
+ * Not a firmware/regulatory duty-cycle reservation. */
+export class FieldAirtimeLedger {
+  readonly sentAtMs: number[] = [];
+  readonly airtime = new RollingAirtimeBudget({
+    windowMs: CHANNEL_FIELD_WINDOW_MS, maxAirtimeMs: CHANNEL_FIELD_MAX_AIRTIME_MS,
+  });
+}
+export type OperationalFieldOptions = {color: FieldVehicleColor; cadenceSeconds: FieldCadenceSeconds; ledger?: FieldAirtimeLedger};
 export function operationalFieldIntervalMs(previous: BushMeshLocationFix | null,
   next: BushMeshLocationFix, cadence: FieldCadenceSeconds): number {
   if (!previous) return cadence * 1000;
@@ -122,12 +130,10 @@ export class ChannelFieldLocationSession {
   private inFlight = false;
   private lastAttemptFix: BushMeshLocationFix | null = null;
   private lastSubmission: ChannelFieldSnapshot['lastSubmission'] = 'not-sent';
-  private readonly sentAtMs: number[] = [];
+  private readonly sentAtMs: number[];
   private readonly remote = new Map<string, RemoteRecord>();
   private readonly listeners = new Set<Listener>();
-  private readonly airtime = new RollingAirtimeBudget({
-    windowMs: CHANNEL_FIELD_WINDOW_MS, maxAirtimeMs: CHANNEL_FIELD_MAX_AIRTIME_MS,
-  });
+  private readonly airtime: RollingAirtimeBudget;
   private unsubscribeMessages: (() => void) | null = null;
   private unsubscribeConnection: (() => void) | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -137,7 +143,11 @@ export class ChannelFieldLocationSession {
     private readonly readAndroidLocation: () => AndroidFieldLocationSnapshot,
     private readonly clock: () => number = Date.now,
     private readonly operational?: OperationalFieldOptions,
-  ) {}
+  ) {
+    const ledger = operational?.ledger ?? new FieldAirtimeLedger();
+    this.sentAtMs = ledger.sentAtMs;
+    this.airtime = ledger.airtime;
+  }
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -258,6 +268,9 @@ export class ChannelFieldLocationSession {
     if (this.lastAttemptMs !== null && now - this.lastAttemptMs < interval) {
       return {kind: 'suppressed', reason: 'minimum-interval'};
     }
+    // Clock rollback cannot erase outstanding airtime reservations.
+    if (this.sentAtMs.some(t => t > now)) return {kind: 'suppressed', reason: 'clock-rollback'};
+    if (this.operational && this.sentAtMs.some(t => now - t < CHANNEL_FIELD_MIN_INTERVAL_MS)) return {kind: 'suppressed', reason: 'shared-minimum-interval'};
     const recent = this.sentAtMs.filter(t => t > now - CHANNEL_FIELD_WINDOW_MS && t <= now);
     this.sentAtMs.splice(0, this.sentAtMs.length, ...recent);
     if (recent.length >= CHANNEL_FIELD_MAX_SENDS_PER_WINDOW || this.sequence >= 0xffffffff) {
