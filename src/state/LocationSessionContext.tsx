@@ -41,6 +41,7 @@ import {createTrackSnapshot} from '../persistence/trackSnapshot';
 import {useBushMesh} from './BushMeshContext';
 import {useConvoy} from './ConvoyContext';
 import {useRadioSession} from './RadioSessionContext';
+import {tripStore} from '../convoy/navigation/tripStore';
 
 export type LocationSessionStatus =
   | 'stopped'
@@ -138,6 +139,7 @@ export function LocationSessionProvider({
   const plannerRef = useRef(new BushMeshPositionPlanner());
   const trackRecorderRef = useRef(new BushMeshTrackRecorder());
   const stopProviderRef = useRef<LocationProviderStop | null>(null);
+  const providerGeneration = useRef(0);
   const lastAcceptedFixTimestampRef = useRef<number | null>(null);
   const latestFixRef = useRef<BushMeshLocationFix | null>(null);
   const activeChannelRef = useRef(activeChannel);
@@ -295,6 +297,8 @@ export function LocationSessionProvider({
   }, []);
 
   const stop = useCallback(() => {
+    providerGeneration.current += 1;
+    tripStore.markGap();
     stopProviderRef.current?.();
     stopProviderRef.current = null;
     plannerRef.current.reset();
@@ -516,6 +520,8 @@ export function LocationSessionProvider({
 
   const startProvider = useCallback(
     (provider: BushMeshLocationProvider) => {
+      const generation = ++providerGeneration.current;
+      tripStore.markGap();
       stopProviderRef.current?.();
       plannerRef.current.reset();
       lastAcceptedFixTimestampRef.current =
@@ -530,7 +536,16 @@ export function LocationSessionProvider({
       setLastError(null);
       setStatus('tracking-no-link');
 
-      stopProviderRef.current = provider.start(handleFix, error => {
+      stopProviderRef.current = provider.start(fix => {
+        if (generation !== providerGeneration.current) return;
+        handleFix(fix);
+        if (provider === androidGpsLocationProvider && fix.nativeVerified === true &&
+            latestFixRef.current === fix) {
+          tripStore.ingest(fix, true).catch(() => undefined);
+        }
+      }, error => {
+        if (generation !== providerGeneration.current) return;
+        tripStore.markGap();
         setStatus('error');
         setLastError(error.message);
       });
