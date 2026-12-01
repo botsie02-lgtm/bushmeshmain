@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   graph:
     runs-on: ubuntu-24.04
@@ -16,13 +17,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Acquire licensed raw OSM and extract bounded region
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
+      - name: Verify licensed bounded regional raw OSM source
         run: |
-          sudo apt-get update
-          sudo apt-get install -y osmium-tool
-          mkdir -p source routing-output
-          bash tools/maps/build_australian_offline_maps.sh source routing-output sources
-          osmium extract --strategy smart --bbox 146.02,-37.58,147.68,-36.62 -o routing-output/high-country.osm.pbf source/victoria.osm.pbf
+          set -euo pipefail
+          mkdir -p routing-output
+          echo 'b271c01b7197858d908058b749a62f43bb9d0a0c663186707d0dc24a2ced76a3  accepted-source/high-country.osm.pbf' | sha256sum -c
+          cp accepted-source/high-country.osm.pbf accepted-source/OSM-SOURCE.txt routing-output/
+          printf 'Accepted raw clip run 46351522554, complete ways; regional boundary restrictions may be incomplete.\n' > routing-output/SOURCE-PROVENANCE.txt
       - name: Build genuine road graph with pinned OSRM release
         run: |
           set -euo pipefail
