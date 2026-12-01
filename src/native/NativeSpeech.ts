@@ -12,10 +12,11 @@ export type NativeSpeechStatus = {
   radioMessagesEnabled: boolean;
 };
 
-export type VoicePreferences = {locale:string; rate:number; voice:string|null; voices:{name:string;locale:string}[]};
+export type VoicePreferences = {locale:string; rate:number; voice:string|null; voices:{name:string;locale:string}[]; pitch?:number; pitchSupported?:boolean};
 
 type NativeSpeechModule = {
   getVoicePreferences?:()=>Promise<VoicePreferences>;
+  setVoicePitch?:(pitch:number)=>Promise<boolean>;
   setVoicePreferences?:(locale:string,voice:string|null,rate:number)=>Promise<boolean>;
   speak: (text: string, interrupt: boolean) => Promise<boolean>;
   stop: () => Promise<boolean>;
@@ -57,6 +58,7 @@ export const nativeSpeech = {
     return module.speak(clean, interrupt);
   },
 
+  async setVoicePitch(pitch:number):Promise<void>{if(!module?.setVoicePitch||!await module.setVoicePitch(pitch))throw Error('Voice pitch not saved.');},
   async getVoicePreferences():Promise<VoicePreferences|null>{return module?.getVoicePreferences?module.getVoicePreferences():null;},
   async setVoicePreferences(value:Pick<VoicePreferences,'locale'|'voice'|'rate'>):Promise<void>{if(!module?.setVoicePreferences||!await module.setVoicePreferences(value.locale,value.voice,value.rate))throw Error('Voice preference not saved.');},
   async speakOrdinaryAndWait(text: string): Promise<boolean> {

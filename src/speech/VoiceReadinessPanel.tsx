@@ -93,7 +93,7 @@ export function VoiceReadinessPanel() {
       setStatus((r.supported ? 'On-device recognizer available. ' + locale + ' model: ' +
         modelLabel(model) + '.'
         : r.reason ?? 'Recognition unavailable.') + ' ' +
-        (s?.offlineVoice ? 'Offline voice: ' + s.languageTag : supported && !s ? 'Offline voice status unavailable.' : 'Offline English voice unavailable.') +
+        (s?.offlineVoice ? 'Offline voice: ' + s.languageTag : supported && !s ? 'Offline voice status unavailable.' : 'Offline English voice unavailable.') + ' Microphone permission: ' + (r.permissionGranted === true ? 'granted' : r.permissionGranted === false ? 'not granted' : 'unknown') + '.' +
         ' Dictation stays on this device.');
     } catch {
       if (current()) {setStatus('Speech status unavailable.'); setRecognizerAvailable(false); setModelStatus('unknown'); setInventory(null);}
@@ -170,7 +170,8 @@ export function VoiceReadinessPanel() {
       <TextInput accessibilityLabel="Local recognition test transcript" value={testTranscript} onChangeText={setTestTranscript} editable={!test.active} multiline placeholder="Local test transcript (editable, never sent)" placeholderTextColor={colors.textSecondary} style={styles.text}/>
 
 
-      <Text style={styles.text}>Speech rate</Text><View style={styles.row}>{[.85, 1, 1.15].map(rate => choice(rate.toFixed(2) + '×', () => update({rate}), Math.abs(prefs.rate - rate) < .01))}</View>
+      {prefs.voices.length > 0 && <><Text style={styles.text}>Speech rate</Text><View style={styles.row}>{[.85, 1, 1.15].map(rate => choice(rate.toFixed(2) + '×', () => update({rate}), Math.abs(prefs.rate - rate) < .01))}</View>
+      {prefs.pitchSupported && typeof prefs.pitch === 'number' && <><Text style={styles.text}>Speech pitch</Text><View style={styles.row}>{[.85, 1, 1.15].map(pitch => choice(pitch.toFixed(2) + '× pitch', () => {run(async current => {try {await nativeSpeech.setVoicePitch(pitch); if (current()) await refresh(current, true);} catch {if (current()) setFeedback('Speech pitch not saved. Stop speech and try again.');}}).catch(() => undefined);}, Math.abs((prefs.pitch ?? 1) - pitch) < .01))}</View></>}
       {choice(showVoices ? 'Hide installed voices' : 'Choose installed offline voice', () => setShowVoices(v => !v))}
       {showVoices && <>{choice('Automatic English voice', () => update({voice: null}))}{prefs.voices.map(v => choice(v.locale + ' · ' + v.name, () => update({voice: v.name}), prefs.voice === v.name))}</>}
       {choice('Test offline speech', () => {
@@ -182,6 +183,7 @@ export function VoiceReadinessPanel() {
           }
         }).catch(() => undefined);
       })}</>}
+    </>}
     {choice('Refresh speech readiness', () => {run(refresh).catch(() => undefined);})}
     {choice('Open microphone and app settings', () => {
       run(async current => {

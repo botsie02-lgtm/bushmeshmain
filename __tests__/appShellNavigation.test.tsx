@@ -353,16 +353,12 @@ test('radio settings replaces the banner stack, preserves messenger instance, an
     await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Notifications and Android Auto');});
     expect(renderer.root.findAllByType(CarMessagingStatusBanner)).toHaveLength(1);
     await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Back to Radio');});
-    await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Speech and auto-read');});
-    expect(renderer.root.findAllByType(RadioSpeechStatusBanner)).toHaveLength(1);
+    await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Voice & audio');});
+    expect(renderer.root.findAllByType(VoiceReadinessPanel)).toHaveLength(1);
     expect(visibleText(renderer)).toContain('Each verified chat also has its own auto-read preference and timed speech mute');
     await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Back to Radio');});
     await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Privacy and storage');});
     expect(visibleText(renderer)).toContain('does not prove verified membership');
-    await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Back to Radio');});
-    await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Speech-to-text setup');});
-    expect(renderer.root.findAllByType(VoiceReadinessPanel)).toHaveLength(1);
-    expect(renderer.root.findAllByType(SpeechPttPanel)).toHaveLength(0);
     await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Back to Radio');});
     await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Advanced diagnostics');});
     expect(renderedTabs(renderer)).toHaveLength(5);
@@ -453,3 +449,23 @@ test('Convoy map opts into integrated microphone and retains ordinary navigation
   expect(map().props.operationalControls.integratedMicrophone).toBe(true);
   await ReactTestRenderer.act(() => {renderer.unmount();});
 });
+
+ test('shared settings opens from Device and Convoy without replacing the map', async () => {
+ let renderer!: ReactTestRenderer.ReactTestRenderer;
+ await ReactTestRenderer.act(async () => {renderer = ReactTestRenderer.create(<AppShell />);});
+ try {
+ const map = renderer.root.findByType(MapScreen);
+ await ReactTestRenderer.act(() => {map.props.operationalControls.onOpenApplicationSettings();});
+ expect(renderer.root.findByType(RadioMessagingSettingsScreen).props.page).toBe('hub');
+ await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Voice & audio');});
+ expect(renderer.root.findByType(VoiceReadinessPanel)).toBeDefined();
+ await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Close settings');});
+ expect(renderer.root.findByType(MapScreen)).toBe(map);
+ await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Device');});
+ await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Application settings');});
+ expect(renderer.root.findByType(RadioMessagingSettingsScreen).props.page).toBe('hub');
+ await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Close settings');});
+ expect(renderer.root.findAllByType(RadioMessagingSettingsScreen)).toHaveLength(0);
+ expect(renderedTabs(renderer)[4].props.accessibilityState.selected).toBe(true);
+ } finally {await ReactTestRenderer.act(async () => {renderer.unmount();});}
+ });

@@ -46,6 +46,7 @@ export type RadioChatRoomProps = {
   onSend: () => void;
   onBack: () => void;
   onOpenSettings?: (scope: RadioConversationScope) => void;
+  onOpenApplicationSettings?: () => void;
   onOpenMenu?: (scope: RadioConversationScope) => void;
   personalisation?: ChatPersonalisation;
   displayName?: string;
@@ -106,7 +107,7 @@ function Bubble({entry}: {entry: ScopedMessage}) {
  * the operational convoy, secure membership, or Bluetooth owner. */
 export function RadioChatRoom({
   scope, voiceDestination, onToggleAutoRead, autoRead, messages, connected, canSubmit, reason, draft, isSubmitting,
-  notice, onDraft, onSend, onBack, onOpenSettings, onOpenMenu, pinned,
+  notice, onDraft, onSend, onBack, onOpenSettings, onOpenApplicationSettings, onOpenMenu, pinned,
   onTogglePinned, personalisation, displayName, persistentPin, visible = true,
   starredIds, pinnedIds, onMessagePreference, quickMessages, onSaveQuickMessages, observedCount = 0, onReviewObserved, initialSearch = false, firstUnreadId, onForwardMessage, onKeyboardVisibilityChange,
 }: RadioChatRoomProps): React.JSX.Element {
@@ -193,6 +194,7 @@ export function RadioChatRoom({
       </View>
       {menuOpen ? (
         <View style={styles.menu}>
+          {onOpenApplicationSettings ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Application settings" style={styles.menuButton} onPress={() => {setMenuOpen(false); onOpenApplicationSettings();}}><Text style={styles.menuText}>Application settings · Voice & audio</Text></TouchableOpacity> : null}
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Chat settings"
             onPress={() => {
               setMenuOpen(false);

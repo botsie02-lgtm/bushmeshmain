@@ -808,6 +808,7 @@ function RadioMessenger({
           onSend={() => {submit().catch(() => undefined);}}
           onBack={closeRoom}
           onOpenSettings={management ? openChatManagement : onOpenChatSettings}
+          onOpenApplicationSettings={onOpenMessagingSettings}
           onOpenMenu={management ? undefined : onOpenConversationMenu}
           persistentPin={!!management}
           personalisation={preferencesFor(selectedScope)}

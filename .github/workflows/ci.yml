@@ -6,6 +6,7 @@ on:
       - main
       - foundation/**
       - integration/**
+      - feature/unified-application-settings-v1
   pull_request:
     branches:
       - main

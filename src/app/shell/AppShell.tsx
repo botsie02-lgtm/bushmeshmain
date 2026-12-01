@@ -274,10 +274,6 @@ export function AppShell(): React.JSX.Element {
   }), [openMessagingSettings, openVoiceReadiness, closeMessagingSettings]);
 
   useEffect(() => {
-    if (activeTab !== 'radio') {
-      closeMessagingSettings();
-      return;
-    }
     if (!radioSettingsOpen) {
       return;
     }
@@ -286,7 +282,7 @@ export function AppShell(): React.JSX.Element {
       return true;
     });
     return () => subscription.remove();
-  }, [activeTab, radioSettingsOpen, closeMessagingSettings, backRadioSettings]);
+  }, [radioSettingsOpen, backRadioSettings]);
 
   const openConvoy = () => {
     setConvoyView('map');
@@ -324,6 +320,7 @@ export function AppShell(): React.JSX.Element {
           <View style={styles.radioHeaderCopy}>
             <Text style={styles.radioHeaderTitle}>{RADIO_SETTINGS_LABELS[radioPage]}</Text>
           </View>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close settings" style={styles.radioHeaderButton} onPress={closeMessagingSettings}><Text style={styles.radioHeaderAction}>Close</Text></TouchableOpacity>
         </View>
       ) : null) : activeTab === 'convoy' && convoyView === 'map' ? null : (
       <View style={styles.header}>
@@ -350,6 +347,7 @@ export function AppShell(): React.JSX.Element {
       )}
 
       <View style={styles.content}>
+        <View style={styles.screen} pointerEvents={radioSettingsOpen && activeTab !== 'radio' ? 'none' : 'auto'} importantForAccessibility={radioSettingsOpen && activeTab !== 'radio' ? 'no-hide-descendants' : 'auto'}>
         <ScreenMountGate active={activeTab === 'drive'}>
           {driveView === 'home' ? (
             <View style={styles.screen}>
@@ -463,7 +461,7 @@ export function AppShell(): React.JSX.Element {
                 }}
               />
             </View>
-            {radioSettingsOpen ? <RadioMessagingSettingsScreen page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings}/> : null}
+            {radioSettingsOpen ? <RadioMessagingSettingsScreen page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings} onOpenConvoyManagement={() => {closeMessagingSettings(); setConvoyView('select'); setActiveTab('convoy');}}/> : null}
           </RadioMessagingNavigationContext.Provider>
         </View>}
 
@@ -474,6 +472,7 @@ export function AppShell(): React.JSX.Element {
               authorisedMembers={NO_AUTHORISED_MAP_MEMBER_POSITIONS}
               operationalControls={{
                 onOpenConvoy: () => setConvoyView('select'),
+                onOpenApplicationSettings: openMessagingSettings,
                 onOpenConversation: scope => {setRequestedConversation(scope); setActiveTab('radio');},
                 integratedMicrophone: true,
               }}
@@ -546,6 +545,7 @@ export function AppShell(): React.JSX.Element {
         <ScreenMountGate active={activeTab === 'device'}>
           <View style={styles.screen}>
             <View style={styles.subnav}>
+              <Action label="Application settings" onPress={openMessagingSettings} secondary />
               {deviceView === 'hub' ? (
                 <>
                   <Action
@@ -593,6 +593,15 @@ export function AppShell(): React.JSX.Element {
             )}
           </View>
         </ScreenMountGate>
+        </View>
+        {radioSettingsOpen && activeTab !== 'radio' ? <View style={styles.applicationSettingsOverlay} accessibilityViewIsModal>
+          <View style={styles.radioHeader}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back in settings" style={styles.radioHeaderButton} onPress={backRadioSettings}><Text style={styles.radioHeaderAction}>‹ Back</Text></TouchableOpacity>
+            <View style={styles.radioHeaderCopy}><Text style={styles.radioHeaderTitle}>{RADIO_SETTINGS_LABELS[radioPage]}</Text></View>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close settings" style={styles.radioHeaderButton} onPress={closeMessagingSettings}><Text style={styles.radioHeaderAction}>Close</Text></TouchableOpacity>
+          </View>
+          <RadioMessagingSettingsScreen page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings} onOpenConvoyManagement={() => {closeMessagingSettings(); setConvoyView('select'); setActiveTab('convoy');}}/>
+        </View> : null}
       </View>
 
       <View testID="radio-ime-bottom-navigation" style={[styles.tabBar, hideRadioTabs && styles.radioCovered]} accessibilityRole="tablist"
@@ -642,6 +651,7 @@ const styles = StyleSheet.create({
   radioHeaderButton: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 8},
   radioHeaderAction: {color: colors.accent, fontWeight: '800', fontSize: 14},
   radioCovered: {display: 'none'},
+  applicationSettingsOverlay: {...StyleSheet.absoluteFillObject, backgroundColor: colors.background, zIndex: 20},
   headerTop: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
   brand: {color: colors.textPrimary, fontSize: 23, fontWeight: '800'},
   brandDetail: {color: colors.textSecondary, fontSize: 10, letterSpacing: 1, marginTop: 2},

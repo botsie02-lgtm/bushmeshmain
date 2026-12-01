@@ -71,6 +71,7 @@ export type ConvoyMapMicrophone = {
 };
 export type OperationalMapControls = {
   onOpenConvoy: () => void;
+  onOpenApplicationSettings?: () => void;
   /** Legacy preview/test-only port. Production Convoy supplies microphone. */
   onOpenRadio?: () => void;
   onOpenConversation?: (scope: import('../screens/radioMessenger/messengerModel').RadioConversationScope) => void;
@@ -952,7 +953,7 @@ export function ConvoyMap({
                 </TouchableOpacity>
                 <Text style={styles.settingsTitle}>{settingsPage === 'hub' ? 'Convoy settings' : ({
                   display: 'Map & display', offline: 'Offline maps', radio: 'Radio & microphone',
-                  gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Speech-to-text setup', navigation: 'Waypoints & navigation',
+                  gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Voice & audio', navigation: 'Waypoints & navigation',
                 } as const)[settingsPage]}</Text>
               </View>
               <ScrollView key={settingsPage} testID="convoy-settings-scroll" style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
@@ -960,6 +961,7 @@ export function ConvoyMap({
                   ['display', 'Map & display', mapSelectionLabel + ' · ' + orientation],
                   ['offline', 'Offline maps', readyPacks.length + ' verified local maps'],
                   ['radio', 'Radio & microphone', microphone.label],
+                  ['speech', 'Voice & audio', 'Auto-read, local voices and dictation'],
                   ['gps', 'GPS & tracking', scene.self && !scene.self.lastKnown ? 'Fresh position available' : 'No fresh GPS fix'],
                   ['convoy', 'Convoy management', activeConvoyId ? 'Active convoy selected' : 'No active convoy'],
                   ...(operationalControls.onSaveWaypoint ? [['navigation', 'Waypoints & navigation', 'Saved destinations · direct guidance'] as const] : []),
@@ -967,6 +969,7 @@ export function ConvoyMap({
                   style={styles.settingsRow} onPress={() => changeSettings(page)}>
                   <Text style={styles.settingsLabel}>{label} ›</Text><Text style={styles.settingsDetail}>{detail}</Text>
                 </TouchableOpacity>) : null}
+                {settingsPage === 'hub' && operationalControls.onOpenApplicationSettings ? <MapButton label="APPLICATION SETTINGS" onPress={operationalControls.onOpenApplicationSettings} /> : null}
                 {settingsPage === 'display' ? <>
                   <Text style={styles.settingsDetail}>Choose automatic regional coverage or view an installed map. Heading-up uses a valid fresh heading only.</Text>
                   {cameraControls}

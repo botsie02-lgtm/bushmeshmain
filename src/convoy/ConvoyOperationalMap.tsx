@@ -10,7 +10,7 @@ import {useBushMesh} from '../state/BushMeshContext';
 import {nativeSpeech} from '../native/NativeSpeech';
 import {convoySpeechPolicy} from '../speech/convoySpeechPolicy';
 import {useDictation, DictationDestination} from '../speech/VoiceComposerControls';
-import {VoiceReadinessPanel} from '../speech/VoiceReadinessPanel';
+import {VoiceAudioSettings} from '../screens/RadioMessagingSettingsScreen';
 import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
 import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
 import {colors} from '../theme/colors';
@@ -398,7 +398,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
     onMapPreference: id => {persist({mapId: id}).catch(() => undefined);},
     onOrientationPreference: orientation => {persist({orientation}).catch(() => undefined);},
     settingsPanels: {
-      radio: radioPanel, speech: <VoiceReadinessPanel />, offline: <MapPackCatalogPanel />,
+      radio: radioPanel, speech: <VoiceAudioSettings />, offline: <MapPackCatalogPanel />,
       gps: <><DeviceGpsSettingsPanel />{tracking.panel}</>,
       navigation: <>{navigation.panel}{tripPanel}</>,
       convoy: <Text style={styles.detail}>Select an available operational convoy or use the existing management tools. Radio chat selection is independent of authenticated membership.</Text>,

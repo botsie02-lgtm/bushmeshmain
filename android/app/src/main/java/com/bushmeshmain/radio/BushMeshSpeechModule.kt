@@ -54,6 +54,8 @@ class BushMeshSpeechModule(
   private fun installedVoices(tts: TextToSpeech): List<Voice> = tts.voices.orEmpty().filter { !it.isNetworkConnectionRequired && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) && it.locale.language == "en" }.sortedWith(compareBy({ it.locale.toLanguageTag() != "en-AU" }, { it.locale != Locale.getDefault() }, { it.name }))
   private fun preferredVoice(tts: TextToSpeech, name: String?): Voice? = installedVoices(tts).let { voices -> if (name.isNullOrEmpty()) voices.firstOrNull() else voices.find { it.name == name } }
   private fun recognitionLocale(): String = preferences().getString("recognition_locale", "en-AU")?.takeIf { isEnglishRecognitionLocale(it) } ?: "en-AU"
+  private var pitchSupported = false
+  private fun speechPitch(): Float = preferences().getFloat("speech_pitch", 1f).takeIf { it.isFinite() && it in 0.75f..1.35f } ?: 1f
   private fun speechRate(): Float = preferences().getFloat("speech_rate", 1f).takeIf { it.isFinite() && it in 0.75f..1.35f } ?: 1f
   private fun finish(id: String?, success: Boolean) {
     if (id == null || !utterances.containsKey(id)) return
@@ -104,6 +106,7 @@ class BushMeshSpeechModule(
     tts.setSpeechRate(speechRate())
     selectedLanguage = if (voice != null && tts.setVoice(voice) == TextToSpeech.SUCCESS) voice.locale else null
 
+    pitchSupported = selectedLanguage != null && tts.setPitch(speechPitch()) == TextToSpeech.SUCCESS
     tts.setAudioAttributes(speechAudioAttributes)
     tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
       override fun onStart(utteranceId: String?) = Unit
@@ -229,6 +232,8 @@ class BushMeshSpeechModule(
         promise.resolve(Arguments.createMap().apply {
           putString("locale", recognitionLocale())
           putDouble("rate", speechRate().toDouble())
+          putDouble("pitch", speechPitch().toDouble())
+          putBoolean("pitchSupported", initComplete && selectedLanguage != null && pitchSupported)
           putString("voice", if (selectedLanguage != null) tts?.voice?.name else null)
           putArray("voices", Arguments.createArray().apply {
             if (initComplete && tts != null) installedVoices(tts).forEach { voice ->
@@ -237,6 +242,24 @@ class BushMeshSpeechModule(
           })
         })
       } catch (_: Exception) { promise.reject("BUSHMESH_VOICE_PREF", "Could not inspect local voices.") }
+    }
+  }
+
+  @ReactMethod
+  fun setVoicePitch(pitch: Double, promise: Promise) {
+    mainHandler.post {
+      try {
+        require(pitch.isFinite() && pitch in 0.75..1.35)
+        check(!VoiceAudioOwnership.speaking && !VoiceAudioOwnership.microphoneBusy && !invalidated)
+        val tts = engine ?: error("No voice engine")
+        check(initComplete && selectedLanguage != null && pitchSupported)
+        val previous = speechPitch()
+        try {
+          check(tts.setPitch(pitch.toFloat()) == TextToSpeech.SUCCESS)
+          check(preferences().edit().putFloat("speech_pitch", pitch.toFloat()).commit())
+          promise.resolve(true)
+        } catch (error: Exception) { tts.setPitch(previous); throw error }
+      } catch (_: Exception) { promise.reject("BUSHMESH_VOICE_PREF", "Voice pitch not saved. Stop speech and try again.") }
     }
   }
 
