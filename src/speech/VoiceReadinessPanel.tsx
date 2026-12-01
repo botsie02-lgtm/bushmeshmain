@@ -117,7 +117,7 @@ export function VoiceReadinessPanel() {
     run(async current => {
       try {
         setFeedback('');
-        await nativeSpeech.setVoicePreferences({...prefs, ...patch});
+        await nativeSpeech.setVoicePreferences({...prefs, voice: prefs.preferredVoice === undefined ? prefs.voice : prefs.preferredVoice, ...patch});
         if (current()) await refresh(current, true);
       } catch {
         if (current()) setStatus('Voice preference not saved. Stop speech and try again.');
@@ -173,7 +173,7 @@ export function VoiceReadinessPanel() {
       {prefs.voices.length > 0 && <><Text style={styles.text}>Speech rate</Text><View style={styles.row}>{[.85, 1, 1.15].map(rate => choice(rate.toFixed(2) + '×', () => update({rate}), Math.abs(prefs.rate - rate) < .01))}</View>
       {prefs.pitchSupported && typeof prefs.pitch === 'number' && <><Text style={styles.text}>Speech pitch</Text><View style={styles.row}>{[.85, 1, 1.15].map(pitch => choice(pitch.toFixed(2) + '× pitch', () => {run(async current => {try {await nativeSpeech.setVoicePitch(pitch); if (current()) await refresh(current, true);} catch {if (current()) setFeedback('Speech pitch not saved. Stop speech and try again.');}}).catch(() => undefined);}, Math.abs((prefs.pitch ?? 1) - pitch) < .01))}</View></>}
       {choice(showVoices ? 'Hide installed voices' : 'Choose installed offline voice', () => setShowVoices(v => !v))}
-      {showVoices && <>{choice('Automatic English voice', () => update({voice: null}))}{prefs.voices.map(v => choice(v.locale + ' · ' + v.name, () => update({voice: v.name}), prefs.voice === v.name))}</>}
+      {showVoices && <>{choice('Automatic English voice', () => update({voice: null}), prefs.preferredVoice === null)}{prefs.voices.map(v => choice(v.locale + ' · ' + v.name, () => update({voice: v.name}), prefs.voice === v.name))}</>}
       {choice('Test offline speech', () => {
         run(async current => {
           try {

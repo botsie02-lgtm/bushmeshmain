@@ -81,7 +81,7 @@ function Section({title, children}: {
  * lifecycle commands are issued by mounting, unmounting, refreshing or editing.
  * Integrator should place it alongside the existing LocationScreen controls.
  */
-export function DeviceGpsSettingsPanel(): React.JSX.Element {
+export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostics?: boolean} = {}): React.JSX.Element {
   const session = useLocationSession();
   const [preferences, setPreferences] = useState<GpsPreferencesV1>(
     gpsPreferences.snapshot(),
@@ -279,6 +279,7 @@ export function DeviceGpsSettingsPanel(): React.JSX.Element {
         </Text>
       </Section>
 
+      {showDiagnostics && <>
       <Section title="Read-only position diagnostics">
         <GpsRow label="Automatic legacy position sharing" value="OFF · security approval required" />
         <Text style={styles.note}>Starting GPS records local positions only. Optional unverified channel sharing is a separate action in Drive &gt; Map.</Text>
@@ -325,6 +326,7 @@ export function DeviceGpsSettingsPanel(): React.JSX.Element {
         ) : null}
       </Section>
       <GpsFieldDiagnosticsPanel />
+      </>}
       {readiness?.error ? <Text style={styles.warning}>{readiness.error}</Text> : null}
       {gpsPreferences.getError() ? (
         <Text style={styles.warning}>{gpsPreferences.getError()}</Text>

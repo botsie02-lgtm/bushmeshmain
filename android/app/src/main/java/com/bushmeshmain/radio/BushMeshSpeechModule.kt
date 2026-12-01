@@ -235,6 +235,7 @@ class BushMeshSpeechModule(
           putDouble("pitch", speechPitch().toDouble())
           putBoolean("pitchSupported", initComplete && selectedLanguage != null && pitchSupported)
           putString("voice", if (selectedLanguage != null) tts?.voice?.name else null)
+          putString("preferredVoice", preferences().getString("offline_voice", null))
           putArray("voices", Arguments.createArray().apply {
             if (initComplete && tts != null) installedVoices(tts).forEach { voice ->
               pushMap(Arguments.createMap().apply { putString("name",voice.name);putString("locale",voice.locale.toLanguageTag()) })
@@ -280,7 +281,7 @@ class BushMeshSpeechModule(
             check(tts.setSpeechRate(rate.toFloat()) == TextToSpeech.SUCCESS)
           }
           check(preferences().edit().putString("recognition_locale",locale).putString("offline_voice",voiceName).putFloat("speech_rate",rate.toFloat()).commit())
-          if (voice != null) { selectedLanguage = voice.locale; initFailed = false }
+          if (voice != null) { selectedLanguage = voice.locale; initFailed = false; pitchSupported = tts?.setPitch(speechPitch()) == TextToSpeech.SUCCESS }
           promise.resolve(true)
         } catch (error: Exception) {
           if (tts != null && previous != null) { tts.setVoice(previous); tts.setSpeechRate(previousRate) }

@@ -12,7 +12,7 @@ export type NativeSpeechStatus = {
   radioMessagesEnabled: boolean;
 };
 
-export type VoicePreferences = {locale:string; rate:number; voice:string|null; voices:{name:string;locale:string}[]; pitch?:number; pitchSupported?:boolean};
+export type VoicePreferences = {locale:string; rate:number; voice:string|null; voices:{name:string;locale:string}[]; pitch?:number; preferredVoice?:string|null; pitchSupported?:boolean};
 
 type NativeSpeechModule = {
   getVoicePreferences?:()=>Promise<VoicePreferences>;

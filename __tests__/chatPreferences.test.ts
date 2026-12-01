@@ -17,6 +17,32 @@ function fixture() {
 }
 
 describe('protected chat preference model', () => {
+  it('publishes committed speech settings and preserves drafts, identity and other chats', async () => {
+    const {store, native} = fixture();
+    const alpha = {id: one, radio: 'radio A', slot: 1, name: 'Alpha', privateChannel: true};
+    const beta = {id: two, radio: 'radio A', slot: 2, name: 'Beta', privateChannel: true};
+    await store.rememberConfigurations('radio A', [alpha, beta]);
+    await store.update(one, {draft: 'unsent'});
+    const listener = jest.fn();
+    const unsubscribe = store.subscribe(listener);
+    await store.updateSpeech(alpha, 1, {autoRead: false, speechMutedUntilMs: 10000});
+    expect(listener).toHaveBeenCalledTimes(1);
+    const persisted = await new ChatPreferenceStore(() => native).load();
+    expect(persisted[one]).toMatchObject({autoRead: false, speechMutedUntilMs: 10000, draft: 'unsent', configuration: alpha, incarnation: 1});
+    expect(persisted[two].autoRead).toBeUndefined();
+    native.saveChatPreferences.mockResolvedValueOnce(false);
+    await expect(store.updateSpeech(alpha, 1, {autoRead: true})).rejects.toThrow();
+    expect(listener).toHaveBeenCalledTimes(1);
+    await store.rememberConfigurations('radio A', [beta]);
+    await expect(store.updateSpeech(alpha, 1, {autoRead: true})).rejects.toThrow();
+    await store.rememberConfigurations('radio A', [alpha, beta]);
+    await expect(store.updateSpeech(alpha, 1, {autoRead: false})).rejects.toThrow();
+    await expect(store.updateSpeech({...alpha, radio: 'wrong'}, 2, {autoRead: false})).rejects.toThrow();
+    unsubscribe();
+    const count = listener.mock.calls.length;
+    await store.updateSpeech(alpha, 2, {autoRead: false});
+    expect(listener).toHaveBeenCalledTimes(count);
+  });
   it('does not give imported channels creator provenance', async () => {
     const {store} = fixture();
     expect((await store.update(one, {pinned: true}))[one].localCreator).toBe(false);

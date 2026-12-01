@@ -958,10 +958,10 @@ export function ConvoyMap({
               </View>
               <ScrollView key={settingsPage} testID="convoy-settings-scroll" style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
                 {settingsPage === 'hub' ? ([
+                  ['speech', 'Voice & audio', 'Auto-read, local voices and dictation'],
                   ['display', 'Map & display', mapSelectionLabel + ' · ' + orientation],
                   ['offline', 'Offline maps', readyPacks.length + ' verified local maps'],
                   ['radio', 'Radio & microphone', microphone.label],
-                  ['speech', 'Voice & audio', 'Auto-read, local voices and dictation'],
                   ['gps', 'GPS & tracking', scene.self && !scene.self.lastKnown ? 'Fresh position available' : 'No fresh GPS fix'],
                   ['convoy', 'Convoy management', activeConvoyId ? 'Active convoy selected' : 'No active convoy'],
                   ...(operationalControls.onSaveWaypoint ? [['navigation', 'Waypoints & navigation', 'Saved destinations · direct guidance'] as const] : []),

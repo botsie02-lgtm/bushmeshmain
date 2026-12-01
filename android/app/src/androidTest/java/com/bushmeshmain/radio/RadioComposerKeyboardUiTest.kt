@@ -369,6 +369,19 @@ class RadioComposerKeyboardUiTest {
       phase = "alpha-first-close"
       instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
       awaitClosedGeometry(closedSend)
+      phase = "alpha-settings-return"
+      tap(inputLabel)
+      awaitDraft("Draft intact before settings", alphaDraft)
+      tap("Voice and application settings")
+      await("Global incoming-message auto-read")
+      await("Auto-read Keyboard Alpha")
+      tap("Close settings")
+      awaitClosedGeometry(closedSend)
+      tap(inputLabel)
+      awaitDraft("Settings must preserve exact conversation draft", alphaDraft)
+      instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+      awaitClosedGeometry(closedSend)
+      trace("UNIFIED_CONVERSATION_SETTINGS_DRAFT_RETAINED")
       tap("Back to chats")
       tap("Open chat Keyboard Bravo")
       phase = "bravo-closed"
