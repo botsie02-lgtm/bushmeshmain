@@ -45,6 +45,7 @@ import {DriveScreen} from '../../screens/DriveScreen';
 import {LocationScreen} from '../../screens/LocationScreen';
 import {MapScreen} from '../../screens/MapScreen';
 import {RadioScreen} from '../../screens/RadioScreen';
+import type {RadioConversationScope} from '../../screens/radioMessenger/messengerModel';
 import {RadioMessagingSettingsScreen, RADIO_SETTINGS_LABELS, type RadioSettingsPage} from '../../screens/RadioMessagingSettingsScreen';
 import {colors} from '../../theme/colors';
 
@@ -232,6 +233,8 @@ export function AppShell(): React.JSX.Element {
   const [radioPage, setRadioPage] = useState<RadioSettingsPage>('hub');
   const [directRadioPage, setDirectRadioPage] = useState(false);
   const [radioVisited, setRadioVisited] = useState(false);
+  const [requestedConversation, setRequestedConversation] = useState<RadioConversationScope | null>(null);
+  const clearRequestedConversation = useCallback(() => setRequestedConversation(null), []);
   const [radioRoomKeyboardOpen, setRadioRoomKeyboardOpen] = useState(false);
   const hideRadioTabs = activeTab === 'radio' && !radioSettingsOpen && radioRoomKeyboardOpen;
   useEffect(() => {if (activeTab === 'radio') setRadioVisited(true);}, [activeTab]);
@@ -442,6 +445,8 @@ export function AppShell(): React.JSX.Element {
                 onRoomKeyboardVisibilityChange={setRadioRoomKeyboardOpen}
                 onOpenMessagingSettings={openMessagingSettings}
                 onOpenRadioConnection={openRadioConnection}
+                requestedConversation={requestedConversation}
+                onConversationRequestHandled={clearRequestedConversation}
                 onOpenCarrierDetails={() => {
                   setConvoyView('tools');
                   setActiveTab('convoy');
@@ -460,6 +465,7 @@ export function AppShell(): React.JSX.Element {
               operationalControls={{
                 onOpenConvoy: () => setConvoyView('select'),
                 onOpenRadio: () => setActiveTab('radio'),
+                onOpenConversation: scope => {setRequestedConversation(scope); setActiveTab('radio');},
                 integratedMicrophone: true,
               }}
             />
