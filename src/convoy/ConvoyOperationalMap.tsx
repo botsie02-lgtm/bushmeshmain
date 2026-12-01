@@ -141,7 +141,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
       }}};
   })() : undefined;
   const dictation = useDictation(destination, page === null, !loaded);
-  const tracking = useOperationalFieldTracking(management, !dictation.active && !management.busy && !radio.snapshot.isWriting);
+  const tracking = useOperationalFieldTracking(management, !dictation.active && !management.busy && !management.radioBusy);
   const cancelRef = useRef(dictation.cancel);
   cancelRef.current = dictation.cancel;
   const changePage = useCallback((next: ConvoySettingsPage | null) => {
