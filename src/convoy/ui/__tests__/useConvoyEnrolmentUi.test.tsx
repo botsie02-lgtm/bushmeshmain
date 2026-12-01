@@ -55,7 +55,7 @@ function fixtures() {
   const current = {
     ...authorized,
   };
-  let invalidation: () => void = () => undefined;
+  const invalidations = new Set<() => void>();
   const service = {
     createConvoy: jest.fn(async () => ({
       convoyId: CONVOY, groupId: 'bmg1_demo00000000',
@@ -89,8 +89,8 @@ function fixtures() {
     }]),
     resolveAuthorized: jest.fn(async () => current),
     subscribeInvalidations: jest.fn((listener: () => void) => {
-      invalidation = listener;
-      return () => {invalidation = () => undefined;};
+      invalidations.add(listener);
+      return () => {invalidations.delete(listener);};
     }),
   };
   const identityProvider = {currentIdentity: jest.fn(async () => fullIdentity())};
@@ -113,7 +113,7 @@ function fixtures() {
     identityProvider,
     selected,
     refreshActive,
-    invalidate: () => invalidation(),
+    invalidate: () => [...invalidations].forEach(listener => listener()),
   };
 }
 
