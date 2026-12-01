@@ -13,6 +13,7 @@ import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
 import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
 import {colors} from '../theme/colors';
 import {useConvoyWaypoints} from './navigation/ConvoyWaypointPanel';
+import type {ConvoyMapFix} from '../maps/convoyMapModel';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
 
 let submissionSequence = 0;
@@ -27,8 +28,10 @@ function Choice({label, detail, selected, onPress, disabled = false}: {label: st
 
 /** Operational Convoy UI only. Uses the same radio catalogue, owning service,
  * encrypted journal and finite native dictation as Radio; no background listener. */
-export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapProps>}) {
-  const navigation = useConvoyWaypoints(map.props.selfFix, map.props.nowMs);
+export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel}: {
+  map: React.ReactElement<ConvoyMapProps>; nativeNavigationFix?: ConvoyMapFix | null; tripPanel?: React.ReactNode;
+}) {
+  const navigation = useConvoyWaypoints(nativeNavigationFix, map.props.nowMs);
   const management = useChatManagement();
   const radio = useRadioConnection();
   const history = useBushMesh();
@@ -213,7 +216,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     settingsPanels: {
       radio: radioPanel, speech: <VoiceReadinessPanel />, offline: <MapPackCatalogPanel />,
       gps: <DeviceGpsSettingsPanel />,
-      navigation: navigation.panel,
+      navigation: <>{navigation.panel}{tripPanel}</>,
       convoy: <Text style={styles.detail}>Select an available operational convoy or use the existing management tools. Radio chat selection is independent of authenticated membership.</Text>,
       display: error ? <Text style={styles.detail}>{error}</Text> : null,
     },
