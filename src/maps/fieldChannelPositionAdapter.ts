@@ -8,6 +8,11 @@ export type FieldChannelPosition = {
   receivedAtMs: number;
   accuracyMeters: number | null;
   simulated: boolean;
+  claimedFixTimeMs?: number;
+  freshness?: 'recent' | 'stale' | 'lost';
+  vehicleColor?: import('../convoy/fieldLocation/channelFieldWire').FieldVehicleColor;
+  speedKmh?: number | null;
+  headingDegrees?: number | null;
   /** Diagnostic carrier data; NEVER evidence of active convoy membership. */
   trust: 'unverified-channel';
 };
