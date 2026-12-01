@@ -412,3 +412,34 @@ describe('operational Convoy settings and quick actions', () => {
     await act(async () => tree.unmount());
   });
 });
+
+it('operational field vehicles are visible without diagnostics, selectable, stoppable and never members', async () => {
+  const stop = jest.fn();
+  const field = {id: 'channel-field:2:peer', label: 'CHANNEL · CarB',
+    coordinate: {latitude: self.latitude, longitude: self.longitude + 0.0001},
+    receivedAtMs: now - 1000, accuracyMeters: 8, simulated: false,
+    trust: 'unverified-channel' as const, freshness: 'recent' as const, vehicleColor: 'blue' as const,
+    speedKmh: 35, headingDegrees: 90};
+  let tree!: TestRenderer.ReactTestRenderer;
+  const view = (show: boolean) => <ConvoyMap activeConvoyId={null} authorisedMembers={[member]} selfFix={self}
+    packCatalog={[]} nowMs={now} liveFieldPositions={show ? [field] : []}
+    operationalControls={{onOpenConvoy: jest.fn(), trackingSharing: show ? {label: 'UNVERIFIED SHARING ON', onStop: stop} : undefined}} />;
+  await act(async () => {tree = TestRenderer.create(view(true));});
+  const body = () => JSON.stringify(tree.toJSON());
+  expect(body()).toContain('UNVERIFIED RADIO');
+  expect(body()).toContain('CarB');
+  expect(body()).not.toContain('authorised-lead');
+  const press = (label: string) => tree.root.findAllByType(TouchableOpacity).find(node =>
+    node.props.accessibilityLabel === label || node.findAllByType(Text).some(child => child.props.children === label))!.props.onPress();
+  await act(async () => {press('Map options');});
+  await act(async () => {press('CHANNEL · CarB · RECENT');});
+  expect(body()).toContain('35 km/h');
+  expect(body()).toContain('straight-line');
+  await act(async () => {press('FOLLOW UNVERIFIED VEHICLE');});
+  await act(async () => {press('Stop position sharing');});
+  expect(stop).toHaveBeenCalledTimes(1);
+  await act(async () => {tree.update(view(false));});
+  expect(body()).not.toContain('CarB');
+  expect(body()).not.toContain('UNVERIFIED SHARING ON');
+  await act(async () => tree.unmount());
+});
