@@ -770,12 +770,12 @@ export function ConvoyMap({
             <ScrollView testID="convoy-map-options" style={styles.operationalOptions}
               contentContainerStyle={styles.operationalOptionsContent}>
               {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
-              {cameraControls}
               {operationalControls.onSaveWaypoint ? <>
                 <MapButton label="SAVE MAP CENTRE AS WAYPOINT" disabled={!center || !operationalControls.waypointSavingEnabled}
                   onPress={() => {if (center) operationalControls.onSaveWaypoint?.(center);}} />
                 <MapButton label="WAYPOINTS & NAVIGATION" onPress={() => changeSettings('navigation')} />
               </> : null}
+              {cameraControls}
               {packCatalog.length > 0 ? (
                 <View style={styles.controls}>
                   {(microphone ? readyPacks : packCatalog).map(entry => (
@@ -853,7 +853,7 @@ export function ConvoyMap({
                   gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Speech-to-text setup', navigation: 'Waypoints & navigation',
                 } as const)[settingsPage]}</Text>
               </View>
-              <ScrollView style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+              <ScrollView key={settingsPage} style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
                 {settingsPage === 'hub' ? ([
                   ['display', 'Map & display', mapSelectionLabel + ' · ' + orientation],
                   ['offline', 'Offline maps', readyPacks.length + ' verified local maps'],
