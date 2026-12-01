@@ -15,7 +15,7 @@ import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
 import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
 import {colors} from '../theme/colors';
 import {OperationalMessageWindow, DEFAULT_OVERLAY_DURATION_MS, OVERLAY_DURATIONS_MS, type IncomingConvoyNotice} from './operationalMessageWindow';
-import {conversationKey} from '../screens/radioMessenger/messengerModel';
+import {conversationKey, equalScope} from '../screens/radioMessenger/messengerModel';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
 
 import {evaluateVerifiedOperationalOverview} from './verifiedOperationalOverview';
@@ -200,8 +200,11 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   };
   const messageWindow = useRef(new OperationalMessageWindow());
   const [incoming, setIncoming] = useState<IncomingConvoyNotice | null>(null);
+  const incomingRef = useRef(incoming);
+  incomingRef.current = incoming;
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
-  const scopeReady = loaded && !!chat && !!binding && history.messageHistoryAvailable &&
+  const scopeReady = loaded && !!chat && !!binding && !saving &&
+    radio.getChatRadio() === binding.radioId && radio.getChatSessionEpoch() === epoch && history.messageHistoryAvailable &&
     history.messagePersistenceStatus === 'ready' && history.connectionStatus === 'Connected';
   const scopeKey = scopeReady && binding ? conversationKey(bindingScope(binding)) : null;
   const duration = prefs.messageOverlayDurationMs ?? DEFAULT_OVERLAY_DURATION_MS;
@@ -223,11 +226,11 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     setIncoming(null);
   }, [scopeKey, binding, foreground, epoch]);
   useEffect(() => {
-    const visible = foreground && page === null && !dictation.active && scopeReady;
+    const visible = foreground && page === null && !dictation.active && !quickBusy && scopeReady;
     const notice = messageWindow.current.consume(history.channelMessages, Date.now(), duration, visible);
     if (!visible) setIncoming(null);
     else if (notice) setIncoming(notice);
-  }, [history.channelMessages, foreground, page, dictation.active, scopeReady, duration, scopeKey, epoch]);
+  }, [history.channelMessages, foreground, page, dictation.active, quickBusy, scopeReady, duration, scopeKey, epoch]);
   useEffect(() => {
     if (!incoming) return;
     const timer = setTimeout(() => setIncoming(null), duration);
@@ -322,7 +325,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
       {INFORMATIONAL_QUICK_MESSAGES.map(item => <Choice key={item.label} label={item.label} disabled={!destination || quickBusy || dictation.active} onPress={() => requestQuickMessage(item)} />)}
       {!!quickDetail && <Text style={styles.detail} accessibilityLiveRegion="polite">{quickDetail}</Text>}
     </View>,
-    incomingMessageOverlay: incoming && scopeReady && foreground && !dictation.active && page === null ?
+    incomingMessageOverlay: incoming && scopeReady && foreground && !dictation.active && !quickBusy && page === null ?
       <View style={styles.incoming} accessibilityLiveRegion="polite">
         <Text style={styles.label} numberOfLines={1}>{incoming.conversation} · {new Date(incoming.receivedAtMs).toLocaleTimeString()}</Text>
         <Text style={styles.detail}>{incoming.sender} · Informational only</Text>
@@ -330,13 +333,24 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
           <Text style={styles.label}>{incoming.text}</Text>
         </ScrollView>
         <View style={styles.incomingActions}>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss incoming message" onPress={() => setIncoming(null)} style={styles.incomingAction}><Text style={styles.label}>Dismiss</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss incoming message" onPress={() => {incomingRef.current = null; setIncoming(null);}} style={styles.incomingAction}><Text style={styles.label}>Dismiss</Text></TouchableOpacity>
           {binding && map.props.operationalControls?.onOpenConversation ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open associated Radio conversation" onPress={() => {
-            if (!bindingMatches(binding, selectedRef.current) || !live.current.chat || !live.current.loaded) return;
+            const state = live.current;
+            const scope = bindingScope(binding);
+            if (!alive.current || !state.loaded || savingRef.current || state.page !== null ||
+                AppState.currentState !== 'active' || dictationActive.current || microphoneIntent.current || quickRef.current ||
+                incomingRef.current !== incoming || !bindingMatches(binding, selectedRef.current) ||
+                !bindingMatches(binding, state.binding) || state.chat?.id !== binding.configurationId ||
+                state.epoch !== epoch || state.radio.getChatRadio() !== binding.radioId ||
+                state.radio.getChatSessionEpoch() !== epoch || state.history.connectionStatus !== 'Connected' ||
+                !state.history.messageHistoryAvailable || state.history.messagePersistenceStatus !== 'ready' ||
+                !state.history.channelMessages.some(message => message.id === incoming.id &&
+                  message.direction === 'received' && message.conversation?.provenance === 'local-observation' &&
+                  equalScope(scope, message.conversation))) return;
+            incomingRef.current = null;
             setIncoming(null);
-            map.props.operationalControls?.onOpenConversation?.(bindingScope(binding));
-          }} style={styles.incomingAction}><Text style={styles.label}>Open chat</Text></TouchableOpacity> :
-            map.props.operationalControls?.onOpenRadio ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open Radio history" onPress={() => {setIncoming(null); map.props.operationalControls?.onOpenRadio?.();}} style={styles.incomingAction}><Text style={styles.label}>Radio history</Text></TouchableOpacity> : null}
+            map.props.operationalControls?.onOpenConversation?.(scope);
+          }} style={styles.incomingAction}><Text style={styles.label}>Open chat</Text></TouchableOpacity> : null}
         </View>
       </View> : null,
     preferredMapId: prefs.mapId, preferredOrientation: prefs.orientation,
