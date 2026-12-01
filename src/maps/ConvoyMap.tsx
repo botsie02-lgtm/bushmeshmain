@@ -76,6 +76,7 @@ export type OperationalMapControls = {
   integratedMicrophone?: boolean;
   microphone?: ConvoyMapMicrophone;
   incomingMessageOverlay?: React.ReactNode;
+  informationalQuickMessages?: React.ReactNode;
   settingsPanels?: Partial<Record<ConvoySettingsPage, React.ReactNode>>;
   onSettingsPageChange?: (page: ConvoySettingsPage | null) => void;
   settingsPage?: ConvoySettingsPage | null;
@@ -763,6 +764,7 @@ export function ConvoyMap({
             <ScrollView testID="convoy-map-options" style={styles.operationalOptions}
               contentContainerStyle={styles.operationalOptionsContent}>
               {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
+              {operationalControls.informationalQuickMessages}
               {cameraControls}
               {packCatalog.length > 0 ? (
                 <View style={styles.controls}>
