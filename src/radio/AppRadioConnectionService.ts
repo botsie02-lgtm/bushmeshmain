@@ -1105,6 +1105,22 @@ export class AppRadioConnectionService {
       !this.chatOperationActive && !this.snapshot.isWriting;
   }
 
+  /** Exact local carrier binding for explicitly consented, unverified telemetry. */
+  captureFieldLocationScope(configurationId: string) {
+    const radio = this.getChatRadio();
+    const epoch = this.chatSessionEpoch;
+    if (!radio || !this.isChatObservationCurrent(radio, epoch)) return null;
+    const captured = this.inboundBoundary.capturePrivateScope(radio, epoch, configurationId);
+    return captured ? {...captured, epoch} : null;
+  }
+
+  isFieldLocationScopeCurrent(scope: {config: ChatConfiguration; incarnation: number; revision: number; epoch: number}): boolean {
+    return scope.config.privateChannel && this.getChatRadio() === scope.config.radio &&
+      this.chatSessionEpoch === scope.epoch &&
+      this.inboundBoundary.isCurrent(scope.config.radio, scope.epoch,
+        scope.config.id, scope.incarnation, scope.revision);
+  }
+
   private async withChatPort<T>(
     expectedRadio: string,
     task: (port: MeshCoreChannelProvisioningPort, assertCurrent: () => void) => Promise<T>,
