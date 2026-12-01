@@ -1,0 +1,377 @@
+name: Convoy live tracking — isolated qualification
+
+on:
+  push:
+    branches:
+      - feature/convoy-live-tracking-v1
+  workflow_dispatch:
+
+concurrency:
+  group: convoy-live-tracking-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  maps:
+    name: Reverify exact physically accepted offline map assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verify accepted source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/${{ github.repository }}/actions/runs/46351522554 --jq '.head_sha + " " + .conclusion' | grep -x '1d6685c96673780b9cf42a9c21a4b4a132b70bc2 success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-map-archives-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: generated-maps
+      - name: Check exact national and regional fingerprints and decode every raster
+        run: |
+          set -euo pipefail
+          python3 -m pip install Pillow==11.3.0
+          python3 - <<'PY'
+          import hashlib, io, json, sqlite3
+          from pathlib import Path
+          from PIL import Image
+          root = Path("generated-maps")
+          accepted = {
+              "australia": ("052af46c30144dce3abfcb4473c2a47240765afe1af9ce42808ab75b1b74b7ad", 3080192, 1721),
+              "melbourne": ("551d789d960a27d58308c0720388afe37fa4cfaafd4e9a158ef18ab885ded997", 90525696, 7186),
+              "high-country": ("9058991c435b30164428f0f03614b1d62ee1a294b1cfe9d2c3afbfecc6332993", 24162304, 5277),
+          }
+          manifests = {}
+          for name, (digest, size, count) in accepted.items():
+              path = root / (name + ".mbtiles")
+              manifest = json.loads((root / (name + ".manifest.json")).read_text())
+              manifests[name] = manifest
+              with path.open("rb") as stream:
+                  assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
+              assert path.stat().st_size == size == manifest["expectedBytes"] and manifest["sha256"] == digest
+              with sqlite3.connect(path.as_uri() + "?mode=ro" if path.is_absolute() else "file:" + str(path) + "?mode=ro", uri=True) as db:
+                  assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+                  n = 0
+                  for (data,) in db.execute("SELECT tile_data FROM tiles"):
+                      with Image.open(io.BytesIO(data)) as image:
+                          image.load()
+                          assert image.size == (256, 256) and image.format == "PNG"
+                      n += 1
+                  assert n == count
+              print(f"ACCEPTED_MAP_REVERIFIED {name} bytes={size} tiles={count} sha256={digest}")
+          assert json.loads((root / "regions.json").read_text()) == [manifests["melbourne"], manifests["high-country"]]
+          (root / "ACCEPTED-MAP-SOURCE.txt").write_text("1d6685c96673780b9cf42a9c21a4b4a132b70bc2 run 46351522554\n")
+          PY
+      - name: Upload exact verified build input
+        uses: actions/upload-artifact@v4
+        with:
+          name: australian-map-archives-${{ github.sha }}
+          path: generated-maps/
+          if-no-files-found: error
+          retention-days: 14
+  application:
+    name: Jest, TypeScript, ESLint, simulator, map fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Full Jest regression suite
+        run: npm test -- --runInBand
+      - name: Full TypeScript check
+        run: npx tsc --noEmit
+      - name: ESLint
+        run: npm run lint
+      - name: Deterministic simulator compile
+        run: npx tsc -p tsconfig.network-simulator-v1.json --noEmit
+      - name: Install raster fixture dependencies
+        run: python -m pip install "Pillow>=11,<14"
+      - name: Map raster fixture unit tests
+        run: python -m unittest discover -s tools/maps -p 'test_*.py'
+
+  android-build:
+    name: Android compilation, native JVM tests and unqualified APK inputs
+    needs: [application, maps]
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Install dependencies
+        run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: australian-map-archives-${{ github.sha }}
+          path: generated-maps
+      - name: Stage verified bundled Australia archive and region manifests
+        run: |
+          set -euo pipefail
+          (cd generated-maps && sha256sum -c australia.sha256 && sha256sum -c melbourne.sha256 && sha256sum -c high-country.sha256)
+          mkdir -p android/app/src/main/assets/bushmesh-maps
+          cp generated-maps/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
+      - name: Compile Android debug APK (no adb install)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Native JVM unit tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Build isolated standalone release APK with embedded JavaScript
+        working-directory: android
+        run: ./gradlew :app:assembleRelease :app:assembleReleaseAndroidTest -PradioRedesignFieldTest --no-daemon
+      - name: Verify field APK and record provenance
+        run: |
+          set -Eeuo pipefail
+          export LC_ALL=C
+          trap 'rc=$?; echo "::error::APK provenance assertion failed at line $LINENO (exit $rc): $BASH_COMMAND"; exit "$rc"' ERR
+
+          mkdir -p field-test
+          cp generated-maps/ACCEPTED-MAP-SOURCE.txt field-test/
+          cp android/app/build/outputs/apk/release/app-release.apk field-test/bushmesh-radio-redesign.apk
+          unzip -tq field-test/bushmesh-radio-redesign.apk
+          python3 - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile("field-test/bushmesh-radio-redesign.apk") as apk:
+              manifest_bytes = apk.read("assets/bushmesh-maps/australia.manifest.json")
+              manifest = json.loads(manifest_bytes)
+              assert manifest_bytes == Path("generated-maps/australia.manifest.json").read_bytes()
+              assert apk.read("assets/bushmesh-maps/regions.json") == Path("generated-maps/regions.json").read_bytes()
+              with apk.open("assets/bushmesh-maps/australia.mbtiles") as source:
+                  digest = hashlib.file_digest(source, "sha256").hexdigest()
+              size = apk.getinfo("assets/bushmesh-maps/australia.mbtiles").file_size
+              assert digest == manifest["sha256"] and size == manifest["expectedBytes"]
+              print(f"BUNDLED_AUSTRALIA_VERIFIED bytes={size} sha256={digest}")
+              Path("field-test/BUNDLED-MAP-PROVENANCE.json").write_text(json.dumps(manifest, indent=2))
+              Path("field-test/MAP-APK-SIZE.txt").write_text(str(Path("field-test/bushmesh-radio-redesign.apk").stat().st_size) + "\n")
+          PY
+          unzip -l field-test/bushmesh-radio-redesign.apk | grep -F assets/index.android.bundle
+          test "$(unzip -p field-test/bushmesh-radio-redesign.apk assets/index.android.bundle | wc -c)" -gt 10000
+          SDK_TOOLS="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)"
+          "$SDK_TOOLS" dump badging field-test/bushmesh-radio-redesign.apk | tee field-test/APK-BADGING.txt
+          grep -F "package: name='com.bushmeshmain.radioredesign'" field-test/APK-BADGING.txt
+          grep -F "application-label:'BushMesh Radio Test'" field-test/APK-BADGING.txt
+          # Verify the signature before examining the public certificate fingerprints.
+          # Build-tools releases differ in their signer labels (including V3.0 Signer:).
+          apksigner="$(dirname "$SDK_TOOLS")/apksigner"
+          printf 'APK_SIGNER_TOOL path=%s version=' "$apksigner"
+          "$apksigner" version
+          if ! "$apksigner" verify --verbose --print-certs field-test/bushmesh-radio-redesign.apk | tee field-test/APK-SIGNATURE.txt; then
+            echo "::error::APK cryptographic signature verification failed"
+            exit 1
+          fi
+          cert_der="$(mktemp)"
+          trap 'rm -f "$cert_der"' EXIT
+          if ! keytool -exportcert -keystore android/app/debug.keystore -storepass android -alias androiddebugkey -file "$cert_der"; then
+            echo "::error::Expected signing certificate export failed"
+            exit 1
+          fi
+          test -s "$cert_der"
+          openssl x509 -inform DER -in "$cert_der" -noout -fingerprint -sha256
+          python3 - "$cert_der" <<'PY'
+          import hashlib
+          import re
+          import sys
+          from pathlib import Path
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr, flush=True)
+              raise SystemExit(1)
+
+          def normalize(value):
+              # Only SHA-256 hex, optionally colon-delimited or whitespace padded.
+              digest = re.sub(r"[:\s]", "", value).lower()
+              if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                  raise ValueError(f"invalid SHA-256 certificate fingerprint: {value!r}")
+              return digest
+
+          digest_line = re.compile(
+              r"(?P<label>.+?)\s+certificate SHA-256 digest\s*:\s*(?P<digest>.*)",
+              re.IGNORECASE,
+          )
+          signer_label = re.compile(
+              r"(?:V[1-4](?:\.\d+)?\s+)?Signer(?:\s+#\d+|\s+\(.+\))?\s*:?",
+              re.IGNORECASE,
+          )
+
+          def fingerprints(report):
+              found = []
+              for line in report.splitlines():
+                  match = digest_line.fullmatch(line.strip())
+                  if not match:
+                      continue
+                  label = match["label"].strip()
+                  if label.rstrip(":").strip().lower() == "source stamp signer":
+                      continue  # A source stamp is not the APK installation signer.
+                  if not signer_label.fullmatch(label):
+                      raise ValueError(f"unrecognized APK certificate signer label: {label!r}")
+                  found.append((label, normalize(match["digest"])))
+              if not found:
+                  raise ValueError("no APK signer SHA-256 certificate fingerprint found")
+              return found
+
+          # Exercise supported output variants and fail closed for absent, malformed,
+          # stamp-only or unexpected signer reports before checking the actual APK.
+          sample = "ab" * 32
+          colon_sample = ":".join(["AB"] * 32)
+          for label in ("Signer #1", "Signer (minSdkVersion=24, maxSdkVersion=32)",
+                        "V3.0 Signer:", "V2 Signer:", "V3.1 Signer (minSdkVersion=33, maxSdkVersion=36):"):
+              assert fingerprints(f" {label} certificate SHA-256 digest: {colon_sample}\r\n") == [(label, sample)]
+          for report in ("", "Signer #1 certificate SHA-256 digest: xyz",
+                         f"Source Stamp Signer certificate SHA-256 digest: {sample}",
+                         f"Unknown certificate SHA-256 digest: {sample}"):
+              try:
+                  fingerprints(report)
+              except ValueError:
+                  pass
+              else:
+                  fail("certificate parser negative fixture unexpectedly accepted")
+
+          expected = normalize(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())
+          print(f"APK_CERT_EXPECTED_SHA256={expected}", flush=True)
+          report = Path("field-test/APK-SIGNATURE.txt").read_text()
+          legacy_count = len(re.findall(r"^Signer #1 certificate SHA-256 digest: ", report, re.MULTILINE))
+          print(f"APK_CERT_LEGACY_MATCH_COUNT={legacy_count}", flush=True)
+          try:
+              actual = fingerprints(report)
+          except ValueError as error:
+              fail(f"APK certificate extraction failed: {error}")
+          for label, digest in actual:
+              print(f"APK_CERT_ACTUAL_SHA256 label={label!r} digest={digest}", flush=True)
+          mismatches = [(label, digest) for label, digest in actual if digest != expected]
+          if mismatches:
+              fail(f"APK signing certificate mismatch: expected={expected}; mismatches={mismatches!r}")
+          Path("field-test/EXPECTED-SIGNER-SHA256.txt").write_text(expected + "\n")
+          Path("field-test/ACTUAL-SIGNER-SHA256.txt").write_text(expected + "\n")
+          print(f"APK_CERT_MATCH=passed signer_records={len(actual)}", flush=True)
+          PY
+          git merge-base --is-ancestor 1ca227b57e78546d67b055977ca407aa52db3832 HEAD
+          git merge-base --is-ancestor ebc4e611223f4cd817b9e4760b6605b994b5077f HEAD
+          for source in 261a12ce05f8ab7c70ae6c37cba03d32cf2c1361 93461551cf4879f2cd453a102276ccc9335421d6 75c1cc89b65541d94489f79a65488ece605790d6 30bb176c4f52ae20b8b7ccb9d4dc47857d3ee029; do
+            git merge-base --is-ancestor "$source" HEAD
+          done
+          git merge-base --is-ancestor 993b194142f37aaf261ffad1ecfa8fbb8ff39f1d HEAD
+          git merge-base --is-ancestor a58f99e4fdae74c52378b63783aec27e95dc69d0 HEAD
+          git merge-base --is-ancestor e3d55449fce917097f933733485c5fdfc7b0e19b HEAD
+          git merge-base --is-ancestor d28d6c265509cdb658178fca8d0e86faa0ff6588 HEAD
+          git rev-parse HEAD > field-test/SOURCE-COMMIT.txt
+          git show -s --format=%P HEAD > field-test/SOURCE-PARENTS.txt
+          printf '%s\n' 'base 261a12ce05f8ab7c70ae6c37cba03d32cf2c1361' 'messenger 93461551cf4879f2cd453a102276ccc9335421d6' 'management 75c1cc89b65541d94489f79a65488ece605790d6' 'settings 30bb176c4f52ae20b8b7ccb9d4dc47857d3ee029' 'native-voice 993b194142f37aaf261ffad1ecfa8fbb8ff39f1d' 'keyboard-repair e3d55449fce917097f933733485c5fdfc7b0e19b' 'offline-recognition-repair d28d6c265509cdb658178fca8d0e86faa0ff6588' > field-test/WORKER-SOURCES.txt
+          (cd field-test && sha256sum bushmesh-radio-redesign.apk | tee SHA256SUMS)
+          test "$(cat field-test/SOURCE-COMMIT.txt)" = "$GITHUB_SHA"
+          unzip -p field-test/bushmesh-radio-redesign.apk assets/index.android.bundle | sha256sum | tee field-test/EMBEDDED-JS-SHA256.txt
+      - name: Prepare isolated instrumentation APK
+        run: |
+          test_apk="$(find android/app/build/outputs/apk/androidTest -name '*.apk' -type f -print -quit)"
+          test -n "$test_apk"
+          cp "$test_apk" field-test/runtime-tests.apk
+          (cd field-test && sha256sum runtime-tests.apk > INSTRUMENTATION-SHA256.txt)
+      - name: Upload unqualified build inputs (not field approval)
+        uses: actions/upload-artifact@v4
+        with:
+          name: unqualified-radio-build-input-${{ github.sha }}
+          path: field-test/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android 16 ${{ matrix.mode }} qualification (same APK)
+    needs: android-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [ui, native]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unqualified-radio-build-input-${{ github.sha }}
+          path: field-test
+      - name: Verify exact qualification inputs
+        run: |
+          set -eu
+          test "$(cat field-test/SOURCE-COMMIT.txt)" = "$GITHUB_SHA"
+          (cd field-test && sha256sum -c SHA256SUMS && sha256sum -c INSTRUMENTATION-SHA256.txt)
+      - name: Enable KVM for Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 16 fresh-install startup and runtime lifecycle instrumentation
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: BUSHMESH_REQUIRE_BUILTIN_MAP=1 BUSHMESH_REQUIRE_CONVOY_SETTINGS=1 bash tools/radio/verify_runtime_startup.sh field-test/bushmesh-radio-redesign.apk field-test/runtime-tests.apk field-test ${{ matrix.mode }}
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: radio-runtime-smoke-diagnostics-${{ matrix.mode }}-${{ github.sha }}
+          path: |
+            field-test/smoke-*.txt
+            field-test/keyboard-*.png
+            field-test/menu-*.txt
+            field-test/menu-*.png
+            field-test/builtin-map-*.png
+          if-no-files-found: ignore
+          retention-days: 14
+  publish:
+    name: Publish approved isolated APK only after all mandatory gates
+    needs: [maps, application, android-build, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unqualified-radio-build-input-${{ github.sha }}
+          path: field-test
+      - name: Verify exact deliverable and exclude instrumentation APK
+        run: |
+          set -eu
+          test "$(cat field-test/SOURCE-COMMIT.txt)" = "$GITHUB_SHA"
+          (cd field-test && sha256sum -c SHA256SUMS && sha256sum -c INSTRUMENTATION-SHA256.txt)
+          rm field-test/runtime-tests.apk
+      - name: Upload standalone field-test APK and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: bushmesh-convoy-live-tracking-field-test-${{ github.sha }}
+          path: field-test/
+          if-no-files-found: error
+          retention-days: 14
