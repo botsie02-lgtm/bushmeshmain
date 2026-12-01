@@ -412,3 +412,19 @@ describe('operational Convoy settings and quick actions', () => {
     await act(async () => tree.unmount());
   });
 });
+
+test('integrated microphone without its handler stays on Convoy even if a legacy fallback exists', async () => {
+  const legacy = jest.fn(), openChat = jest.fn();
+  let tree!: TestRenderer.ReactTestRenderer;
+  await act(async () => {
+    tree = TestRenderer.create(<ConvoyMap activeConvoyId={null} authorisedMembers={[]} selfFix={null} packCatalog={[]}
+      operationalControls={{integratedMicrophone: true, onOpenConvoy: jest.fn(), onOpenRadio: legacy, onOpenConversation: openChat}}/>);
+  });
+  const microphone = tree.root.findAllByType(TouchableOpacity).find(node => node.props.testID === 'convoy-control-microphone')!;
+  expect(microphone.props.disabled).toBe(true);
+  expect(microphone.props.accessibilityLabel).toBe('Convoy microphone');
+  await act(async () => {microphone.props.onPress();});
+  expect(legacy).not.toHaveBeenCalled();
+  expect(openChat).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
+});

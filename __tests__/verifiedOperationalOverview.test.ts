@@ -57,3 +57,19 @@ test('loss, stale position and recovery update status without inventing separati
   revoked.roster = {...revoked.roster, members: revoked.roster.members.map(m => m.deviceId === 'remote' ? {...m, state: 'revoked'} : m)};
   expect(evaluateVerifiedOperationalOverview(revoked, now)).toEqual({members: [], gaps: []});
 });
+
+test('channel-only map positions and unrecognised member rows never become authenticated members or trusted gaps', () => {
+  const data = input();
+  const known = data.projection.members[0];
+  const fieldOnly = {...known, deviceId: 'channel-only', fingerprint: 'unverified', nodeId: 99,
+    label: 'Unverified radio vehicle'};
+  data.projection = {...data.projection, members: [fieldOnly],
+    mapMembers: [{id: 'channel-only', label: fieldOnly.label, position: fieldOnly.position},
+      {id: known.deviceId, label: known.label, position: known.position}]};
+  const result = evaluateVerifiedOperationalOverview(data, now)!;
+  expect(result.members).toEqual([expect.objectContaining({id: known.deviceId, contact: 'not-observed', position: 'missing'})]);
+  expect(result.gaps[0].decision.state).toBe('unknown');
+  expect(result.gaps[0].estimatedMeters).toBeNull();
+  data.formation = {...data.formation, members: [...data.formation.members, {id: 'channel-only', label: 'Unverified', kind: 'vehicle'}]};
+  expect(evaluateVerifiedOperationalOverview(data, now)?.gaps).toEqual([]);
+});

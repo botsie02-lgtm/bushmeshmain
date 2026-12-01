@@ -24,3 +24,15 @@ test('timed speech mute expires without changing other scopes', () => {
   expect(permitsAssociatedRadioSpeech(message, timed, 2000)).toBe(true);
   expect(permitsAssociatedRadioSpeech({...message, conversation: undefined}, timed, 1999)).toBe(true);
 });
+
+test('Convoy requires exact, active protected preference ownership without changing legacy Radio defaults', () => {
+  const active = {[id]: {...entries[id], autoRead: true}};
+  expect(permitsAssociatedRadioSpeech(message, active, 1000, true)).toBe(true);
+  expect(permitsAssociatedRadioSpeech(message, entries, 1000, true)).toBe(false);
+  expect(permitsAssociatedRadioSpeech(message, {}, 1000, true)).toBe(false);
+  expect(permitsAssociatedRadioSpeech(message, {[id]: {...active[id], retired: true}}, 1000, true)).toBe(false);
+  expect(permitsAssociatedRadioSpeech(message, {[id]: {...active[id], incarnation: 3}}, 1000, true)).toBe(false);
+  expect(permitsAssociatedRadioSpeech(message, {[id]: {...active[id], speechMutedUntilMs: 2000}}, 1000, true)).toBe(false);
+  expect(permitsAssociatedRadioSpeech({...message, conversation: undefined}, active, 1000, true)).toBe(false);
+  expect(permitsAssociatedRadioSpeech(message, {}, 1000)).toBe(true);
+});

@@ -432,8 +432,22 @@ test('Convoy map opts into integrated microphone and retains ordinary navigation
   expect(map().props.operationalControls.integratedMicrophone).toBe(true);
   expect(map().props.operationalControls.onOpenRadio).toBeUndefined();
   expect(map().props.operationalControls.onManageMapPacks).toBeUndefined();
+  expect(map().props.operationalControls.verifiedOperationalInput).toBeUndefined();
+  expect(map().props.authorisedMembers).toEqual([]);
   expect(renderedTabs(renderer)[2].props.accessibilityState.selected).toBe(true);
+  // This is an explicit scoped navigation request, not the microphone port.
+  const scope = {radioId: 'touring-radio', channelGeneration: 'config:2:' + 'b'.repeat(64),
+    channelIndex: '2', channelName: 'Bravo'};
+  await ReactTestRenderer.act(() => {map().props.operationalControls.onOpenConversation(scope);});
+  const radio = renderer.root.findByType(RadioScreen);
+  expect(renderedTabs(renderer)[1].props.accessibilityState.selected).toBe(true);
+  expect(radio.props.requestedConversation).toEqual(scope);
+  await ReactTestRenderer.act(() => {radio.props.onConversationRequestHandled();});
+  expect(radio.props.requestedConversation).toBeNull();
+  await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Convoy');});
   await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Radio');});
+  expect(renderer.root.findByType(RadioScreen)).toBe(radio);
+  expect(radio.props.requestedConversation).toBeNull();
   expect(renderedTabs(renderer)[1].props.accessibilityState.selected).toBe(true);
   await ReactTestRenderer.act(() => {pressByLabel(renderer, 'Convoy');});
   expect(map().props.operationalControls.integratedMicrophone).toBe(true);

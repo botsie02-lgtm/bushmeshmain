@@ -57,3 +57,23 @@ it('rejects stale owner changes and invalidates queued work when settings open',
   policy.update(second, scope, true);
   expect(policy.permits(newTicket, message)).toBe(false);
 });
+
+it('Convoy speech admission is bounded to recent messages, throttled and not queued during playback', () => {
+  const policy = new ConvoySpeechPolicy(), owner = {};
+  policy.activate(owner);
+  policy.update(owner, scope, false);
+  expect(policy.admit(message, 1001)).not.toBeNull();
+  expect(policy.admit({...message, id: 'burst'}, 1002)).toBeNull();
+  policy.setOrdinaryPlayback(true);
+  expect(policy.admit({...message, id: 'busy', createdAt: new Date(9002).toISOString()}, 9002)).toBeNull();
+  policy.setOrdinaryPlayback(false);
+  expect(policy.admit({...message, id: 'late'}, 16001)).toBeNull();
+  expect(policy.admit({...message, id: 'future', createdAt: new Date(17000).toISOString()}, 16001)).toBeNull();
+  const fresh = {...message, id: 'fresh', createdAt: new Date(16001).toISOString()};
+  const ticket = policy.admit(fresh, 16001)!;
+  expect(ticket).not.toBeNull();
+  policy.setCapture(owner, true);
+  expect(policy.permits(ticket, fresh)).toBe(false);
+  policy.release(owner);
+  expect(policy.admit(message, 99000)).not.toBeNull(); // Preserve ordinary Radio policy outside Convoy.
+});
