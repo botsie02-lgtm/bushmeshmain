@@ -44,6 +44,7 @@ import {BoundedOfflineTileQueue, tileRequestsNearestCentre} from './offlineTileQ
 import {projectOfflinePolyline} from './offlineTrackProjection';
 import {colors} from '../theme/colors';
 import {distanceMeters, formatDistance, compassDirection} from '../convoy/convoy';
+import {operationalBoundsForCoordinates} from './operationalPicture';
 import type {MapBrowsingCamera} from '../persistence/mapStateSnapshot';
 
 export type ConvoyMapTileSource = {
@@ -198,6 +199,7 @@ export function ConvoyMap({
   };
   const [showFieldPositions, setShowFieldPositions] = useState(false);
   const [fieldFollowId, setFieldFollowId] = useState<string | null>(null);
+  const [fieldFrameCenter, setFieldFrameCenter] = useState<MapCoordinate | null>(null);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(operationalControls && !selfFix ? 3 : 13);
   const [manualCenter, setManualCenter] = useState<MapCoordinate | null>(null);
@@ -250,11 +252,12 @@ export function ConvoyMap({
   useEffect(() => {
     if (fieldFollowId && !followingField) {setFieldFollowId(null); setCameraMode('follow-self');}
     if (selectedFieldId && !selectedField) setSelectedFieldId(null);
-  }, [fieldFollowId, followingField, selectedFieldId, selectedField]);
+    if (fieldFrameCenter && !liveFieldPositions.length) {setFieldFrameCenter(null); setCameraMode('follow-self');}
+  }, [fieldFollowId, followingField, selectedFieldId, selectedField, fieldFrameCenter, liveFieldPositions.length]);
   const requestedCamera = useMemo(
-    () => followingField ? resolveConvoyMapCamera(scene, 'free', 'north-up', followingField.coordinate) :
+    () => followingField || fieldFrameCenter ? resolveConvoyMapCamera(scene, 'free', 'north-up', followingField?.coordinate ?? fieldFrameCenter) :
       resolveConvoyMapCamera(scene, cameraMode, orientation, manualCenter ?? overview),
-    [scene, cameraMode, orientation, manualCenter, overview, followingField],
+    [scene, cameraMode, orientation, manualCenter, overview, followingField, fieldFrameCenter],
   );
   const camera = useMemo(() => {
     const next = stabilizeConvoyMapCamera(stableCameraRef.current, requestedCamera, zoom);
@@ -295,10 +298,10 @@ export function ConvoyMap({
   }, [pack, builtIn, maxDisplayZoom, cameraMode, center, zoom, scene, viewport]);
 
   useEffect(() => {
-    if (fieldFollowId || cameraMode !== 'free' || !manualCenter || !onBrowsingCameraChange) return;
+    if (fieldFollowId || fieldFrameCenter || cameraMode !== 'free' || !manualCenter || !onBrowsingCameraChange) return;
     const handle = setTimeout(() => onBrowsingCameraChange({center: manualCenter, zoom: displayZoom}), 350);
     return () => clearTimeout(handle);
-  }, [cameraMode, manualCenter, displayZoom, onBrowsingCameraChange, fieldFollowId]);
+  }, [cameraMode, manualCenter, displayZoom, onBrowsingCameraChange, fieldFollowId, fieldFrameCenter]);
 
   const tiles = useMemo(() => {
     if (!pack || !center) return [];
@@ -419,7 +422,7 @@ export function ConvoyMap({
     const angle = (-camera.rotationDegrees * Math.PI) / 180;
     const mapDx = dx * Math.cos(angle) - dy * Math.sin(angle);
     const mapDy = dx * Math.sin(angle) + dy * Math.cos(angle);
-    setFieldFollowId(null);
+    setFieldFollowId(null); setFieldFrameCenter(null);
     setManualCenter(coordinateFromScreenOffset(center, displayZoom, mapDx, mapDy));
     setCameraMode('free');
   }, [center, displayZoom, camera.rotationDegrees]);
@@ -433,7 +436,7 @@ export function ConvoyMap({
   const liveZoomRef = useRef<(step: number) => void>(() => undefined);
   liveZoomRef.current = step => {
     if (!center) return;
-    setFieldFollowId(null);
+    setFieldFollowId(null); setFieldFrameCenter(null);
     setManualCenter(center);
     setCameraMode('free');
     setZoom(Math.max(builtIn?.manifest.minZoom ?? pack?.manifest.minZoom ?? 0, Math.min(maxDisplayZoom, displayZoom + step)));
@@ -591,8 +594,8 @@ export function ConvoyMap({
   }
 
   // Deliberately separate, opt-in field-test radio position layer.
-  // This never enters the authorised convoy scene, camera framing or
-  // membership/route data model.
+  // This never enters the authorised convoy scene or membership/route model.
+  // Explicit field-only camera actions remain separate.
   const fieldNodes: React.JSX.Element[] = [];
   if (center) {
     [...liveFields, ...(showFieldPositions ? fieldChannelPositions : [])].slice(0, 44).forEach(field => {
@@ -630,18 +633,15 @@ export function ConvoyMap({
   const frameFieldVehicles = () => {
     const points = [...liveFields.filter(f => f.freshness === 'recent').map(f => f.coordinate),
       ...(scene.self && !scene.self.lastKnown ? [scene.self.coordinate] : [])];
-    if (!points.length) return;
-    const latitudes = points.map(p => p.latitude);
-    const longitudes = points.map(p => p.longitude);
-    const target = {latitude: (Math.min(...latitudes) + Math.max(...latitudes)) / 2,
-      longitude: (Math.min(...longitudes) + Math.max(...longitudes)) / 2};
-    setFieldFollowId(null); setManualCenter(target); setCameraMode('free');
+    const target = operationalBoundsForCoordinates(points)?.center;
+    if (!target) return;
+    setFieldFollowId(null); setFieldFrameCenter(target); setCameraMode('free');
     setZoom(fitConvoyZoom(points, target, viewport, builtIn?.manifest.minZoom ?? 0, maxDisplayZoom));
     setOptionsOpen(false);
   };
   const choosePack = (id: string | null) => {
     if (operationalControls?.settingsSaving) return;
-    setFieldFollowId(null);
+    setFieldFollowId(null); setFieldFrameCenter(null);
     setRequestedPackId(id);
     operationalControls?.onMapPreference?.(id);
     const chosen = readyPacks.find(entry => entry.manifest.id === id);
@@ -653,7 +653,7 @@ export function ConvoyMap({
     if (microphone) setOptionsOpen(false);
   };
   const recenter = () => {
-    setFieldFollowId(null);
+    setFieldFollowId(null); setFieldFrameCenter(null);
     if (!scene.self || scene.self.lastKnown) {
       setCameraNotice('No fresh GPS fix. Map position retained.');
       return;
@@ -666,7 +666,7 @@ export function ConvoyMap({
   const cameraControls = (
       <View style={styles.controls}>
         <MapButton label="FOLLOW" selected={cameraMode === 'follow-self'} onPress={() => {
-          setFieldFollowId(null);
+          setFieldFollowId(null); setFieldFrameCenter(null);
           // Preserve a manually chosen pack centre when live GPS is absent.
           if (scene.self && !scene.self.lastKnown) {
             setManualCenter(null);
@@ -675,14 +675,14 @@ export function ConvoyMap({
           setCameraMode('follow-self');
         }} />
         {microphone ? <MapButton label="FREE BROWSING" selected={cameraMode === 'free'} onPress={() => {
-          setFieldFollowId(null);
+          setFieldFollowId(null); setFieldFrameCenter(null);
           if (center) setManualCenter(center);
           setCameraMode('free');
         }} /> : null}
-        <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => {setFieldFollowId(null); setCameraMode('frame-convoy');}} />
+        <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => {setFieldFollowId(null); setFieldFrameCenter(null); setCameraMode('frame-convoy');}} />
         {pack ? (
           <MapButton label="VIEW PACK" onPress={() => {
-            setFieldFollowId(null);
+            setFieldFollowId(null); setFieldFrameCenter(null);
             setManualCenter(mapPackBoundsCenter(pack.manifest));
             setCameraMode('free');
             setZoom(Math.max(pack.manifest.minZoom, Math.min(pack.manifest.maxZoom, 13)));
@@ -813,7 +813,7 @@ export function ConvoyMap({
                     {' · '}{scene.self && !scene.self.lastKnown ? formatDistance(distanceMeters(scene.self.coordinate, selectedField.coordinate)) + ' straight-line' : 'own GPS unavailable'}
                   </Text>
                   <MapButton label="FOLLOW UNVERIFIED VEHICLE" disabled={selectedField.freshness !== 'recent'} onPress={() => {
-                    setFieldFollowId(selectedField.id); setCameraMode('free'); setOptionsOpen(false);
+                    setFieldFrameCenter(null); setFieldFollowId(selectedField.id); setCameraMode('free'); setOptionsOpen(false);
                   }} />
                 </> : null}
               </> : null}
