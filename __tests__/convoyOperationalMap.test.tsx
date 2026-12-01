@@ -9,7 +9,7 @@ import {chatPreferenceStore, defaultChatPreferences, type ChatPreferenceSnapshot
 import {nativeSpeechRecognition, type NativeSpeechRecognitionResult} from '../src/native/NativeSpeechRecognition';
 import {nativeSpeech} from '../src/native/NativeSpeech';
 import {ChatOperationError} from '../src/radio/chatManagement/chatInvitations';
-import type {BushMeshDurableChannelMessageInput} from '../src/state/BushMeshContext';
+import type {BushMeshChannelMessage, BushMeshDurableChannelMessageInput} from '../src/state/BushMeshContext';
 
 const alpha: ChatConfiguration = {id: 'a'.repeat(64), radio: 'radio-a', slot: 1, name: 'Alpha', privateChannel: true};
 const bravo: ChatConfiguration = {id: 'b'.repeat(64), radio: 'radio-a', slot: 2, name: 'Bravo', privateChannel: true};
@@ -33,7 +33,7 @@ const mockRadio = {
     mockTransmit(chat, text);
   }),
 };
-const mockHistory = {connectionStatus: 'Connected', canSendChannelMessage: true, messageHistoryAvailable: true, messagePersistenceStatus: 'ready', channelMessages: [],
+const mockHistory = {connectionStatus: 'Connected', canSendChannelMessage: true, messageHistoryAvailable: true, messagePersistenceStatus: 'ready', channelMessages: [] as BushMeshChannelMessage[],
   addDurableChannelMessage: jest.fn(async (_message: BushMeshDurableChannelMessageInput) => true),
   finishDurableSubmission: jest.fn(async (_id: string, _outcome: unknown) => undefined)};
 jest.mock('../src/radio/chatManagement/useChatManagement', () => ({useChatManagement: () => mockManagement}));
@@ -55,6 +55,7 @@ beforeEach(async () => {
   AppState.currentState = 'active';
   jest.clearAllMocks();
   mockEpoch = 1;
+  mockHistory.channelMessages = [];
   mockSaved = {...DEFAULT_DEVICE_PREFERENCES};
   mockCatalogue = mockPreferences;
   mockManagement.preferences = mockPreferences;
@@ -122,4 +123,33 @@ test('new incarnation during a recording cancels rather than silently rebinding 
   expect(mockTransmit).not.toHaveBeenCalled();
   expect(mockHistory.addDurableChannelMessage).not.toHaveBeenCalled();
   expect(body()).toContain('unavailable');
+});
+
+test('scoped incoming overlay dismisses once, ignores the other conversation and does not replay during capture', async () => {
+  await chooseBravo();
+  const receive = (chat: ChatConfiguration, incarnation: number, id: string, text: string): BushMeshChannelMessage => ({
+    id, text, channelIndex: String(chat.slot), channelName: chat.name, direction: 'received', status: 'confirmed',
+    createdAt: new Date(Date.now()).toISOString(),
+    conversation: {version: 1, provenance: 'local-observation', radioId: chat.radio,
+      channelIndex: String(chat.slot), channelName: chat.name, channelGeneration: 'config:' + incarnation + ':' + chat.id},
+  });
+  // Reception must occur strictly after the selected scope became ready.
+  await act(async () => {await new Promise<void>(done => setTimeout(done, 20));});
+  const unrelated = receive(alpha, 1, 'alpha-notice', 'Unrelated Alpha message');
+  const notice = receive(bravo, 2, 'bravo-notice', 'Bravo incoming message');
+  mockHistory.channelMessages = [unrelated, notice];
+  await act(async () => {tree!.update(view());});
+  expect(body()).toContain('Bravo incoming message');
+  expect(body()).toContain('Sender unverified');
+  expect(body()).not.toContain('Unrelated Alpha message');
+  await press('Dismiss incoming message');
+  await act(async () => {tree!.update(view());});
+  expect(body()).not.toContain('Bravo incoming message');
+  await press('Convoy microphone');
+  mockHistory.channelMessages = [...mockHistory.channelMessages, receive(bravo, 2, 'capture-notice', 'No overlay during capture')];
+  await act(async () => {tree!.update(view());});
+  expect(body()).not.toContain('No overlay during capture');
+  await act(async () => {resolve(result);});
+  expect(body()).not.toContain('No overlay during capture');
+  expect(mockTransmit).toHaveBeenCalledWith(bravo, result.text);
 });
