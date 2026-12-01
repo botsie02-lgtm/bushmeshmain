@@ -23,7 +23,7 @@ export type OperationalRosterObservation = {
 export async function observeOperationalRoster(
   source: RosterReader,
   identity: IdentityReader,
-  selected: AuthorizedConvoyMembership,
+  selected: Pick<AuthorizedConvoyMembership, 'convoyId' | 'localIdentityRef' | 'membershipRecordRef'>,
 ): Promise<OperationalRosterObservation | null> {
   let invalidated = false;
   const unsubscribe = source.subscribeInvalidations(() => {invalidated = true;});
