@@ -28,7 +28,6 @@ class BushMeshPersistenceModule(
   companion object {
     private const val STORE_NAME = "bushmesh_secure_runtime_v1"
     private const val OUTBOX_KEY = "encrypted_outbox_snapshot"
-    private const val TRIPS_KEY = "encrypted_convoy_trips_v1"
     private const val TRIPS_ALIAS = "bushmesh_convoy_trips_aes_v1"
     private const val TRIPS_AAD = "v1:convoy-trips"
     private const val WAYPOINTS_KEY = "encrypted_convoy_waypoints_v1"
@@ -93,20 +92,67 @@ class BushMeshPersistenceModule(
     resetStorage(OUTBOX_KEY, OUTBOX_KEY_ALIAS, "BUSHMESH_OUTBOX_RESET_FAILED", "outbox", promise)
   }
 
+  // Independent AtomicFile: frequent trip commits must not rewrite Radio history.
+  private fun tripFile() = android.util.AtomicFile(java.io.File(reactContext.noBackupFilesDir, storageName + "_trips.enc"))
+  private fun tripAlias() = if (storageName == STORE_NAME) TRIPS_ALIAS else messageKeyAlias + "_trips"
+
   @ReactMethod
   @Synchronized
   fun loadConvoyTrips(promise: Promise) {
-    loadSecureValue(TRIPS_KEY, TRIPS_ALIAS, TRIPS_AAD, "convoy trips", "BUSHMESH_TRIPS_LOAD_FAILED", promise)
+    try {
+      val file = tripFile()
+      val envelope = try {
+        file.openRead().use { stream ->
+          val limit = 2500000
+          val output = java.io.ByteArrayOutputStream()
+          val buffer = ByteArray(8192)
+          while (true) {
+            val n = stream.read(buffer)
+            if (n < 0) break
+            require(output.size() + n <= limit)
+            output.write(buffer, 0, n)
+          }
+          output.toString("US-ASCII")
+        }
+      } catch (missing: java.io.FileNotFoundException) {
+        if (file.baseFile.exists() || java.io.File(file.baseFile.path + ".bak").exists() ||
+            java.io.File(file.baseFile.path + ".new").exists()) throw missing
+        promise.resolve(null)
+        return
+      }
+      require(keyStore().containsAlias(tripAlias()))
+      val raw = decrypt(envelope, tripAlias(), TRIPS_AAD, "convoy trips")
+      require(HistorySnapshotBudget.utf8Bytes(raw) <= 1800000L)
+      promise.resolve(raw)
+    } catch (_: Exception) {
+      promise.reject("BUSHMESH_TRIPS_LOAD_FAILED", "Protected trip archive could not be recovered. Existing data retained.")
+    }
   }
 
   @ReactMethod
   @Synchronized
   fun saveConvoyTrips(serialized: String, promise: Promise) {
-    if (serialized.length > 1800000) {
-      promise.reject("BUSHMESH_TRIPS_CAPACITY", "Trip storage limit reached.")
-      return
+    try {
+      require(HistorySnapshotBudget.utf8Bytes(serialized) <= 1800000L)
+      val file = tripFile()
+      if (file.baseFile.exists()) require(keyStore().containsAlias(tripAlias()))
+      val encrypted = encrypt(serialized, tripAlias(), TRIPS_AAD).toByteArray(Charsets.US_ASCII)
+      require(encrypted.size <= 2500000)
+      val stream = file.startWrite()
+      try {
+        stream.write(encrypted)
+        stream.fd.sync()
+        file.finishWrite(stream)
+      } catch (e: Exception) {
+        file.failWrite(stream)
+        throw e
+      }
+      // AtomicFile may log a rename failure rather than throw; readback is mandatory.
+      check(file.readFully().contentEquals(encrypted))
+      promise.resolve(true)
+    } catch (_: Exception) {
+      promise.reject("BUSHMESH_TRIPS_SAVE_FAILED", "Trip archive write not confirmed; previous data retained where recoverable.")
     }
-    saveSecureValue(TRIPS_KEY, TRIPS_ALIAS, TRIPS_AAD, "convoy trips", "BUSHMESH_TRIPS_SAVE_FAILED", serialized, promise)
   }
 
   // Explicitly saved local waypoints are location data, not UI preferences.
