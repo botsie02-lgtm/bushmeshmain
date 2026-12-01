@@ -15,7 +15,7 @@ import {projectExplicitChannelMarkers} from './mapProjection';
 const processFieldLedger = new FieldAirtimeLedger();
 
 function Choice({label, selected, disabled, onPress}: {label: string; selected?: boolean; disabled?: boolean; onPress: () => void}) {
-  return <TouchableOpacity accessibilityRole="button" accessibilityState={{selected, disabled}}
+  return <TouchableOpacity accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected, disabled}}
     disabled={disabled} onPress={onPress} style={[styles.choice, selected && styles.selected]}>
     <Text style={styles.text}>{label}</Text>
   </TouchableOpacity>;
@@ -34,7 +34,7 @@ export function useOperationalFieldTracking(management: ChatManagementController
   const [notice, setNotice] = useState('');
   const alive = useRef(true);
   const generation = useRef(0);
-  const running = useRef<{session: ChannelFieldLocationSession; unsubscribe: () => void} | null>(null);
+  const running = useRef<{session: ChannelFieldLocationSession; unsubscribe: () => void; isCurrent: () => boolean} | null>(null);
   const live = useRef({location, management, messagingIdle, destination});
   live.current = {location, management, messagingIdle, destination};
 
@@ -71,9 +71,9 @@ export function useOperationalFieldTracking(management: ChatManagementController
   const selected = eligible.find(c => c.id === destination);
   const enabled = snapshot?.sharingEnabled === true;
   useEffect(() => {
-    if ((running.current || busy) && (!selected || !management.ready)) stop('Sharing stopped: selected conversation unavailable.');
+    if ((running.current || busy) && (!selected || !management.ready || (running.current && !running.current.isCurrent()))) stop('Sharing stopped: selected conversation unavailable.');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id, management.ready, busy]);
+  }, [selected?.id, management.ready, management.preferences, location?.nativeSource, location?.providerLabel, busy]);
   const gpsReady = location?.nativeSource === true && location?.providerLabel === 'Android GPS' &&
     (location.status === 'tracking' || location.status === 'tracking-no-link');
   const canStart = !!selected && consent && gpsReady && /^[A-Za-z0-9_-]{1,12}$/.test(name) &&
@@ -101,7 +101,7 @@ export function useOperationalFieldTracking(management: ChatManagementController
         const gps = live.current.location;
         return gps ? readRealAndroidLocation(gps) : {providerId: 'none', status: 'stopped', fix: null};
       }, Date.now, {color, cadenceSeconds: cadence, ledger: processFieldLedger});
-      const record = {session, unsubscribe: () => {}};
+      const record = {session, unsubscribe: () => {}, isCurrent: () => current() && appRadioConnectionService.isFieldLocationScopeCurrent(scope)};
       running.current = record;
       let started = false;
       record.unsubscribe = session.subscribe(() => {
@@ -145,7 +145,7 @@ export function useOperationalFieldTracking(management: ChatManagementController
       <View style={styles.choices}>{([60, 120, 180] as const).map(c => <Choice key={c} label={c + 's'} selected={cadence === c}
         onPress={() => {setCadence(c); setConsent(false);}} />)}</View>
       {!gpsReady ? <Choice label="Start Android GPS" disabled={!location} onPress={() => {void location?.startNativeGps().catch(() => undefined);}} /> : null}
-      <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked: consent}} style={styles.choice}
+      <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel="Consent to private-channel position sharing" accessibilityState={{checked: consent}} style={styles.choice}
         onPress={() => setConsent(v => !v)}><Text style={styles.text}>{consent ? '✓ ' : ''}I confirm this privately shared key and consent to coordinate sharing.</Text></TouchableOpacity>
       <Choice label="Start unverified tracking" disabled={!canStart} onPress={() => {void start();}} />
     </> : <Choice label="Stop position sharing" onPress={() => stop('Sharing stopped. New consent required.')} />}
