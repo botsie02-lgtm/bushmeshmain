@@ -88,7 +88,21 @@ class BuiltInMapUiTest {
           if (root?.packageName?.toString() == context.packageName) find(root, label)?.let { return it }
           SystemClock.sleep(200)
         }
+        val failed = instrumentation.uiAutomation.takeScreenshot()
+        try {
+          if (failed != null) File(checkNotNull(context.getExternalFilesDir(null)), "builtin-map-settings-failure.png").outputStream().use {
+            failed.compress(Bitmap.CompressFormat.PNG, 100, it)
+          }
+        } finally { failed?.recycle() }
         error("Convoy settings action unavailable: $label")
+      }
+      fun awaitGone(label: String) {
+        val limit = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < limit) {
+          if (find(instrumentation.uiAutomation.rootInActiveWindow, label) == null) return
+          SystemClock.sleep(100)
+        }
+        error("Convoy settings did not close: $label")
       }
       fun tap(label: String) {
         val bounds = await(label)
@@ -116,6 +130,7 @@ class BuiltInMapUiTest {
       assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO))
       tap("Back to Convoy settings")
       tap("Close Convoy settings")
+      awaitGone("Close Convoy settings")
       tap("Convoy microphone")
       await("Microphone destination")
       assertEquals("No configured destination must not request recording permission", PackageManager.PERMISSION_DENIED,
@@ -124,6 +139,16 @@ class BuiltInMapUiTest {
       tap("Close Convoy settings")
       await("Convoy microphone")
       await("Recenter on GPS")
+      tap("Map options")
+      await("SAVE MAP CENTRE AS WAYPOINT")
+      tap("WAYPOINTS & NAVIGATION")
+      await("Saved waypoints")
+      await("Import GPX waypoints and routes")
+      assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION))
+      tap("Back to Convoy settings")
+      tap("Close Convoy settings")
+      awaitGone("Close Convoy settings")
+      await("Convoy microphone")
       android.util.Log.i("BushMeshBuiltInMapTest", "CONVOY_SETTINGS_AND_UNCONFIGURED_MIC_VERIFIED")
     } finally {
       instrumentation.runOnMainSync { activity.finish() }
