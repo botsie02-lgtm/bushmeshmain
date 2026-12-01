@@ -8,7 +8,7 @@ export type PreviousVerifiedProfile = {
 
 /** Non-secret, durable identity of an explicitly selected radio configuration. */
 export type ConvoyMicrophoneBinding = {radioId: string; configurationId: string; incarnation: number; channelIndex: string; channelName: string};
-export type ConvoyPreferences = {microphone: ConvoyMicrophoneBinding | null; mapId: string | null; orientation: 'north-up' | 'heading-up'};
+export type ConvoyPreferences = {microphone: ConvoyMicrophoneBinding | null; mapId: string | null; orientation: 'north-up' | 'heading-up'; messageOverlayDurationMs?: 4000 | 8000 | 15000};
 export const DEFAULT_CONVOY_PREFERENCES: ConvoyPreferences = {microphone: null, mapId: null, orientation: 'north-up'};
 
 export function decodeConvoyPreferences(value: unknown): ConvoyPreferences {
@@ -21,7 +21,9 @@ export function decodeConvoyPreferences(value: unknown): ConvoyPreferences {
     typeof m.channelName === 'string' && m.channelName.trim() && m.channelName.length <= 80
     ? {radioId: m.radioId, configurationId: m.configurationId, incarnation: m.incarnation, channelIndex: m.channelIndex, channelName: m.channelName} : null;
   return {microphone, mapId: typeof v.mapId === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,127}$/.test(v.mapId) ? v.mapId : null,
-    orientation: v.orientation === 'heading-up' ? 'heading-up' : 'north-up'};
+    orientation: v.orientation === 'heading-up' ? 'heading-up' : 'north-up',
+    ...(v.messageOverlayDurationMs === 4000 || v.messageOverlayDurationMs === 8000 || v.messageOverlayDurationMs === 15000
+      ? {messageOverlayDurationMs: v.messageOverlayDurationMs} : {})};
 }
 
 export type DevicePreferences = {
