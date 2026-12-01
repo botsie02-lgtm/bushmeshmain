@@ -13,6 +13,7 @@ class BushMeshRadioServicePackage : ReactPackage {
     BushMeshPersistenceModule(reactContext),
     BushMeshLocationModule(reactContext),
     BushMeshExportModule(reactContext),
+    BushMeshGpxImportModule(reactContext),
     BushMeshSpeechModule(reactContext),
     BushMeshSpeechRecognitionModule(reactContext),
     BushMeshCarMessagingModule(reactContext),
