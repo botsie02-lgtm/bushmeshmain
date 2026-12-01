@@ -465,7 +465,7 @@ export function AppShell(): React.JSX.Element {
                 }}
               />
             </View>
-            {radioSettingsOpen ? <RadioMessagingSettingsScreen scope={settingsScope} page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings} onOpenConvoyManagement={() => {closeMessagingSettings(); setConvoyView('select'); setActiveTab('convoy');}}/> : null}
+            {radioSettingsOpen && activeTab === 'radio' ? <RadioMessagingSettingsScreen scope={settingsScope} page={radioPage} onNavigate={setRadioPage} onBack={backRadioSettings} onOpenConvoyManagement={() => {closeMessagingSettings(); setConvoyView('select'); setActiveTab('convoy');}}/> : null}
           </RadioMessagingNavigationContext.Provider>
         </View>}
 
@@ -476,7 +476,7 @@ export function AppShell(): React.JSX.Element {
               authorisedMembers={NO_AUTHORISED_MAP_MEMBER_POSITIONS}
               operationalControls={{
                 onOpenConvoy: () => setConvoyView('select'),
-                onOpenApplicationSettings: openMessagingSettings,
+                onOpenApplicationSettings: () => openMessagingSettings(),
                 onOpenConversation: scope => {setRequestedConversation(scope); setActiveTab('radio');},
                 integratedMicrophone: true,
               }}
@@ -549,7 +549,7 @@ export function AppShell(): React.JSX.Element {
         <ScreenMountGate active={activeTab === 'device'}>
           <View style={styles.screen}>
             <View style={styles.subnav}>
-              <Action label="Application settings" onPress={openMessagingSettings} secondary />
+              <Action label="Application settings" onPress={() => openMessagingSettings()} secondary />
               {deviceView === 'hub' ? (
                 <>
                   <Action

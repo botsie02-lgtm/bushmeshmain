@@ -99,7 +99,7 @@ class BuiltInMapUiTest {
         visit(root)
         return candidates.firstOrNull { node ->
           val id = node.viewIdResourceName?.substringAfterLast('/') ?: ""
-          id == "convoy-map-options" || id == "convoy-settings-scroll"
+          id == "convoy-map-options" || id == "convoy-settings-scroll" || id == "application-settings-scroll"
         } ?: candidates.singleOrNull()
       }
       fun await(label: String, scroll: Boolean = false, requireEnabled: Boolean = false): Rect {

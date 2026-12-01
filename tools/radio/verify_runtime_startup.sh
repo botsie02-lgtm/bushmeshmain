@@ -33,6 +33,7 @@ if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ] && [ "$mode" != native ]; then
   if [ "${BUSHMESH_REQUIRE_CONVOY_SETTINGS:-0}" = 1 ]; then
     grep -Fq 'CONVOY_SETTINGS_AND_UNCONFIGURED_MIC_VERIFIED' "$out/smoke-built-in-map-proof.txt"
     grep -Fq 'CONVOY_OFFLINE_WAYPOINT_CREATED name=Waypoint 1' "$out/smoke-built-in-map-proof.txt"
+    grep -Fq 'UNIFIED_SETTINGS_ENTRY_POINTS_VERIFIED' "$out/smoke-built-in-map-proof.txt"
     adb pull "/sdcard/Android/data/$pkg/files/builtin-map-options.png" "$out/builtin-map-options.png"
     adb pull "/sdcard/Android/data/$pkg/files/builtin-map-waypoint-created.png" "$out/builtin-map-waypoint-created.png"
     test -s "$out/builtin-map-options.png"
@@ -117,6 +118,7 @@ if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ]; then
       adb logcat -d -s BushMeshBuiltInMapTest:I > "$out/smoke-built-in-map-cold-restart-proof.txt" || map_result=1
       grep -Fq 'CONVOY_OFFLINE_WAYPOINT_RETAINED' "$out/smoke-built-in-map-cold-restart-proof.txt" || map_result=1
       grep -Fq 'CONVOY_OFFLINE_WAYPOINT_CREATED name=Waypoint 2' "$out/smoke-built-in-map-cold-restart-proof.txt" || map_result=1
+      grep -Fq 'UNIFIED_SETTINGS_ENTRY_POINTS_VERIFIED' "$out/smoke-built-in-map-cold-restart-proof.txt" || map_result=1
       adb pull "/sdcard/Android/data/$pkg/files/builtin-map-options.png" "$out/builtin-map-options-large-font.png" || map_result=1
       adb pull "/sdcard/Android/data/$pkg/files/builtin-map-waypoint-created.png" "$out/builtin-map-waypoint-created-large-font.png" || map_result=1
       test -s "$out/builtin-map-options-large-font.png" || map_result=1
@@ -193,6 +195,7 @@ for round in 1 2 3; do
   grep -Fq 'phase=startup CONVOY_STARTUP_VERIFIED' "$transitions" || round_result=1
   grep -Fq 'phase=radio-selection RADIO_TAB_SELECTED' "$transitions" || round_result=1
   grep -Fq 'phase=catalogue-hydration CATALOGUE_READY' "$transitions" || round_result=1
+  grep -Fq 'UNIFIED_CONVERSATION_SETTINGS_DRAFT_RETAINED' "$transitions" || round_result=1
   grep -Fq 'phase=alpha-multiline DRAFT_EXACT expected="" observed="" focused=true' "$transitions" || round_result=1
   for screenshot in keyboard-closed.png keyboard-multiline.png keyboard-reopen-1.png keyboard-reopen-2.png keyboard-reopen-3.png keyboard-quick-message.png keyboard-final.png; do
     destination="$out/keyboard-run-$round-${screenshot#keyboard-}"
