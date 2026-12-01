@@ -25,6 +25,7 @@ import {
 } from '../convoy/operationalMarkers';
 import {ConvoyMap, ConvoyMapTileSource, OperationalMapControls} from '../maps/ConvoyMap';
 import {ConvoyOperationalMap} from '../convoy/ConvoyOperationalMap';
+import {ConvoyTripPanel} from '../convoy/navigation/ConvoyTripPanel';
 import {ConvoyMapMember, ConvoyMapOverlay} from '../maps/convoyMapModel';
 import {projectOfflinePolyline, projectOfflineTrack} from '../maps/offlineTrackProjection';
 import {projectFieldChannelPositions, type FieldChannelPosition} from '../maps/fieldChannelPositionAdapter';
@@ -114,6 +115,8 @@ export function MapScreen({
   const {operationalMarkers} = useDrive();
   const {
     latestFix,
+    nativeSource,
+    status: locationStatus,
     trackPoints,
     trackDistanceMeters,
     trackStartedAtMs,
@@ -219,7 +222,11 @@ export function MapScreen({
   );
 
   if (operationalControls) {
-    return operationalControls.integratedMicrophone ? <ConvoyOperationalMap map={map} /> : map;
+    return operationalControls.integratedMicrophone ? <ConvoyOperationalMap map={map}
+      nativeNavigationFix={nativeSource && (locationStatus === 'tracking' || locationStatus === 'tracking-no-link') && latestFix ? {
+        latitude: latestFix.latitude, longitude: latestFix.longitude, receivedAtMs: latestFix.timestampMs,
+        headingDegrees: latestFix.headingDegrees ?? null, accuracyMeters: latestFix.accuracyMeters ?? null,
+      } : null} tripPanel={<ConvoyTripPanel />} /> : map;
   }
 
   return (
