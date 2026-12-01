@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react';
 
 import {nativeSpeech} from '../native/NativeSpeech';
+import {convoySpeechPolicy} from '../speech/convoySpeechPolicy';
 import {useBushMesh} from '../state/BushMeshContext';
 import {useSpeech} from '../state/SpeechContext';
 import {chatPreferenceStore} from '../radio/chatManagement/chatPreferences';
@@ -38,16 +39,20 @@ export function RadioMessageSpeechBridge(): null {
     for (const message of newMessages) {
       seen.current.add(message.id);
       if (!enabled.current) continue;
+      const ticket = convoySpeechPolicy.ticket(message);
+      if (ticket === null) continue;
       speechQueue.current = speechQueue.current.then(async () => {
-        if (!alive.current || !enabled.current) return;
+        if (!alive.current || !enabled.current || !convoySpeechPolicy.permits(ticket, message)) return;
         if (message.conversation?.provenance === 'local-observation') {
           // A storage error cannot safely establish that the user permits
           // speaking this associated message aloud; retain it in history.
           const entries = await chatPreferenceStore.load();
           if (!permitsAssociatedRadioSpeech(message, entries)) return;
         }
-        if (!alive.current || !enabled.current) return;
-        await nativeSpeech.speakOrdinaryAndWait(speechForRadioMessage(message.channelName, message.text));
+        if (!alive.current || !enabled.current || !convoySpeechPolicy.permits(ticket, message)) return;
+        convoySpeechPolicy.setOrdinaryPlayback(true);
+        try {await nativeSpeech.speakOrdinaryAndWait(speechForRadioMessage(message.channelName, message.text));}
+        finally {convoySpeechPolicy.setOrdinaryPlayback(false);}
       }).catch(() => undefined);
     }
   }, [messagePersistenceStatus, channelMessages, radioMessagesEnabled, runtimeState]);
