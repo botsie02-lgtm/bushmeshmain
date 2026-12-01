@@ -35,6 +35,7 @@ import {SecureDataStatusBanner} from '../../components/SecureDataStatusBanner';
 import {SpeechStatusBanner} from '../../components/SpeechStatusBanner';
 import {ActiveConvoyCarrierProfile} from '../../convoy/carrierCredentials';
 import {ConnectedConvoyEnrolment} from '../../convoy/ui/ConnectedConvoyEnrolment';
+import {TravelGroupScreen} from '../../convoy/TravelGroupScreen';
 import {ConnectedDriveDashboard} from '../../drive/dashboard/ConnectedDriveDashboard';
 import {ConnectedFieldReadinessDashboard} from '../../drive/fieldReadiness/ConnectedFieldReadinessDashboard';
 import type {ConvoyMapMember} from '../../maps/convoyMapModel';
@@ -50,7 +51,7 @@ import {colors} from '../../theme/colors';
 
 export type MainTab = 'drive' | 'radio' | 'convoy' | 'contacts' | 'device';
 type DriveView = 'home' | 'dashboard' | 'map' | 'legacy';
-type ConvoyView = 'map' | 'select' | 'tools' | 'enrolment';
+type ConvoyView = 'map' | 'select' | 'tools' | 'enrolment' | 'travel-group';
 type DeviceView = 'hub' | 'gps' | 'maps';
 
 /** Do not pass untrusted MeshCore contacts or legacy vehicle positions to
@@ -116,10 +117,11 @@ function Surface({
   );
 }
 
-function ConvoySelector({openTools, openEnrolment, openFieldSection, openRadio}: {
+function ConvoySelector({openTools, openEnrolment, openFieldSection, openRadio, openTravelGroup}: {
   openTools: () => void;
   openEnrolment: () => void;
   openRadio: () => void;
+  openTravelGroup: () => void;
   openFieldSection: (section: FieldPulseKind) => void;
 }): React.JSX.Element {
   const {
@@ -201,6 +203,7 @@ function ConvoySelector({openTools, openEnrolment, openFieldSection, openRadio}:
         eyebrow="PRIVATE CHANNEL TRAVEL GROUP · NOT AUTHENTICATED"
         title="Travel together using Radio"
         description="Use the existing Radio chat creation and protected invitation flow to share a private channel. Channel access does not identify verified members, grant roles, or enable authenticated location sharing.">
+        <Action label="Manage private travel groups" onPress={openTravelGroup} />
         <Action label="Open Radio chats and invitations" onPress={openRadio} secondary />
       </Surface>
       <Surface
@@ -478,8 +481,16 @@ export function AppShell(): React.JSX.Element {
                 openTools={() => setConvoyView('tools')}
                 openEnrolment={() => setConvoyView('enrolment')}
                 openRadio={() => setActiveTab('radio')}
+                openTravelGroup={() => setConvoyView('travel-group')}
                 openFieldSection={openFieldSection}
               />
+            </View>
+          ) : convoyView === 'travel-group' ? (
+            <View style={styles.screen}>
+              <View style={styles.subnav}>
+                <Action label="Back to convoy selection" onPress={() => setConvoyView('select')} secondary />
+              </View>
+              <TravelGroupScreen />
             </View>
           ) : convoyView === 'enrolment' ? (
             <View style={styles.screen}>
