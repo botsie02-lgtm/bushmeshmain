@@ -22,7 +22,7 @@ export function decodeWaypoints(value: unknown): WaypointState {
     if (!validNavigationCoordinate(p) || typeof p.id !== 'string' ||
       !/^[a-z0-9-]{1,80}$/.test(p.id) || ids.has(p.id) ||
       typeof p.name !== 'string' || !p.name.trim() || p.name.length > 80 ||
-      /[\u0000-\u001f\u007f]/.test(p.name)) throw new Error('Invalid waypoint.');
+      Array.from(p.name).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) throw new Error('Invalid waypoint.');
     ids.add(p.id);
     return {id: p.id, name: p.name.trim(), latitude: p.latitude, longitude: p.longitude};
   });
