@@ -4,6 +4,7 @@ import {AppState, FlatList, Keyboard, KeyboardAvoidingView, Modal, PermissionsAn
 import {RadioScreen} from '../src/screens/RadioScreen';
 import {RadioInbox} from '../src/screens/radioMessenger/RadioInbox';
 import {RadioChatRoom} from '../src/screens/radioMessenger/RadioChatRoom';
+import {equalScope, type ScopedMessage} from '../src/screens/radioMessenger/messengerModel';
 import {ViewedConversationProvider} from '../src/app/activeContext/ViewedConversationContext';
 import {useBushMesh} from '../src/state/BushMeshContext';
 import {useRadioConnection} from '../src/state/RadioConnectionContext';
@@ -899,16 +900,24 @@ test('explicit Convoy chat navigation opens exact durable scope, never a reused 
   const base = {enableChatManagement: true, onConversationRequestHandled: handled};
   await mount({...base, requestedConversation: current});
   let chatRoom = tree.root.findByType(RadioChatRoom);
-  expect(chatRoom.props.scope).toEqual(current);
-  expect(chatRoom.props.messages.map((entry: {message: BushMeshChannelMessage}) => entry.message.id)).toEqual(['current-receipt']);
+  // Live scopes are identity-only; durable scopes may also carry ownership metadata.
+  expect(equalScope(chatRoom.props.scope, current)).toBe(true);
+  expect(equalScope(chatRoom.props.scope, previous)).toBe(false);
+  expect(chatRoom.props.messages.map((entry: ScopedMessage) => entry.message.id)).toEqual(['current-receipt']);
+  expect(chatRoom.props.messages[0].provenance).toBe('local-observation');
+  expect(chatRoom.props.messages[0].message.conversation).toEqual({...current, provenance: 'local-observation', version: 1});
   expect(handled).toHaveBeenCalledTimes(1);
   await rerender({...base, requestedConversation: current});
   expect(handled).toHaveBeenCalledTimes(1);
   await rerender(base);
   await rerender({...base, requestedConversation: previous});
   chatRoom = tree.root.findByType(RadioChatRoom);
-  expect(chatRoom.props.scope).toEqual(previous);
-  expect(chatRoom.props.messages.map((entry: {message: BushMeshChannelMessage}) => entry.message.id)).toEqual(['old-incarnation-receipt']);
+  expect(equalScope(chatRoom.props.scope, previous)).toBe(true);
+  expect(equalScope(chatRoom.props.scope, current)).toBe(false);
+  expect(chatRoom.props.scope).toMatchObject({provenance: 'local-observation', version: 1});
+  expect(chatRoom.props.messages.map((entry: ScopedMessage) => entry.message.id)).toEqual(['old-incarnation-receipt']);
+  expect(chatRoom.props.messages[0].provenance).toBe('local-observation');
+  expect(chatRoom.props.messages[0].message.conversation).toEqual({...previous, provenance: 'local-observation', version: 1});
   expect(chatRoom.props.canSubmit).toBe(false);
   await rerender(base);
   await rerender({...base, requestedConversation: unknown});
