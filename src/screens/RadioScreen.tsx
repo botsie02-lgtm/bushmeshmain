@@ -163,6 +163,7 @@ function RadioMessenger({
   const selectedRef = useRef(selectedScope);
   selectedRef.current = selectedScope;
   const lastNavigation = useRef<string | null>(null);
+  const handledConversationRequest = useRef<RadioConversationScope | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [notices, setNotices] = useState<Record<string, string>>({});
   const [uncertain, setUncertain] = useState<ReadonlySet<string>>(new Set());
@@ -369,6 +370,7 @@ function RadioMessenger({
   // View selection is navigation only. An external channel-index request can
   // open the currently observed room, never rewrite the actual carrier.
   useEffect(() => {
+    if (requestedConversation) return; // Full-identity navigation takes precedence over a legacy slot request.
     const navigation = viewedConversation?.kind === 'meshcore-channel'
       ? viewedConversation.channelIndex : null;
     if (navigation === lastNavigation.current) return;
@@ -382,14 +384,23 @@ function RadioMessenger({
     if (!scope) return;
     lastNavigation.current = navigation;
     setSelectedScope(scope);
-  }, [viewedConversation, liveScopes, trustedScopes]);
+  }, [viewedConversation, liveScopes, trustedScopes, requestedConversation]);
 
   useEffect(() => {
-    if (!tabVisible || settingsVisible || !requestedConversation) return;
+    if (!requestedConversation) {handledConversationRequest.current = null; return;}
+    if (!tabVisible || settingsVisible || handledConversationRequest.current === requestedConversation) return;
+    handledConversationRequest.current = requestedConversation;
     const exact = liveScopes.find(scope => equalScope(scope, requestedConversation)) ??
       durableScopes.find(scope => equalScope(scope, requestedConversation)) ?? null;
     // Never substitute a reused slot or another conversation. A historical
     // scope remains read-only unless its full identity is live-verified.
+    setManagementSelection(null);
+    setPendingChat(null);
+    setShowNew(false);
+    setShowUnattributed(false);
+    setShowDiagnostics(false);
+    setSettingsOpen(false);
+    setForwardingMessage(null);
     setSearchRoom(false);
     setSelectedScope(exact);
     lastNavigation.current = exact?.channelIndex ?? null;

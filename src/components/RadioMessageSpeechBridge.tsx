@@ -39,17 +39,17 @@ export function RadioMessageSpeechBridge(): null {
     for (const message of newMessages) {
       seen.current.add(message.id);
       if (!enabled.current) continue;
-      const ticket = convoySpeechPolicy.ticket(message);
+      const ticket = convoySpeechPolicy.admit(message);
       if (ticket === null) continue;
       speechQueue.current = speechQueue.current.then(async () => {
-        if (!alive.current || !enabled.current || !convoySpeechPolicy.permits(ticket, message)) return;
+        if (!alive.current || !enabled.current || !convoySpeechPolicy.permits(ticket, message) || !convoySpeechPolicy.isRecent(message)) return;
         if (message.conversation?.provenance === 'local-observation') {
           // A storage error cannot safely establish that the user permits
           // speaking this associated message aloud; retain it in history.
           const entries = await chatPreferenceStore.load();
-          if (!permitsAssociatedRadioSpeech(message, entries)) return;
+          if (!permitsAssociatedRadioSpeech(message, entries, Date.now(), convoySpeechPolicy.isConvoyActive())) return;
         }
-        if (!alive.current || !enabled.current || !convoySpeechPolicy.permits(ticket, message)) return;
+        if (!alive.current || !enabled.current || !convoySpeechPolicy.permits(ticket, message) || !convoySpeechPolicy.isRecent(message)) return;
         convoySpeechPolicy.setOrdinaryPlayback(true);
         try {await nativeSpeech.speakOrdinaryAndWait(speechForRadioMessage(message.channelName, message.text));}
         finally {convoySpeechPolicy.setOrdinaryPlayback(false);}

@@ -12,12 +12,14 @@ export class ConvoySpeechPolicy {
   private capture = false;
   private generation = 0;
   private ordinaryPlayback = false;
+  private nextSpeechAt = 0;
 
   activate(owner: object) {
     this.owner = owner;
     this.scope = null;
     this.blocked = true;
     this.capture = false;
+    this.nextSpeechAt = 0;
     this.generation++;
   }
 
@@ -52,6 +54,24 @@ export class ConvoySpeechPolicy {
       equalScope(this.scope, message.conversation) && message.channelIndex === this.scope.channelIndex &&
       message.channelName === this.scope.channelName && !message.observation?.retentionReason
       ? this.generation : null;
+  }
+
+  isConvoyActive(): boolean {return this.owner !== null;}
+
+  /** No backlog of operational speech: one recent admission per eight seconds,
+   * and discard receipts while another ordinary utterance owns playback. */
+  admit(message: BushMeshChannelMessage, now = Date.now()): number | null {
+    const ticket = this.ticket(message);
+    if (ticket === null || !this.owner) return ticket;
+    if (!this.isRecent(message, now) || this.ordinaryPlayback || now < this.nextSpeechAt) return null;
+    this.nextSpeechAt = now + 8000;
+    return ticket;
+  }
+
+  isRecent(message: BushMeshChannelMessage, now = Date.now()): boolean {
+    if (!this.owner) return true;
+    const received = Date.parse(message.createdAt);
+    return Number.isFinite(received) && received <= now && now - received <= 15000;
   }
 
   permits(ticket: number, message: BushMeshChannelMessage): boolean {

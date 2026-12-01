@@ -162,21 +162,29 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
       }}};
   })() : undefined;
   const quickRef = useRef(false);
+  const quickConfirmation = useRef<object | null>(null);
   const lastQuickAt = useRef<number | null>(null);
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickDetail, setQuickDetail] = useState('');
   const dictation = useDictation(destination, page === null, !loaded || quickBusy);
   const speechOwner = useRef({});
   const microphoneIntent = useRef(false);
+  const microphoneAttempt = useRef(0);
+  const [audioDetail, setAudioDetail] = useState('');
   const dictationActive = useRef(dictation.active);
   dictationActive.current = dictation.active;
   const requestQuickMessage = (item: typeof INFORMATIONAL_QUICK_MESSAGES[number]) => {
     const captured = destination;
-    if (!captured?.autoSubmit || !captured.isCurrent() || quickRef.current || dictationActive.current || microphoneIntent.current) return;
+    if (!captured?.autoSubmit || !captured.isCurrent() || quickRef.current || quickConfirmation.current || dictationActive.current || microphoneIntent.current) return;
+    const confirmation = {};
+    quickConfirmation.current = confirmation;
+    const discard = () => {if (quickConfirmation.current === confirmation) quickConfirmation.current = null;};
     Alert.alert('Send ' + item.label.toLowerCase() + ' message?', 'To ' + binding?.channelName + ': ' + item.text +
       '\n\nOrdinary Radio message; sender authentication and peer delivery are not guaranteed. Does not dispatch emergency services.', [
-      {text: 'Cancel', style: 'cancel'},
+      {text: 'Cancel', style: 'cancel', onPress: discard},
       {text: 'Send', onPress: () => {
+        if (quickConfirmation.current !== confirmation) return;
+        discard();
         if (!captured.isCurrent() || quickRef.current || dictationActive.current || microphoneIntent.current || AppState.currentState !== 'active') return;
         const now = Date.now();
         if (lastQuickAt.current !== null && now - lastQuickAt.current < 15000) {
@@ -196,7 +204,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
           .catch(() => {if (alive.current) setQuickDetail('Submission not completed. Review Radio before retrying.');})
           .finally(() => {quickRef.current = false; if (alive.current) setQuickBusy(false);});
       }},
-    ]);
+    ], {cancelable: true, onDismiss: discard});
   };
   const messageWindow = useRef(new OperationalMessageWindow());
   const [incoming, setIncoming] = useState<IncomingConvoyNotice | null>(null);
@@ -218,28 +226,32 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
       !foreground || page !== null || dictation.active || quickBusy);
   }, [binding, scopeReady, foreground, page, dictation.active, quickBusy]);
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'background') {quickConfirmation.current = null; microphoneAttempt.current++;}
+      setForeground(state === 'active');
+    });
     return () => subscription.remove();
   }, []);
   useEffect(() => {
     messageWindow.current.reset(scopeKey && binding && foreground ? bindingScope(binding) : null, Date.now());
+    incomingRef.current = null;
     setIncoming(null);
   }, [scopeKey, binding, foreground, epoch]);
   useEffect(() => {
     const visible = foreground && page === null && !dictation.active && !quickBusy && scopeReady;
     const notice = messageWindow.current.consume(history.channelMessages, Date.now(), duration, visible);
-    if (!visible) setIncoming(null);
-    else if (notice) setIncoming(notice);
+    if (!visible) {incomingRef.current = null; setIncoming(null);}
+    else if (notice) {incomingRef.current = notice; setIncoming(notice);}
   }, [history.channelMessages, foreground, page, dictation.active, quickBusy, scopeReady, duration, scopeKey, epoch]);
   useEffect(() => {
     if (!incoming) return;
-    const timer = setTimeout(() => setIncoming(null), duration);
+    const timer = setTimeout(() => {if (incomingRef.current === incoming) {incomingRef.current = null; setIncoming(null);}}, duration);
     return () => clearTimeout(timer);
   }, [incoming, duration]);
   const cancelRef = useRef(dictation.cancel);
   cancelRef.current = dictation.cancel;
   const changePage = useCallback((next: ConvoySettingsPage | null) => {
-    if (next) cancelRef.current();
+    if (next) {quickConfirmation.current = null; microphoneAttempt.current++; cancelRef.current();}
     // Synchronous guard invalidation before React renders the new settings page.
     live.current.page = next;
     setPage(next);
@@ -254,35 +266,51 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   const label = !binding ? 'Choose microphone chat' :
     (alias && alias !== binding.channelName ? alias + ' · ' + binding.channelName : binding.channelName) +
       ' · Ch ' + binding.channelIndex + (!chat ? ' · unavailable' : '');
-  const detail = dictation.state.detail && brief ? dictation.state.detail :
+  const detail = audioDetail || (dictation.state.detail && brief ? dictation.state.detail :
     !loadDone ? 'Loading settings…' : !loaded ? 'Protected settings unavailable' :
-    binding && !chat ? 'Connect / refresh or select a chat' : '';
+    binding && !chat ? 'Connect / refresh or select a chat' : '');
   const microphone = {
     label, detail: quickBusy ? 'Submitting quick message…' : detail, phase: quickBusy ? 'submitting' : dictation.state.phase, level: dictation.state.level, active: dictation.active || quickBusy,
     needsDestination: !binding || !chat,
     onPress: () => {
       if (dictation.state.phase === 'listening') {dictation.confirm().catch(() => undefined); return;}
-      if (dictation.active || quickRef.current || microphoneIntent.current) return;
+      if (dictation.active || quickRef.current || quickConfirmation.current || microphoneIntent.current || !destination?.isCurrent()) return;
       microphoneIntent.current = true;
+      const attempt = ++microphoneAttempt.current;
+      const captured = destination;
       const owner = speechOwner.current;
+      setAudioDetail('');
       convoySpeechPolicy.setCapture(owner, true);
+      const current = () => alive.current && microphoneAttempt.current === attempt &&
+        captured.isCurrent() && AppState.currentState === 'active';
       const start = async () => {
-        // Existing application speech bridge owns ordinary output; stop
-        // that output before asking the existing finite recognizer to start.
-        if (convoySpeechPolicy.hasOrdinaryPlayback()) await nativeSpeech.stopOrdinary();
-        if (alive.current && live.current.page === null && AppState.currentState === 'active') await dictation.start();
+        // Native ownership is authoritative, including manually started speech.
+        // Never interrupt critical output, and never start after failed stop.
+        const status = await nativeSpeech.getStatus();
+        if (!current()) return;
+        if (convoySpeechPolicy.hasOrdinaryPlayback() || status.speaking) {
+          const stopped = await nativeSpeech.stopOrdinary();
+          if (!current()) return;
+          if (!stopped) {setAudioDetail('Speech output is busy. Tap the microphone again when it is ready.'); return;}
+        }
+        if (current()) await dictation.start();
       };
-      start().catch(() => undefined).finally(() => {
+      start().catch(() => {
+        if (current()) setAudioDetail('Audio ownership could not be checked. Nothing sent.');
+      }).finally(() => {
         microphoneIntent.current = false;
         convoySpeechPolicy.setCapture(owner, false);
       });
     },
-    onCancel: dictation.cancel,
+    onCancel: () => {microphoneAttempt.current++; dictation.cancel();},
   };
   const select = (candidate: ChatConfiguration) => {
     const next = bindingFor(candidate, management.preferences);
     if (!next || !management.ready || radio.getChatRadio() !== next.radioId ||
         radio.getChatSessionEpoch() !== epoch || management.busy || management.radioBusy) return;
+    quickConfirmation.current = null;
+    microphoneAttempt.current++;
+    setAudioDetail('');
     dictation.cancel();
     persist({microphone: next}).catch(() => undefined);
   };
