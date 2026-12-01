@@ -44,6 +44,9 @@ export type RadioScreenProps = {
   onOpenConversationMenu?: (scope: RadioConversationScope) => void;
   onOpenMessagingSettings?: () => void;
   onOpenRadioConnection?: () => void;
+  /** One-shot navigation only, with exact radio and configuration-generation identity. */
+  requestedConversation?: RadioConversationScope | null;
+  onConversationRequestHandled?: () => void;
   /**
    * Durable, non-secret radio ID and channel configuration generation from the
    * radio/history worker. Must be verified before use, not inferred from a
@@ -93,6 +96,7 @@ function ManagedRadioScreen(props: RadioScreenProps): React.JSX.Element {
 function RadioMessenger({
   onOpenCarrierDetails, onCreateChat, onJoinChat,
   onOpenChatSettings, onOpenConversationMenu, onOpenMessagingSettings, onOpenRadioConnection,
+  requestedConversation, onConversationRequestHandled,
   trustedScopes = [], verifiedMessageOwnership = NO_PROOF,
   unreadCounts = NO_UNREAD, onConversationRead, management, settingsVisible, tabVisible = true, onRoomKeyboardVisibilityChange,
 }: RadioScreenProps & {management?: ChatManagementController}): React.JSX.Element {
@@ -379,6 +383,19 @@ function RadioMessenger({
     lastNavigation.current = navigation;
     setSelectedScope(scope);
   }, [viewedConversation, liveScopes, trustedScopes]);
+
+  useEffect(() => {
+    if (!tabVisible || settingsVisible || !requestedConversation) return;
+    const exact = liveScopes.find(scope => equalScope(scope, requestedConversation)) ??
+      durableScopes.find(scope => equalScope(scope, requestedConversation)) ?? null;
+    // Never substitute a reused slot or another conversation. A historical
+    // scope remains read-only unless its full identity is live-verified.
+    setSearchRoom(false);
+    setSelectedScope(exact);
+    lastNavigation.current = exact?.channelIndex ?? null;
+    setViewedConversation(exact ? {kind: 'meshcore-channel', channelIndex: exact.channelIndex} : null);
+    onConversationRequestHandled?.();
+  }, [requestedConversation, onConversationRequestHandled, tabVisible, settingsVisible, liveScopes, durableScopes, setViewedConversation]);
 
   const activeKey = selectedScope ? conversationKey(selectedScope) : null;
   const activeDraft = activeKey ? drafts[activeKey] ?? (selectedScope ? preferencesFor(selectedScope)?.draft : '') ?? '' : '';
