@@ -180,7 +180,7 @@ def tiles(bounds, lo, hi, overview=False):
                 yield z, x, y
 
 
-def paint(z, x, y, features, tree):
+def paint(z, x, y, features, tree, terrain=None):
     factor = 2 ** z
     left, top = x * 256, y * 256
     window = box((left - 2) / factor, (top - 2) / factor,
@@ -207,7 +207,11 @@ def paint(z, x, y, features, tree):
     candidates = [features[int(i)] for i in tree.query(window)]
     candidates = [f for f in candidates if f[2] <= z]
     labels = []
+    terrain_painted = False
     for g, kind, minimum, name, priority in sorted(candidates, key=lambda f: (ORDER[f[1]], f[4], f[3])):
+        if terrain is not None and not terrain_painted and kind != "land":
+            terrain.paint(image, z, x, y)
+            terrain_painted = True
         if kind in {"place", "camp", "state", "street-label"}:
             if g.geom_type == "Point" and name:
                 labels.append((g, kind, name, priority))
@@ -215,6 +219,8 @@ def paint(z, x, y, features, tree):
             clipped = g.intersection(window)
             if not clipped.is_empty:
                 geometry(clipped, kind)
+    if terrain is not None and not terrain_painted:
+        terrain.paint(image, z, x, y)
     occupied = []
     for g, kind, name, priority in sorted(labels, key=lambda f: (f[2] not in CAPITALS, f[1] == "street-label", f[3], f[2])):
         a, b = xy([(g.x, g.y)])[0]
@@ -244,8 +250,12 @@ def paint(z, x, y, features, tree):
     return buf.getvalue()
 
 
-def build(name, root, out, pbf):
+def build(name, root, out, pbf, terrain=None):
     pack_id, title, bounds, lo, hi, budget = CONFIG[name]
+    if terrain is not None:
+        if name != "high-country":
+            raise ValueError("Terrain edition is High Country only")
+        name, pack_id, title = "high-country-terrain", "bushmesh-vic-high-country-terrain-v1", title + " — terrain"
     archive = out / f"{name}.mbtiles"
     if archive.exists():
         raise ValueError("Refusing to overwrite map")
@@ -262,6 +272,8 @@ def build(name, root, out, pbf):
     attribution = "Natural Earth (public domain)"
     if pbf:
         attribution += " · © OpenStreetMap contributors (ODbL 1.0) · openstreetmap.org/copyright"
+    if terrain is not None:
+        attribution += " · © Commonwealth of Australia (Geoscience Australia) 2024, CC BY 4.0 · SRTM-derived DEM; hillshade and 20 m contours modified"
     count = 0
     with sqlite3.connect(archive) as db:
         db.execute("CREATE TABLE metadata(name TEXT PRIMARY KEY,value TEXT NOT NULL)")
@@ -272,7 +284,7 @@ def build(name, root, out, pbf):
                     attribution=attribution)
         db.executemany("INSERT INTO metadata VALUES (?,?)", sorted(meta.items()))
         for z, x, y in tiles(bounds, lo, hi, pbf is None):
-            data = paint(z, x, y, features, tree)
+            data = paint(z, x, y, features, tree, terrain)
             if not 0 < len(data) <= 1024 * 1024:
                 raise ValueError("Tile exceeds native safety limit")
             db.execute("INSERT INTO tiles VALUES (?,?,?,?)", (z, x, (1 << z) - 1 - y, data))
@@ -300,6 +312,7 @@ def build(name, root, out, pbf):
                       features=dict(Counter(f[1] for f in features)), generatorSha256=sha(Path(__file__)),
                       sourceFiles={str(p.relative_to(root)): sha(p) for p in sorted(root.rglob("*")) if p.is_file()},
                       osmClipSha256=sha(pbf) if pbf else None,
+                      terrain=terrain.provenance if terrain is not None else None,
                       runtime=dict(python=platform.python_version(), pillow=PIL.__version__,
                                    shapely=shapely.__version__, sqlite=sqlite3.sqlite_version,
                                    fontSha256=sha(Path(FONT))))
@@ -313,7 +326,7 @@ def build(name, root, out, pbf):
     x, y = int(a * 2 ** z // 256), int(b * 2 ** z // 256)
     for dx in range(-1, 2):
         for dy in range(-1, 2):
-            preview.paste(Image.open(io.BytesIO(paint(z, x + dx, y + dy, features, tree))),
+            preview.paste(Image.open(io.BytesIO(paint(z, x + dx, y + dy, features, tree, terrain))),
                           ((dx + 1) * 256, (dy + 1) * 256))
     preview.save(out / f"{name}-preview.png")
 
