@@ -77,6 +77,9 @@ export type OperationalMapControls = {
   microphone?: ConvoyMapMicrophone;
   incomingMessageOverlay?: React.ReactNode;
   informationalQuickMessages?: React.ReactNode;
+  verifiedOperationalInput?: import('../convoy/verifiedOperationalOverview').VerifiedOperationalInput | null;
+  onChangeFormationGapThresholds?: (cautionMeters: number, criticalMeters: number) => void;
+  verifiedOverviewPanel?: React.ReactNode;
   settingsPanels?: Partial<Record<ConvoySettingsPage, React.ReactNode>>;
   onSettingsPageChange?: (page: ConvoySettingsPage | null) => void;
   settingsPage?: ConvoySettingsPage | null;
@@ -765,6 +768,7 @@ export function ConvoyMap({
               contentContainerStyle={styles.operationalOptionsContent}>
               {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
               {operationalControls.informationalQuickMessages}
+              {operationalControls.verifiedOverviewPanel}
               {cameraControls}
               {packCatalog.length > 0 ? (
                 <View style={styles.controls}>
