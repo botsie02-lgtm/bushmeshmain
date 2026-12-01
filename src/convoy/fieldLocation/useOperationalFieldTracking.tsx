@@ -10,6 +10,9 @@ import {FIELD_VEHICLE_COLORS, type FieldVehicleColor} from './channelFieldWire';
 import {createScopedFieldLocationPort} from './scopedFieldLocationPort';
 import {readRealAndroidLocation} from './existingPorts';
 import {projectExplicitChannelMarkers} from './mapProjection';
+import {devicePreferences} from '../../device/devicePreferences';
+import {decodeLocalVehicleProfile, type TravelGroupBinding} from '../../device/devicePreferenceCodec';
+import {resolveTravelGroup} from '../travelGroup';
 
 // One conservative budget for this app process, including diagnostic and operational entry points.
 const processFieldLedger = new FieldAirtimeLedger();
@@ -22,21 +25,23 @@ function Choice({label, selected, disabled, onPress}: {label: string; selected?:
 }
 
 /** Mounted for the lifetime of the operational map, not the settings page. */
-export function useOperationalFieldTracking(management: ChatManagementController, messagingIdle: boolean) {
+export function useOperationalFieldTracking(management: ChatManagementController, messagingIdle: boolean, ordinaryIdleNow: () => boolean = () => true) {
   const location = useOptionalLocationSession();
   const [destination, setDestination] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [color, setColor] = useState<FieldVehicleColor>('lime');
   const [cadence, setCadence] = useState<FieldCadenceSeconds>(120);
   const [consent, setConsent] = useState(false);
+  const [savedGroup, setSavedGroup] = useState<TravelGroupBinding | null>(null);
+  const [profileReady, setProfileReady] = useState(false);
   const [snapshot, setSnapshot] = useState<ChannelFieldSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const alive = useRef(true);
   const generation = useRef(0);
   const running = useRef<{session: ChannelFieldLocationSession; unsubscribe: () => void; isCurrent: () => boolean} | null>(null);
-  const live = useRef({location, management, messagingIdle, destination});
-  live.current = {location, management, messagingIdle, destination};
+  const live = useRef({location, management, messagingIdle, destination, ordinaryIdleNow});
+  live.current = {location, management, messagingIdle, destination, ordinaryIdleNow};
 
   const stop = (message: string) => {
     generation.current += 1;
@@ -50,6 +55,16 @@ export function useOperationalFieldTracking(management: ChatManagementController
   };
   useEffect(() => {
     alive.current = true;
+    devicePreferences.initialize().then(() => {
+      if (!alive.current) return;
+      if (!devicePreferences.isSupported() || devicePreferences.getError()) {
+        setNotice('Protected vehicle preferences unavailable.'); return;
+      }
+      const prefs = devicePreferences.getSnapshot();
+      const profile = decodeLocalVehicleProfile(prefs.localVehicle);
+      setName(profile.callsign); setColor(profile.trackingColor ?? 'lime');
+      setSavedGroup(prefs.travelGroup ?? null); setProfileReady(true);
+    }).catch(() => {if (alive.current) setNotice('Vehicle preferences could not be read.');});
     const sub = AppState.addEventListener('change', state => {
       if (state !== 'active') stop('Sharing stopped: app left foreground.');
     });
@@ -68,6 +83,7 @@ export function useOperationalFieldTracking(management: ChatManagementController
   const eligible = management.ready ? management.chats.filter(c => c.privateChannel &&
     !c.name.trim().startsWith('#') && !/^public$/i.test(c.name.trim()) &&
     management.preferences[c.id]?.retired === false) : [];
+  const offeredGroup = management.ready ? resolveTravelGroup(savedGroup, radio, eligible, management.preferences) : null;
   const selected = eligible.find(c => c.id === destination);
   const enabled = snapshot?.sharingEnabled === true;
   useEffect(() => {
@@ -76,7 +92,7 @@ export function useOperationalFieldTracking(management: ChatManagementController
   }, [selected?.id, management.ready, management.preferences, location?.nativeSource, location?.providerLabel, busy]);
   const gpsReady = location?.nativeSource === true && location?.providerLabel === 'Android GPS' &&
     (location.status === 'tracking' || location.status === 'tracking-no-link');
-  const canStart = !!selected && consent && gpsReady && /^[A-Za-z0-9_-]{1,12}$/.test(name) &&
+  const canStart = profileReady && !!selected && consent && gpsReady && /^[A-Za-z0-9_-]{1,12}$/.test(name) &&
     !busy && !management.radioBusy && !management.busy;
 
   async function start() {
@@ -92,11 +108,15 @@ export function useOperationalFieldTracking(management: ChatManagementController
       live.current.location?.nativeSource === true && live.current.location?.providerLabel === 'Android GPS';
     setBusy(true); setNotice('');
     try {
+      // One durable vehicle profile shared with travel-group settings. No consent is persisted.
+      const profile = decodeLocalVehicleProfile(devicePreferences.getSnapshot().localVehicle);
+      await devicePreferences.update({localVehicle: {...profile, callsign: name, trackingColor: color}});
+      if (devicePreferences.getError() || !current()) throw new Error('Vehicle profile or consent changed.');
       await appRadioConnectionService.verifyFieldLocationCredential(config);
       if (!current()) throw new Error('Consent or radio changed.');
       const scope = appRadioConnectionService.captureFieldLocationScope(config.id);
       if (!scope || scope.incarnation !== incarnation || !current()) throw new Error('Channel observation boundary unavailable.');
-      const port = createScopedFieldLocationPort(scope, Date.now(), current, () => live.current.messagingIdle, () => {
+      const port = createScopedFieldLocationPort(scope, Date.now(), current, () => live.current.messagingIdle && live.current.ordinaryIdleNow(), () => {
         const gps = live.current.location;
         return gps?.nativeSource === true && gps.providerLabel === 'Android GPS' &&
           (gps.status === 'tracking' || gps.status === 'tracking-no-link') &&
@@ -140,9 +160,10 @@ export function useOperationalFieldTracking(management: ChatManagementController
     {!enabled && !busy ? <>
       <Choice label="Refresh tracking conversations" disabled={!radio || management.busy || management.radioBusy}
         onPress={() => {stop('Refreshing conversations.'); setDestination(null); void management.refresh().catch(() => undefined);}} />
-      {eligible.map(c => <Choice key={c.id} label={c.name + ' · Ch ' + c.slot} selected={destination === c.id}
+      {eligible.map(c => <Choice key={c.id} label={(offeredGroup?.id === c.id ? 'Selected travel group: ' : '') + c.name + ' · Ch ' + c.slot} selected={destination === c.id}
         onPress={() => {stop('Confirm sharing for this conversation.'); setDestination(c.id);}} />)}
       {!eligible.length ? <Text style={styles.text}>Create or join a private conversation in Radio, then refresh here.</Text> : null}
+      <Text style={styles.text}>Tracking uses your saved vehicle callsign and colour. Changes are saved only when you explicitly start sharing; selecting a travel group never starts sharing.</Text>
       <TextInput accessibilityLabel="Tracking vehicle name" value={name} onChangeText={v => {setName(v); setConsent(false);}}
         maxLength={12} autoCapitalize="none" placeholder="Vehicle name (1–12 letters/numbers)" placeholderTextColor={colors.textSecondary} style={styles.input} />
       <Text style={styles.text}>Vehicle colour</Text>

@@ -182,7 +182,7 @@ export function TravelGroupScreen(): React.JSX.Element {
           onChangeText={value => setVehicle(previous => ({...previous, [key]: value}))}/>
       </View>)}
       <Action label="Save local vehicle profile" disabled={blocked} onPress={() => {saveVehicle().catch(() => undefined);}}/>
-      <Text style={styles.body}>Not broadcast, verified or used to identify other vehicles.</Text>
+      <Text style={styles.body}>Driver name and description stay local. Callsign and vehicle colour may be shared only when you explicitly start private-channel tracking. They are not authenticated identities.</Text>
     </View>
     {!!management.error && <Text accessibilityRole="alert" style={styles.body}>{management.error}</Text>}
     {!!notice && <Text accessibilityRole="alert" style={styles.body}>{notice}</Text>}

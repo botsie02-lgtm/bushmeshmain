@@ -7,6 +7,9 @@ import {encodeUnverifiedChannelPosition} from '../src/convoy/fieldLocation/chann
 import {chatPreferenceStore, defaultChatPreferences} from '../src/radio/chatManagement/chatPreferences';
 import type {FieldLocationScope} from '../src/convoy/fieldLocation/fieldLocationScope';
 import type {MeshCoreInboundEnvelope} from '../src/meshcore/meshcoreInboundInbox';
+import {devicePreferences} from '../src/device/devicePreferences';
+import {DEFAULT_DEVICE_PREFERENCES, type DevicePreferences} from '../src/device/devicePreferenceCodec';
+import {travelGroupBinding} from '../src/convoy/travelGroup';
 
 const mockConfig = {id: 'a'.repeat(64), radio: 'radio-A', slot: 4, name: 'Field test', privateChannel: true};
 const mockScope: FieldLocationScope = {config: mockConfig, epoch: 1, incarnation: 2, revision: 3};
@@ -70,6 +73,12 @@ test('both map entry points use explicit private destination consent, exact loca
     return {remove: jest.fn()} as ReturnType<typeof AppState.addEventListener>;
   });
   const onPositions = jest.fn();
+  let saved: DevicePreferences = {...DEFAULT_DEVICE_PREFERENCES, travelGroup: travelGroupBinding(mockConfig, mockPreferences),
+    localVehicle: {name: 'Driver', vehicle: '4WD', callsign: 'CarA', trackingColor: 'blue'}};
+  const preferenceSpies = [jest.spyOn(devicePreferences, 'initialize').mockResolvedValue(undefined),
+    jest.spyOn(devicePreferences, 'isSupported').mockReturnValue(true), jest.spyOn(devicePreferences, 'getError').mockReturnValue(null),
+    jest.spyOn(devicePreferences, 'getSnapshot').mockImplementation(() => saved),
+    jest.spyOn(devicePreferences, 'update').mockImplementation(async patch => {saved = {...saved, ...patch};})];
   let renderer!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {renderer = TestRenderer.create(<ConnectedChannelFieldLocation onPositions={onPositions} />);});
@@ -77,7 +86,8 @@ test('both map entry points use explicit private destination consent, exact loca
     expect(control(renderer, 'Start unverified tracking').props.disabled).toBe(true);
     expect(mockConnections.size).toBe(0);
     expect(mockSend).not.toHaveBeenCalled();
-    await press('Field test · Ch 4');
+    expect(control(renderer, 'Tracking vehicle name', 'onChangeText').props.value).toBe('CarA');
+    await press('Selected travel group: Field test · Ch 4');
     await act(async () => {control(renderer, 'Tracking vehicle name', 'onChangeText').props.onChangeText('CarA');});
     expect(control(renderer, 'Start unverified tracking').props.disabled).toBe(true);
     await press('Consent to private-channel position sharing');
@@ -87,6 +97,8 @@ test('both map entry points use explicit private destination consent, exact loca
     expect(mockConnections.size).toBe(1);
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(mockSend.mock.calls[0][0]).toEqual(mockScope);
+    expect(saved.localVehicle).toEqual({name: 'Driver', vehicle: '4WD', callsign: 'CarA', trackingColor: 'blue'});
+    expect(saved.convoy).toBeUndefined();
     expect(mockSend.mock.calls[0][1]).toMatch(/^BMFL2\|/);
     const now = Date.now();
     const text = encodeUnverifiedChannelPosition({session: 'ab'.repeat(12), sequence: 1, issuedAtMs: now,
@@ -119,6 +131,7 @@ test('both map entry points use explicit private destination consent, exact loca
     expect(mockSend).toHaveBeenCalledTimes(sends);
   } finally {
     if (renderer) await act(async () => {renderer.unmount();});
+    preferenceSpies.forEach(spy => spy.mockRestore());
     catalogue.mockRestore(); stateSubscription.mockRestore();
     AppState.currentState = original; jest.useRealTimers();
   }

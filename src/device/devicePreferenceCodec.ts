@@ -1,4 +1,5 @@
 import {RadioProfileWithTx, validateProposedProfile} from './regionProfiles';
+import type {FieldVehicleColor} from '../convoy/fieldLocation/channelFieldWire';
 
 export type PreviousVerifiedProfile = {
   nodeIdentityRef: string;
@@ -13,7 +14,7 @@ export const DEFAULT_CONVOY_PREFERENCES: ConvoyPreferences = {microphone: null, 
 
 /** Same exact non-secret configuration binding; independent of microphone choice. */
 export type TravelGroupBinding = ConvoyMicrophoneBinding;
-export type LocalVehicleProfile = {name: string; vehicle: string; callsign: string};
+export type LocalVehicleProfile = {name: string; vehicle: string; callsign: string; trackingColor?: FieldVehicleColor};
 export const DEFAULT_LOCAL_VEHICLE: LocalVehicleProfile = {name: '', vehicle: '', callsign: ''};
 
 export function decodeTravelGroupBinding(value: unknown): TravelGroupBinding | null {
@@ -30,7 +31,9 @@ export function decodeLocalVehicleProfile(value: unknown): LocalVehicleProfile {
   const v = value && typeof value === 'object' ? value as Partial<LocalVehicleProfile> : {};
   const clean = (input: unknown): string => typeof input === 'string' &&
     input.length <= 80 && !/[\x00-\x1f\x7f]/.test(input) ? input.trim() : '';
-  return {name: clean(v.name), vehicle: clean(v.vehicle), callsign: clean(v.callsign)};
+  const trackingColor = v.trackingColor;
+  return {name: clean(v.name), vehicle: clean(v.vehicle), callsign: clean(v.callsign),
+    ...(trackingColor && (['lime', 'blue', 'orange', 'purple', 'teal', 'grey'] as const).includes(trackingColor) ? {trackingColor} : {})};
 }
 
 export function decodeConvoyPreferences(value: unknown): ConvoyPreferences {

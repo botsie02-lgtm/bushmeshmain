@@ -1,5 +1,6 @@
 import {equalScope, type RadioConversationScope} from '../screens/radioMessenger/messengerModel';
 import type {BushMeshChannelMessage} from '../state/BushMeshContext';
+import {decodeUnverifiedChannelPosition} from './fieldLocation/channelFieldWire';
 
 export const DEFAULT_OVERLAY_DURATION_MS = 8000;
 export const OVERLAY_DURATIONS_MS = [4000, 8000, 15000] as const;
@@ -34,7 +35,7 @@ export class OperationalMessageWindow {
           !equalScope(this.scope, message.conversation) || message.channelIndex !== this.scope.channelIndex ||
           message.channelName !== this.scope.channelName || message.observation?.retentionReason ||
           !Number.isFinite(received) || received <= this.since || received > now ||
-          now - received > 15000 || !message.text.trim()) continue;
+          now - received > 15000 || !message.text.trim() || decodeUnverifiedChannelPosition(message.text)) continue;
       const timestamp = message.observation?.timestamp;
       const contentKey = Number.isFinite(timestamp) ? JSON.stringify([timestamp, message.text]) : null;
       if (this.seen.has(message.id) || (contentKey !== null && this.seen.has(contentKey))) continue;

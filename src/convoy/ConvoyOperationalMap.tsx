@@ -179,7 +179,8 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
   const [audioDetail, setAudioDetail] = useState('');
   const dictationActive = useRef(dictation.active);
   dictationActive.current = dictation.active;
-  const tracking = useOperationalFieldTracking(management, !dictation.active && !quickBusy && !management.busy && !management.radioBusy);
+  const tracking = useOperationalFieldTracking(management, !dictation.active && !quickBusy && !management.busy && !management.radioBusy,
+    () => !dictationActive.current && !microphoneIntent.current && !quickRef.current && !quickConfirmation.current);
   const requestQuickMessage = (item: typeof INFORMATIONAL_QUICK_MESSAGES[number]) => {
     const captured = destination;
     if (!captured?.autoSubmit || !captured.isCurrent() || quickRef.current || quickConfirmation.current || dictationActive.current || microphoneIntent.current) return;
