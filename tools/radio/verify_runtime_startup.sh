@@ -301,7 +301,17 @@ if [ "${BUSHMESH_REQUIRE_ADVANCED_NAV:-0}" = 1 ]; then
   # Exactly one fresh, complete tagged record, with positive byte counts and
   # PSS, and nonnegative elapsed milliseconds. Missing/truncated/duplicate
   # evidence must fail, even if the instrumentation runner returned success.
-  trip_pattern='[[:space:]]I BushMeshHistoryScale: CONVOY_TRIP_NATIVE_SCALE points=6000 bytes=[1-9][0-9]* envelopeBytes=[1-9][0-9]* writeMs=[0-9]+ readMs=[0-9]+ pssKb=[1-9][0-9]*[[:space:]]*
+  trip_pattern='[[:space:]]I BushMeshHistoryScale: CONVOY_TRIP_NATIVE_SCALE points=6000 bytes=[1-9][0-9]* envelopeBytes=[1-9][0-9]* writeMs=[0-9]+ readMs=[0-9]+ pssKb=[1-9][0-9]*[[:space:]]*$'
+  trip_count="$(grep -Ec "$trip_pattern" "$history_evidence" || true)"
+  if [ "$trip_count" != 1 ]; then trip_result=1; fi
+  if [ "$trip_result" -eq 0 ]; then
+    record_stage convoy-trip-native-scale passed
+  else
+    printf 'Trip benchmark evidence invalid: matching records=%s; source=%s; native test result=%s\n' "$trip_count" "$history_evidence" "$history_test_result" >&2
+    record_stage convoy-trip-native-scale failed
+  fi
+  independent_test ConvoyGpxImportTest || overall=1
+fi
 revoked=0
 for permission in BLUETOOTH_CONNECT ACCESS_FINE_LOCATION RECORD_AUDIO; do
   adb shell pm revoke "$pkg" "android.permission.$permission" || revoked=1
