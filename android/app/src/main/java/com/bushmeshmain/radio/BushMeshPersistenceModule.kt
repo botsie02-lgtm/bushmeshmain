@@ -119,7 +119,7 @@ class BushMeshPersistenceModule(
   @ReactMethod
   @Synchronized
   fun saveConvoyWaypoints(serialized: String, promise: Promise) {
-    if (serialized.length > 32768) {
+    if (serialized.length > 131072) {
       promise.reject("BUSHMESH_WAYPOINTS_CAPACITY", "Waypoint storage limit reached.")
       return
     }
