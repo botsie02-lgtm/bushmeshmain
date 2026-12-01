@@ -267,16 +267,86 @@ fi
 # These fixtures have no granted microphone/location prerequisite.
 independent_test ProtectedChannelKeyWindowTest || overall=1
 independent_test ProtectedInvitationWindowTest || overall=1
-independent_test HistoryNativeStorageTest || overall=1
-if [ "${BUSHMESH_REQUIRE_ADVANCED_NAV:-0}" = 1 ]; then
-  independent_test ConvoyGpxImportTest || overall=1
-  grep -Fq 'CONVOY_TRIP_NATIVE_SCALE points=6000' "$out/smoke-HistoryNativeStorageTest.txt" || overall=1
-fi
+# Scope benchmark evidence to this independent native test execution.
+# Earlier stages have already retained their own diagnostic snapshots.
+# Clear the main buffer before the test; capture its tagged logcat output
+# immediately afterwards, before the GPX test or any other process restart.
 history_result=0
-adb logcat -d -s BushMeshHistoryScale:I | tee "$out/smoke-native-history-scale.txt" || history_result=1
-for count in 1000 10000; do grep -Fq "RADIO_HISTORY_NATIVE_SCALE count=$count status=committed " "$out/smoke-native-history-scale.txt" || history_result=1; done
-grep -Fq "RADIO_HISTORY_NATIVE_SCALE count=50000 status=capacity_rejected " "$out/smoke-native-history-scale.txt" || history_result=1
+history_test_result=0
+history_evidence="$out/smoke-native-history-scale.txt"
+: > "$history_evidence"
+if adb logcat -b main -c; then
+  record_stage history-scale-evidence-reset passed
+else
+  record_stage history-scale-evidence-reset failed
+  history_result=1
+fi
+independent_test HistoryNativeStorageTest || history_test_result=1
+if adb logcat -b main -d -v threadtime -s BushMeshHistoryScale:I '*:S' | tee "$history_evidence"; then
+  record_stage history-scale-evidence-capture passed
+else
+  record_stage history-scale-evidence-capture failed
+  history_result=1
+fi
+if [ "$history_test_result" -ne 0 ]; then history_result=1; fi
+# Preserve the original history scale requirements.
+for count in 1000 10000; do grep -Fq "RADIO_HISTORY_NATIVE_SCALE count=$count status=committed " "$history_evidence" || history_result=1; done
+grep -Fq "RADIO_HISTORY_NATIVE_SCALE count=50000 status=capacity_rejected " "$history_evidence" || history_result=1
 if [ "$history_result" -eq 0 ]; then record_stage history-scale passed; else record_stage history-scale failed; fi
+if [ "${BUSHMESH_REQUIRE_ADVANCED_NAV:-0}" = 1 ]; then
+  trip_result="$history_result"
+  # The instrumentation runner must have passed the actual benchmark test.
+  # Its measured report is emitted to logcat, not instrumentation stdout.
+  grep -Fq 'test=independentTripArchiveNativeCapacityAndReadback' "$out/smoke-HistoryNativeStorageTest.txt" || trip_result=1
+  # Exactly one fresh, complete tagged record, with positive byte counts and
+  # PSS, and nonnegative elapsed milliseconds. Missing/truncated/duplicate
+  # evidence must fail, even if the instrumentation runner returned success.
+  trip_pattern='[[:space:]]I BushMeshHistoryScale: CONVOY_TRIP_NATIVE_SCALE points=6000 bytes=[1-9][0-9]* envelopeBytes=[1-9][0-9]* writeMs=[0-9]+ readMs=[0-9]+ pssKb=[1-9][0-9]*[[:space:]]*
+revoked=0
+for permission in BLUETOOTH_CONNECT ACCESS_FINE_LOCATION RECORD_AUDIO; do
+  adb shell pm revoke "$pkg" "android.permission.$permission" || revoked=1
+done
+if [ "$revoked" -eq 0 ]; then
+  record_stage revoked-setup passed
+  launch_result=0
+  adb shell am force-stop "$pkg" || launch_result=1
+  adb logcat -d -b crash > "$out/smoke-before-revocation-crash.txt" || launch_result=1
+  adb logcat -c || launch_result=1
+  adb shell am start -W -n "$pkg/com.bushmeshmain.MainActivity" | tee "$out/smoke-revoked-launch.txt" || launch_result=1
+  grep -q 'Status: ok' "$out/smoke-revoked-launch.txt" || launch_result=1
+  sleep 5
+  pid="$(adb shell pidof "$pkg" | tr -d '\r')" || launch_result=1
+  test -n "$pid" || launch_result=1
+  sleep 25
+  test "$(adb shell pidof "$pkg" | tr -d '\r')" = "$pid" || launch_result=1
+  adb logcat -d -b crash > "$out/smoke-revoked-crash.txt" || launch_result=1
+  if grep -Fq "$pkg" "$out/smoke-revoked-crash.txt"; then launch_result=1; fi
+  if [ "$launch_result" -eq 0 ]; then record_stage revoked-launch passed; else record_stage revoked-launch failed; fi
+  independent_test RuntimeLifecycleDeniedTest "-revoked" || overall=1
+  voice_denied "-revoked"
+else
+  record_stage revoked-setup failed
+  record_stage revoked-launch blocked
+  record_stage RuntimeLifecycleDeniedTest-revoked blocked
+  record_stage VoicePermissionDeniedTest-revoked blocked
+fi
+fi
+if [ "$overall" -ne 0 ]; then
+  printf 'Mandatory qualification failed; see per-stage evidence.\n' | tee "$out/smoke-result.txt"
+  exit 1
+fi
+printf 'All mandatory %s qualification stages passed.\n' "$mode" | tee "$out/smoke-result.txt"
+
+  trip_count="$(grep -Ec "$trip_pattern" "$history_evidence" || true)"
+  if [ "$trip_count" != 1 ]; then trip_result=1; fi
+  if [ "$trip_result" -eq 0 ]; then
+    record_stage convoy-trip-native-scale passed
+  else
+    printf 'Trip benchmark evidence invalid: matching records=%s; source=%s; native test result=%s\n' "$trip_count" "$history_evidence" "$history_test_result" >&2
+    record_stage convoy-trip-native-scale failed
+  fi
+  independent_test ConvoyGpxImportTest || overall=1
+fi
 revoked=0
 for permission in BLUETOOTH_CONNECT ACCESS_FINE_LOCATION RECORD_AUDIO; do
   adb shell pm revoke "$pkg" "android.permission.$permission" || revoked=1
