@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   terrain:
     runs-on: ubuntu-24.04
@@ -24,12 +25,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y osmium-tool gdal-bin fonts-dejavu-core
           python -m pip install --only-binary=:all: 'numpy<3' 'Pillow==11.3.0' 'shapely==2.1.1' 'pyshp==2.3.1' 'osmium==4.0.2' 'rasterio==1.4.3'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
       - name: Acquire reviewed raw sources, not rendered tiles
         run: |
           set -euo pipefail
           mkdir -p terrain-output source
-          bash tools/maps/build_australian_offline_maps.sh source terrain-output sources
-          osmium extract --strategy complete_ways --bbox 146.02,-37.58,147.68,-36.62 -o source/high-country.osm.pbf source/victoria.osm.pbf
+          echo 'b271c01b7197858d908058b749a62f43bb9d0a0c663186707d0dc24a2ced76a3  accepted-source/high-country.osm.pbf' | sha256sum -c
+          cp accepted-source/high-country.osm.pbf source/
+          cp accepted-source/OSM-SOURCE.txt terrain-output/
+          printf 'Accepted raw clip run 46351522554; source clip SHA-256 b271c01b7197858d908058b749a62f43bb9d0a0c663186707d0dc24a2ced76a3\n' > terrain-output/SOURCE-PROVENANCE.txt
+          bash tools/maps/build_australian_offline_maps.sh source terrain-output natural-earth
           URL=https://dea-public-data.s3-ap-southeast-2.amazonaws.com/projects/elevation/ga_srtm_dem1sv1_0/dems1sv1_0.tif
           curl -fLSsI --retry 3 --max-time 120 "$URL" > terrain-output/DEM-SOURCE-HEADERS.txt
           gdal_translate -projwin 145.85 -36.45 147.85 -37.75 -projwin_srs EPSG:4326 -of GTiff "/vsicurl/$URL" source/dem-clip.tif
