@@ -402,10 +402,14 @@ export class NativeMeshCoreSession {
     );
   }
 
+  isCommandQueueIdle(): boolean {return this.commandQueue.isIdle();}
+
   async sendChannelMessage(
     channelIndex: number,
     message: string,
+    routineGuard?: () => boolean,
   ): Promise<NativeMeshCoreResponse> {
+    if (routineGuard && (!this.commandQueue.isIdle() || !routineGuard())) throw new Error('Routine position deferred.');
     this.validateKnownChannelIndex(channelIndex);
     const cleanMessage = message.trim();
     if (!cleanMessage) throw new Error('Message is empty.');
@@ -428,6 +432,7 @@ export class NativeMeshCoreSession {
         // PACKET_MSG_SENT (0x06) response for direct/contact messages.
         [0x00],
       ),
+      routineGuard,
     );
   }
 
@@ -527,12 +532,13 @@ export class NativeMeshCoreSession {
     return contacts;
   }
 
-  private enqueueCommand<T>(label: string, task: () => Promise<T>): Promise<T> {
+  private enqueueCommand<T>(label: string, task: () => Promise<T>, routineGuard?: () => boolean): Promise<T> {
     if (!this.started && label !== 'CMD_APP_START') {
       return Promise.reject(new Error('Native MeshCore session is not started.'));
     }
     return this.commandQueue.enqueue(label, async () => {
       await this.transport.ensureReady();
+      if (routineGuard && (this.commandQueue.hasWaitingWork() || !routineGuard())) throw new Error('Routine position deferred.');
       if (label.startsWith('CMD_SEND_CHANNEL_MESSAGE_')) {
         nativeOutboundDiagnostics.record('transport-ready', 'channel-text', {
           channelSlot: Number(label.slice('CMD_SEND_CHANNEL_MESSAGE_'.length)),
