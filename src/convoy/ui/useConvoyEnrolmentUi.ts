@@ -117,24 +117,21 @@ export function useConvoyEnrolmentUi({
       const administration = await service.listAdministration();
       let verifiedSelection: EnrolmentUiInput['verifiedSelection'] = null;
       let roster: VerifiedRosterView | null = null;
-      if (selectionId !== null) {
-        const current = checkedMembership(
-          await service.resolveAuthorized(selectionId, identity.deviceId),
-          selectionId,
-          identity.deviceId,
-        );
-        if (current && current.membershipRecordRef === selectionRecord) {
-          const observation = await observeOperationalRoster(service, identityProvider, current);
-          if (observation && observation.localFingerprint === identity.fingerprint &&
-            observation.localKeyEpoch === identity.keyEpoch) {
-            verifiedSelection = observation.membership;
-            roster = {
-              convoyId: selectionId,
-              localIdentityRef: identity.deviceId,
-              membershipRecordRef: observation.membership.membershipRecordRef,
-              members: observation.members,
-            };
-          }
+      if (selectionId !== null && selectionRecord !== null) {
+        const observation = await observeOperationalRoster(service, identityProvider, {
+          convoyId: selectionId,
+          localIdentityRef: identity.deviceId,
+          membershipRecordRef: selectionRecord,
+        });
+        if (observation && observation.localFingerprint === identity.fingerprint &&
+          observation.localKeyEpoch === identity.keyEpoch) {
+          verifiedSelection = observation.membership;
+          roster = {
+            convoyId: selectionId,
+            localIdentityRef: identity.deviceId,
+            membershipRecordRef: observation.membership.membershipRecordRef,
+            members: observation.members,
+          };
         }
       }
       if (token === generation.current) {
