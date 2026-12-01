@@ -1,9 +1,9 @@
 import React, {useEffect, useState, useSyncExternalStore} from 'react';
-import {StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {NativeModules, StyleSheet, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import type {ConvoyMapFix, ConvoyMapOverlay} from '../../maps/convoyMapModel';
 import type {MapCoordinate} from '../../maps/offlineMapPacks';
 import {colors} from '../../theme/colors';
-import {addWaypoint, directTo, freshGuidanceFix, removeWaypoint, renameWaypoint} from './waypoints';
+import {addWaypoint, directTo, freshGuidanceFix, mergeGpxImport, removeWaypoint, renameWaypoint} from './waypoints';
 import {waypointStore, type WaypointSnapshot} from './waypointStore';
 
 function Button({label, disabled, onPress}: {label: string; disabled: boolean; onPress: () => void}) {
@@ -16,7 +16,24 @@ function Button({label, disabled, onPress}: {label: string; disabled: boolean; o
 function WaypointPanel({snapshot, summary}: {snapshot: WaypointSnapshot; summary: string}) {
   const [editing, setEditing] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const disabled = !snapshot.ready || snapshot.busy;
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState('');
+  const picker = NativeModules.BushMeshGpxImport as {pickGpx?: () => Promise<string | null>} | undefined;
+  const disabled = !snapshot.ready || snapshot.busy || importing;
+  const importFile = async () => {
+    if (disabled || !picker?.pickGpx) return;
+    setImporting(true);
+    setImportMessage('');
+    try {
+      const raw = await picker.pickGpx();
+      if (raw !== null) {
+        const saved = await waypointStore.change(s => mergeGpxImport(s, raw));
+        setImportMessage(saved ? 'GPX references saved locally. Not road guidance.' : 'Import not committed. Check storage or capacity.');
+      }
+    } catch (error) {
+      setImportMessage(error instanceof Error ? error.message : 'GPX import failed.');
+    } finally {setImporting(false);}
+  };
   return <View style={styles.panel}>
     <Text style={styles.label}>Saved waypoints</Text>
     <Text style={styles.detail}>Pan the map to a location, then open Map options and save the map centre. No GPS or internet is needed to browse.</Text>
@@ -24,6 +41,18 @@ function WaypointPanel({snapshot, summary}: {snapshot: WaypointSnapshot; summary
     {!!snapshot.error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{snapshot.error}</Text>}
     {snapshot.busy && <Text style={styles.detail}>Saving locally…</Text>}
     {!!summary && <Text style={styles.label}>{summary}</Text>}
+    <Button label="Import GPX waypoints and routes" disabled={disabled || !picker?.pickGpx} onPress={() => {importFile().catch(() => undefined);}} />
+    {!!importMessage && <Text accessibilityLiveRegion="polite" style={styles.detail}>{importMessage}</Text>}
+    <Text style={styles.detail}>Imported GPX routes are reference lines only. They are not verified road routes.</Text>
+    {(snapshot.state.routes ?? []).map(r => <View key={r.id} style={styles.item}>
+      <Text style={styles.label}>{r.name} · {r.points.length} reference points</Text>
+      <Button label={(snapshot.state.selectedRouteId === r.id ? 'Hide ' : 'Show ') + r.name} disabled={disabled} onPress={() => {
+        waypointStore.change(s => ({...s, selectedRouteId: s.selectedRouteId === r.id ? null : r.id})).catch(() => undefined);
+      }} />
+      <Button label={'Remove route ' + r.name} disabled={disabled} onPress={() => {
+        waypointStore.change(s => ({...s, routes: s.routes?.filter(x => x.id !== r.id), selectedRouteId: s.selectedRouteId === r.id ? null : s.selectedRouteId})).catch(() => undefined);
+      }} />
+    </View>)}
     {snapshot.state.destinationId !== null && <Button label="Stop direct-to guidance" disabled={disabled}
       onPress={() => {waypointStore.change(s => ({...s, destinationId: null})).catch(() => undefined);}} />}
     {snapshot.state.waypoints.map(p => <View key={p.id} style={styles.item}>
@@ -67,7 +96,9 @@ export function useConvoyWaypoints(fix: ConvoyMapFix | null, nowMs?: number) {
   const overlays: ConvoyMapOverlay[] = snapshot.ready ? snapshot.state.waypoints.map(p => ({
     id: 'local-nav:' + p.id, kind: 'waypoint', label: p.name, points: [{latitude: p.latitude, longitude: p.longitude}],
   })) : [];
-  return {overlays, summary, canSave: snapshot.ready && !snapshot.busy,
+  const route = snapshot.ready ? snapshot.state.routes?.find(r => r.id === snapshot.state.selectedRouteId) : undefined;
+  if (route) overlays.push({id: 'imported:' + route.id, kind: 'imported-route', label: 'Imported reference: ' + route.name, points: route.points});
+  return {overlays, summary: [summary, route ? 'Imported reference only: ' + route.name : ''].filter(Boolean).join(' · '), canSave: snapshot.ready && !snapshot.busy,
     save: (coordinate: MapCoordinate) => waypointStore.change(s => addWaypoint(s, coordinate)),
     panel: <WaypointPanel snapshot={snapshot} summary={summary} />};
 }
