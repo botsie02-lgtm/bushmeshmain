@@ -1325,7 +1325,15 @@ export class AppRadioConnectionService {
       !this.snapshot.isWriting && !this.chatOperationActive &&
       session === (this.snapshot.connectionOwner === 'android-native' ? this.nativeSession : this.meshCoreClient);
     if (!session || !current() || !session.isCommandQueueIdle()) throw new Error('Routine position deferred.');
-    await this.requireFieldCredential(session, scope.config);
+    try {await this.requireFieldCredential(session, scope.config);}
+    catch (error) {
+      if (this.isFieldLocationScopeCurrent(scope)) {
+        this.inboundBoundary.clear();
+        this.chatSessionEpoch += 1;
+        this.patch({});
+      }
+      throw error;
+    }
     if (!current() || !session.isCommandQueueIdle()) throw new Error('Routine position deferred.');
     await session.sendChannelMessage(scope.config.slot, text, current);
   }
