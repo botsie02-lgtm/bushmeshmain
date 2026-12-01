@@ -3,7 +3,10 @@ import type {ConvoyMapFix} from '../../maps/convoyMapModel';
 
 export const MAX_WAYPOINTS = 50;
 export type NavigationWaypoint = MapCoordinate & {id: string; name: string};
-export type WaypointState = {waypoints: NavigationWaypoint[]; destinationId: string | null};
+export type ImportedRoute = {id: string; name: string; points: MapCoordinate[]};
+export type WaypointState = {waypoints: NavigationWaypoint[]; destinationId: string | null; routes?: ImportedRoute[]; selectedRouteId?: string | null};
+const safeName = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 80 &&
+  !Array.from(v).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
 
 export function validNavigationCoordinate(value: unknown): value is MapCoordinate {
   if (!value || typeof value !== 'object') return false;
@@ -29,7 +32,22 @@ export function decodeWaypoints(value: unknown): WaypointState {
   if (v.destinationId !== null && (typeof v.destinationId !== 'string' || !ids.has(v.destinationId))) {
     throw new Error('Invalid saved destination.');
   }
-  return {waypoints, destinationId: v.destinationId};
+  const routeIds = new Set<string>();
+  let routePoints = 0;
+  if (v.routes !== undefined && (!Array.isArray(v.routes) || v.routes.length > 10)) throw new Error('Invalid imported route list.');
+  const routes = v.routes?.map(r => {
+    if (!r || typeof r.id !== 'string' || !/^route-[0-9]+$/.test(r.id) || routeIds.has(r.id) ||
+        !safeName(r.name) || !Array.isArray(r.points) || r.points.length < 2 || !r.points.every(validNavigationCoordinate)) {
+      throw new Error('Invalid imported route.');
+    }
+    routeIds.add(r.id);
+    routePoints += r.points.length;
+    if (routePoints > 500) throw new Error('Imported route point limit reached.');
+    return {id: r.id, name: r.name.trim(), points: r.points.map(p => ({latitude: p.latitude, longitude: p.longitude}))};
+  });
+  if (v.selectedRouteId != null && !routeIds.has(v.selectedRouteId)) throw new Error('Invalid selected route.');
+  return {waypoints, destinationId: v.destinationId,
+    ...(routes !== undefined ? {routes, selectedRouteId: v.selectedRouteId ?? null} : {})};
 }
 
 export function addWaypoint(state: WaypointState, coordinate: MapCoordinate): WaypointState {
@@ -46,8 +64,34 @@ export function renameWaypoint(state: WaypointState, id: string, name: string): 
 }
 
 export function removeWaypoint(state: WaypointState, id: string): WaypointState {
-  return decodeWaypoints({waypoints: state.waypoints.filter(p => p.id !== id),
+  return decodeWaypoints({...state, waypoints: state.waypoints.filter(p => p.id !== id),
     destinationId: state.destinationId === id ? null : state.destinationId});
+}
+
+/** Parse only the normalised, bounded output of the native document importer.
+ * Treat all coordinates as user-authored references, never a verified road graph. */
+export function mergeGpxImport(state: WaypointState, raw: string): WaypointState {
+  if (raw.length > 131072) throw new Error('GPX import capacity exceeded.');
+  const v = JSON.parse(raw) as {waypoints: Array<MapCoordinate & {name?: string}>; routes: Array<{name?: string; points: MapCoordinate[]}>};
+  if (!v || !Array.isArray(v.waypoints) || !Array.isArray(v.routes) || v.waypoints.length > 50 || v.routes.length > 10 ||
+      v.waypoints.length + v.routes.length === 0) throw new Error('No compatible GPX data.');
+  let next = decodeWaypoints(state);
+  for (const p of v.waypoints) {
+    if (!validNavigationCoordinate(p)) throw new Error('Invalid imported coordinate.');
+    next = addWaypoint(next, p);
+    if (p.name !== undefined) {
+      if (!safeName(p.name)) throw new Error('Invalid imported name.');
+      next = renameWaypoint(next, next.waypoints[next.waypoints.length - 1].id, p.name);
+    }
+  }
+  const routes = [...(next.routes ?? [])];
+  for (const r of v.routes) {
+    if (!r || (r.name !== undefined && !safeName(r.name))) throw new Error('Invalid route name.');
+    let n = 1;
+    while (routes.some(x => x.id === 'route-' + n)) n += 1;
+    routes.push({id: 'route-' + n, name: r.name ?? 'Imported route ' + n, points: r.points});
+  }
+  return decodeWaypoints({...next, routes, selectedRouteId: next.selectedRouteId ?? null});
 }
 
 const radians = Math.PI / 180;
