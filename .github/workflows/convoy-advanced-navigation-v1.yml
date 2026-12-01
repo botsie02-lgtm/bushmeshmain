@@ -89,6 +89,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Check native and UI qualification script shell syntax
+        run: bash -n tools/radio/verify_runtime_startup.sh
       - name: Full Jest regression suite
         run: npm test -- --runInBand
       - name: Full TypeScript check

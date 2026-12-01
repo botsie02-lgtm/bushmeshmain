@@ -8,7 +8,7 @@ Baseline `c02ef858bda03c03d168b54ea6b58d0c160b4662`, workflow [46554902062](http
 12-01 01:50:11.820  5213  5225 I BushMeshHistoryScale: CONVOY_TRIP_NATIVE_SCALE points=6000 bytes=873899 envelopeBytes=1165240 writeMs=257 readMs=246 pssKb=98481
 ```
 
-These are emulator measurements for synthetic native encrypted storage, not physical driving results. Repair commit `3b8388eb7f6969f08667200ed15782d3c2772aaf`: clear main log buffer before isolated HistoryNativeStorageTest, capture the tagged evidence immediately after the test and before GPX instrumentation, retain the original three history scale requirements, require successful native instrumentation with the named benchmark and exactly one complete numeric trip record. Report reset, capture and trip evidence separately; failures remain fatal. No fabricated markers or waived checks.
+These are emulator measurements for synthetic native encrypted storage, not physical driving results. Repair series through `47d19a695dd1c3bfe9cf24b45f0402213b9e7b2d` (the initial patch required literal shell-regex quoting and removal of a duplicated suffix): clear main log buffer before isolated HistoryNativeStorageTest, capture the tagged evidence immediately after the test and before GPX instrumentation, retain the original three history scale requirements, require successful native instrumentation with the named benchmark and exactly one complete numeric trip record. Report reset, capture and trip evidence separately; failures remain fatal. No fabricated markers or waived checks. Exit-time fallback diagnostics are written separately so they cannot overwrite the scoped capture. The qualification application job checks the complete shell script syntax before running regression tests.
 
 ## Accepted maps (unchanged)
 

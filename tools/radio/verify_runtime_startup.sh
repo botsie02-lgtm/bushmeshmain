@@ -8,7 +8,7 @@ case "$mode" in all|ui|native) ;; *) echo "Unknown qualification mode: $mode" >&
 pkg=com.bushmeshmain.radioredesign
 runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 mkdir -p "$out"
-trap 'adb pull "/sdcard/Android/data/$pkg/files/builtin-map-settings-failure.png" "$out/builtin-map-settings-failure.png" >/dev/null 2>&1 || true; adb logcat -d -b crash > "$out/smoke-crash-log.txt" || true; adb logcat -d -t 2000 > "$out/smoke-logcat.txt" || true; if [ ! -s "$out/smoke-native-history-scale.txt" ]; then adb logcat -d -s BushMeshHistoryScale:I | tee "$out/smoke-native-history-scale.txt" || true; fi' EXIT
+trap 'adb pull "/sdcard/Android/data/$pkg/files/builtin-map-settings-failure.png" "$out/builtin-map-settings-failure.png" >/dev/null 2>&1 || true; adb logcat -d -b crash > "$out/smoke-crash-log.txt" || true; adb logcat -d -t 2000 > "$out/smoke-logcat.txt" || true; if [ ! -s "$out/smoke-native-history-scale.txt" ]; then adb logcat -d -s BushMeshHistoryScale:I | tee "$out/smoke-native-history-scale-exit-diagnostics.txt" || true; fi' EXIT
 adb shell getprop ro.build.version.sdk | tr -d '\r' | tee "$out/smoke-api.txt"
 grep -qx 36 "$out/smoke-api.txt"
 # This script may reset contaminated synthetic fixtures. Refuse physical devices.
