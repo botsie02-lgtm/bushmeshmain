@@ -808,15 +808,15 @@ export function ConvoyMap({
               <Text style={styles.floatingIcon}>{optionsOpen ? '×' : '☷'}</Text>
             </TouchableOpacity>
             <TouchableOpacity testID="convoy-control-microphone" accessibilityRole="button"
-              accessibilityLabel={microphone ? 'Convoy microphone' : 'Open Radio for dictation'}
-              accessibilityHint={microphone ? (microphone.active ? 'Tap again to finish listening early.' : 'Tap to dictate and automatically submit final recognised speech to the selected Radio conversation.') : 'Opens the existing Radio messenger. Does not start recording.'}
+              accessibilityLabel={microphone || operationalControls.integratedMicrophone ? 'Convoy microphone' : 'Open Radio for dictation'}
+              accessibilityHint={microphone ? (microphone.active ? 'Tap again to finish listening early.' : 'Tap to dictate and automatically submit final recognised speech to the selected Radio conversation.') : operationalControls.integratedMicrophone ? 'Microphone unavailable.' : 'Opens the existing Radio messenger. Does not start recording.'}
               accessibilityState={microphone ? {selected: microphone.phase === 'listening', disabled: microphone.phase === 'submitting'} : undefined}
-              disabled={microphone?.phase === 'submitting'}
+              disabled={microphone?.phase === 'submitting' || (!!operationalControls.integratedMicrophone && !microphone)}
               style={[styles.floatingMicButton, microphone?.phase === 'listening' && styles.micListening]}
               onPress={() => {
                 if (microphone?.needsDestination) changeSettings('radio');
                 else if (microphone) {setOptionsOpen(false); microphone.onPress();}
-                else operationalControls.onOpenRadio?.();
+                else if (!operationalControls.integratedMicrophone) operationalControls.onOpenRadio?.();
               }}>
               <View pointerEvents="none" style={styles.micGlyph}>
                 <View style={styles.micCapsule} />
