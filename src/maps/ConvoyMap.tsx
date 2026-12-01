@@ -74,6 +74,7 @@ export type OperationalMapControls = {
   onManageMapPacks?: () => void;
   integratedMicrophone?: boolean;
   microphone?: ConvoyMapMicrophone;
+  incomingMessageOverlay?: React.ReactNode;
   settingsPanels?: Partial<Record<ConvoySettingsPage, React.ReactNode>>;
   onSettingsPageChange?: (page: ConvoySettingsPage | null) => void;
   settingsPage?: ConvoySettingsPage | null;
@@ -754,6 +755,9 @@ export function ConvoyMap({
               <Text style={styles.attribution}>{builtIn && readyPacks.length > 1 ? [...new Set(readyPacks.map(entry => entry.manifest.attribution).filter(Boolean))].join(' · ') : pack.manifest.attribution}</Text>
             </View>
           ) : null}
+          {!optionsOpen && !settingsPage && !microphone?.active && operationalControls.incomingMessageOverlay ? (
+            <View style={styles.incomingMessageOverlay} pointerEvents="box-none">{operationalControls.incomingMessageOverlay}</View>
+          ) : null}
           {optionsOpen && !settingsPage ? (
             <ScrollView testID="convoy-map-options" style={styles.operationalOptions}
               contentContainerStyle={styles.operationalOptionsContent}>
@@ -928,6 +932,7 @@ export function ConvoyMap({
 
 const styles = StyleSheet.create({
   operationalContainer: {flex: 1, backgroundColor: '#101D23', position: 'relative'},
+  incomingMessageOverlay: {position: 'absolute', top: 116, left: 8, right: 8, maxHeight: '36%'},
   topActions: {position: 'absolute', top: 8, right: 8, gap: 8},
   topAction: {width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', alignItems: 'center'},
   cameraNotice: {position: 'absolute', top: 42, left: 8, right: 66, padding: 6, backgroundColor: colors.surface, borderRadius: 6},
