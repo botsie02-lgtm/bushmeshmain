@@ -12,6 +12,7 @@ import {VoiceReadinessPanel} from '../speech/VoiceReadinessPanel';
 import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
 import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
 import {colors} from '../theme/colors';
+import {useConvoyWaypoints} from './navigation/ConvoyWaypointPanel';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
 
 let submissionSequence = 0;
@@ -27,6 +28,7 @@ function Choice({label, detail, selected, onPress, disabled = false}: {label: st
 /** Operational Convoy UI only. Uses the same radio catalogue, owning service,
  * encrypted journal and finite native dictation as Radio; no background listener. */
 export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapProps>}) {
+  const navigation = useConvoyWaypoints(map.props.selfFix, map.props.nowMs);
   const management = useChatManagement();
   const radio = useRadioConnection();
   const history = useBushMesh();
@@ -195,9 +197,15 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     }) : <Text style={styles.detail}>Verified catalogue not ready. Refresh after connecting.</Text>}
     <Choice label="Clear microphone destination" disabled={!loaded || saving || !binding} onPress={() => {persist({microphone: null}).catch(() => undefined);}} />
   </View>;
-  return React.cloneElement(map, {operationalControls: {
+  return React.cloneElement(map, {overlays: [...(map.props.overlays ?? []), ...navigation.overlays], operationalControls: {
     ...map.props.operationalControls!,
     microphone, settingsPage: page, onSettingsPageChange: changePage,
+    waypointSavingEnabled: navigation.canSave,
+    navigationSummary: navigation.summary,
+    onSaveWaypoint: coordinate => {
+      changePage('navigation');
+      navigation.save(coordinate).catch(() => undefined);
+    },
     preferredMapId: prefs.mapId, preferredOrientation: prefs.orientation,
     settingsSaving: saving,
     onMapPreference: id => {persist({mapId: id}).catch(() => undefined);},
@@ -205,6 +213,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     settingsPanels: {
       radio: radioPanel, speech: <VoiceReadinessPanel />, offline: <MapPackCatalogPanel />,
       gps: <DeviceGpsSettingsPanel />,
+      navigation: navigation.panel,
       convoy: <Text style={styles.detail}>Select an available operational convoy or use the existing management tools. Radio chat selection is independent of authenticated membership.</Text>,
       display: error ? <Text style={styles.detail}>{error}</Text> : null,
     },
