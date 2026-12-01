@@ -4,6 +4,7 @@ import {chatPreferenceStore} from '../../radio/chatManagement/chatPreferences';
 import type {ChannelFieldRadioPort} from './ChannelFieldLocationSession';
 import {createExistingMeshCoreChannelPort} from './existingPorts';
 import {matchesConfirmedFieldObservation, type FieldLocationScope} from './fieldLocationScope';
+import {decodeUnverifiedChannelPosition, CHANNEL_FIELD_MAX_FIX_AGE_MS, CHANNEL_FIELD_MAX_FUTURE_MS} from './channelFieldWire';
 
 /**
  * Adapter for an explicit foreground consent lifetime. No background service,
@@ -13,7 +14,7 @@ import {matchesConfirmedFieldObservation, type FieldLocationScope} from './field
  */
 export function createScopedFieldLocationPort(scope: FieldLocationScope,
   consentAtMs: number, consentCurrent: () => boolean,
-  ordinaryMessagingIdle: () => boolean): ChannelFieldRadioPort {
+  ordinaryMessagingIdle: () => boolean, gpsUsable: () => boolean = () => false): ChannelFieldRadioPort {
   const captured = {...scope, config: {...scope.config}};
   const base = createExistingMeshCoreChannelPort();
   const current = () => consentCurrent() && appRadioConnectionService.isFieldLocationScopeCurrent(captured);
@@ -35,16 +36,20 @@ export function createScopedFieldLocationPort(scope: FieldLocationScope,
       if (current() && matchesConfirmedFieldObservation(captured, envelope, consentAtMs)) listener(envelope);
     }),
     sendChannelMessage: async (index, text) => {
-      if (!privateSlot(index) || !idle() || appRadioConnectionService.getSnapshot().isWriting) {
+      const packet = decodeUnverifiedChannelPosition(text);
+      const fresh = () => !!packet && gpsUsable() &&
+        Date.now() - packet.issuedAtMs <= CHANNEL_FIELD_MAX_FIX_AGE_MS &&
+        packet.issuedAtMs - Date.now() <= CHANNEL_FIELD_MAX_FUTURE_MS;
+      if (!fresh() || !privateSlot(index) || !idle() || appRadioConnectionService.getSnapshot().isWriting) {
         throw new Error('Routine position deferred: radio or messaging busy.');
       }
       await requireCatalogue();
-      if (!privateSlot(index) || !idle() || appRadioConnectionService.getSnapshot().isWriting) {
+      if (!fresh() || !privateSlot(index) || !idle() || appRadioConnectionService.getSnapshot().isWriting) {
         throw new Error('Routine position deferred: radio or messaging busy.');
       }
       // Canonical radio command queue rejects routine work when busy, and
       // rechecks the guard after readiness before writing the RF command.
-      await appRadioConnectionService.sendRoutineFieldLocation(captured, text, () => current() && idle());
+      await appRadioConnectionService.sendRoutineFieldLocation(captured, text, () => current() && idle() && fresh());
     },
   };
 }
