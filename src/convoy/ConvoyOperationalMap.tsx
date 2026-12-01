@@ -12,6 +12,7 @@ import {VoiceReadinessPanel} from '../speech/VoiceReadinessPanel';
 import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
 import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
 import {colors} from '../theme/colors';
+import {useOperationalFieldTracking} from './fieldLocation/useOperationalFieldTracking';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
 
 let submissionSequence = 0;
@@ -140,6 +141,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
       }}};
   })() : undefined;
   const dictation = useDictation(destination, page === null, !loaded);
+  const tracking = useOperationalFieldTracking(management, !dictation.active && !management.busy && !radio.snapshot.isWriting);
   const cancelRef = useRef(dictation.cancel);
   cancelRef.current = dictation.cancel;
   const changePage = useCallback((next: ConvoySettingsPage | null) => {
@@ -195,16 +197,16 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     }) : <Text style={styles.detail}>Verified catalogue not ready. Refresh after connecting.</Text>}
     <Choice label="Clear microphone destination" disabled={!loaded || saving || !binding} onPress={() => {persist({microphone: null}).catch(() => undefined);}} />
   </View>;
-  return React.cloneElement(map, {operationalControls: {
+  return React.cloneElement(map, {liveFieldPositions: tracking.positions, operationalControls: {
     ...map.props.operationalControls!,
-    microphone, settingsPage: page, onSettingsPageChange: changePage,
+    microphone, trackingSharing: tracking.sharing, settingsPage: page, onSettingsPageChange: changePage,
     preferredMapId: prefs.mapId, preferredOrientation: prefs.orientation,
     settingsSaving: saving,
     onMapPreference: id => {persist({mapId: id}).catch(() => undefined);},
     onOrientationPreference: orientation => {persist({orientation}).catch(() => undefined);},
     settingsPanels: {
       radio: radioPanel, speech: <VoiceReadinessPanel />, offline: <MapPackCatalogPanel />,
-      gps: <DeviceGpsSettingsPanel />,
+      gps: <><DeviceGpsSettingsPanel />{tracking.panel}</>,
       convoy: <Text style={styles.detail}>Select an available operational convoy or use the existing management tools. Radio chat selection is independent of authenticated membership.</Text>,
       display: error ? <Text style={styles.detail}>{error}</Text> : null,
     },
