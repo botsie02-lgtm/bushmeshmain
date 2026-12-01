@@ -5,6 +5,8 @@ import type {LocationFixHandler} from '../src/location/LocationProvider';
 import {androidGpsLocationProvider} from '../src/location/AndroidGpsLocationProvider';
 import {requestAndroidPreciseLocationPermission} from '../src/location/locationPermissions';
 import {TripStore, tripStore} from '../src/convoy/navigation/tripStore';
+import {ChannelFieldLocationSession, type ChannelFieldRadioPort} from '../src/convoy/fieldLocation/ChannelFieldLocationSession';
+import {decodeUnverifiedChannelPosition} from '../src/convoy/fieldLocation/channelFieldWire';
 
 const mockQueue = jest.fn();
 const mockDrain = jest.fn(async () => undefined);
@@ -85,6 +87,75 @@ test('shared native GPS starts once, retains local fixes when a named trip stops
     expect(provider.start).toHaveBeenCalledTimes(1);
     expect(value.status).toBe('stopped');
   } finally {
+    if (renderer) await act(async () => {renderer.unmount();});
+    ingest.mockRestore();
+    provider.isSupported.mockReturnValue(false);
+    provider.start.mockReset();
+    permission.mockReset();
+  }
+});
+
+test('native GPS feeds the named trip and explicitly consented vehicle sharing concurrently, with independent stop controls', async () => {
+  let value!: ReturnType<typeof useLocationSession>;
+  let emit!: LocationFixHandler;
+  const providerStop = jest.fn();
+  const provider = jest.mocked(androidGpsLocationProvider);
+  const permission = jest.mocked(requestAndroidPreciseLocationPermission);
+  provider.isSupported.mockReturnValue(true);
+  provider.start.mockImplementation(handler => {emit = handler; return providerStop;});
+  permission.mockResolvedValue(true);
+  let now = Date.now();
+  let raw: string | null = null;
+  const store = new TripStore({loadConvoyTrips: async () => raw, saveConvoyTrips: async v => {raw = v; return true;}});
+  const ingest = jest.spyOn(tripStore, 'ingest').mockImplementation((fix, verified) => store.ingest(fix, verified, now));
+  const sendChannelMessage = jest.fn(async (_channel: number, _text: string) => undefined);
+  const port: ChannelFieldRadioPort = {
+    isConnected: () => true, isPrivateChannel: index => index === 4,
+    currentModem: () => ({spreadingFactor: 9, bandwidthKhz: 125, codingRate: 5}),
+    sendChannelMessage, randomBytes: async () => new Uint8Array(12).fill(42),
+    subscribeMessages: () => () => {}, subscribeConnection: () => () => {},
+  };
+  const sharing = new ChannelFieldLocationSession(port, () => ({
+    providerId: value.nativeSource ? 'android-gps' : 'none',
+    status: value.status, fix: value.latestFix,
+  }), () => now, {color: 'blue', cadenceSeconds: 60});
+  function Observer() {value = useLocationSession(); return null;}
+  let renderer!: TestRenderer.ReactTestRenderer;
+  try {
+    await store.initialize();
+    await act(async () => {renderer = TestRenderer.create(<LocationSessionProvider><Observer /></LocationSessionProvider>);});
+    await act(async () => {await value.startNativeGps();});
+    expect(provider.start).toHaveBeenCalledTimes(1);
+    expect(await store.start('High Country', now)).toBe(true);
+    await act(async () => {emit({latitude: -37, longitude: 146, timestampMs: now, accuracyMeters: 8, speedKmh: 30, nativeVerified: true});});
+    expect(store.getSnapshot().archive.trips[0].points).toHaveLength(1);
+    expect(await sharing.shareLatestFix()).toMatchObject({kind: 'suppressed', reason: 'disabled'});
+    expect(sendChannelMessage).not.toHaveBeenCalled();
+    expect(await sharing.start({channelIndex: 4, claimedLabel: 'CarA', privacyWarningAccepted: true})).toBe(true);
+    expect(await sharing.shareLatestFix()).toMatchObject({kind: 'submitted-to-meshcore'});
+    expect(decodeUnverifiedChannelPosition(sendChannelMessage.mock.calls[0][1])).toMatchObject({claimedLabel: 'CarA', latitude: -37});
+    now += 60_001;
+    await act(async () => {emit({latitude: -37.001, longitude: 146, timestampMs: now, accuracyMeters: 8, speedKmh: 30, nativeVerified: true});});
+    expect(store.getSnapshot().archive.trips[0].points).toHaveLength(2);
+    expect(await sharing.shareLatestFix()).toMatchObject({kind: 'submitted-to-meshcore'});
+    expect(await store.stop()).toBe(true);
+    expect(sharing.snapshot().sharingEnabled).toBe(true);
+    now += 60_001;
+    await act(async () => {emit({latitude: -37.002, longitude: 146, timestampMs: now, accuracyMeters: 8, speedKmh: 30, nativeVerified: true});});
+    expect(await sharing.shareLatestFix()).toMatchObject({kind: 'submitted-to-meshcore'});
+    expect(store.getSnapshot().archive.trips[0].points).toHaveLength(2);
+    expect(await store.start('Return', now)).toBe(true);
+    sharing.stop();
+    now += 60_001;
+    await act(async () => {emit({latitude: -37.003, longitude: 146, timestampMs: now, accuracyMeters: 8, speedKmh: 30, nativeVerified: true});});
+    expect(store.getSnapshot().archive.trips[1].points).toHaveLength(1);
+    expect(await sharing.shareLatestFix()).toMatchObject({kind: 'suppressed', reason: 'disabled'});
+    expect(sendChannelMessage).toHaveBeenCalledTimes(3);
+    expect(providerStop).not.toHaveBeenCalled();
+    expect(provider.start).toHaveBeenCalledTimes(1);
+    expect(await store.stop()).toBe(true);
+  } finally {
+    sharing.dispose();
     if (renderer) await act(async () => {renderer.unmount();});
     ingest.mockRestore();
     provider.isSupported.mockReturnValue(false);
