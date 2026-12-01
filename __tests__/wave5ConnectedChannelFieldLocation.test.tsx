@@ -4,32 +4,46 @@ import {AppState, type AppStateStatus} from 'react-native';
 import {ConnectedChannelFieldLocation} from '../src/convoy/fieldLocation/ConnectedChannelFieldLocation';
 import type {ChannelFieldRadioPort} from '../src/convoy/fieldLocation/ChannelFieldLocationSession';
 import {encodeUnverifiedChannelPosition} from '../src/convoy/fieldLocation/channelFieldWire';
+import {chatPreferenceStore, defaultChatPreferences} from '../src/radio/chatManagement/chatPreferences';
+import type {FieldLocationScope} from '../src/convoy/fieldLocation/fieldLocationScope';
+import type {MeshCoreInboundEnvelope} from '../src/meshcore/meshcoreInboundInbox';
 
-const mockChannel = {channelIndex: '4', channelName: 'Field test', secret: 'Configured (redacted)'};
-const mockSend = jest.fn(async (_index: number, _text: string) => {});
-let mockConnected = true;
+const mockConfig = {id: 'a'.repeat(64), radio: 'radio-A', slot: 4, name: 'Field test', privateChannel: true};
+const mockScope: FieldLocationScope = {config: mockConfig, epoch: 1, incarnation: 2, revision: 3};
+const mockPreferences = {[mockConfig.id]: {...defaultChatPreferences, configuration: mockConfig, incarnation: 2, retired: false}};
+const mockManagement = {radio: 'radio-A', sessionEpoch: 1, busy: false, radioBusy: false, ready: true,
+  chats: [mockConfig], preferences: mockPreferences, refresh: jest.fn(async () => undefined)};
 let mockAddress = 'radio-A';
 let mockFixTime = 1800000000000;
 const mockConnections = new Set<() => void>();
 const mockIncoming = new Set<Parameters<ChannelFieldRadioPort['subscribeMessages']>[0]>();
-jest.mock('../src/state/BushMeshContext', () => ({useBushMesh: () => ({activeChannel: mockChannel})}));
-jest.mock('../src/state/LocationSessionContext', () => ({useLocationSession: () => ({
-  status: 'tracking', providerLabel: 'Android GPS',
+const mockSend = jest.fn(async (_scope: FieldLocationScope, _text: string, guard: () => boolean) => {
+  if (!guard()) throw new Error('Scope invalid');
+});
+const mockVerify = jest.fn(async () => undefined);
+jest.mock('../src/radio/chatManagement/useChatManagement', () => ({useChatManagement: () => mockManagement}));
+jest.mock('../src/state/LocationSessionContext', () => ({useOptionalLocationSession: () => ({
+  nativeSource: true, status: 'tracking', providerLabel: 'Android GPS',
   latestFix: {latitude: -37.81, longitude: 144.95, timestampMs: mockFixTime, accuracyMeters: 8},
 })}));
 jest.mock('../src/radio/AppRadioConnectionService', () => ({appRadioConnectionService: {
-  getSnapshot: () => ({connectionOwner: 'android-native', connectedDeviceAddress: mockAddress, channels: [mockChannel]}),
+  getSnapshot: () => ({isWriting: false}),
+  verifyFieldLocationCredential: () => mockVerify(),
+  captureFieldLocationScope: () => mockScope,
+  isFieldLocationScopeCurrent: (scope: FieldLocationScope) => scope.config.radio === mockAddress,
+  sendRoutineFieldLocation: (scope: FieldLocationScope, text: string, guard: () => boolean) => mockSend(scope, text, guard),
+}}));
+jest.mock('../src/meshcore/meshcoreInboundInbox', () => ({meshCoreInboundInbox: {
+  pendingCount: () => 0,
+  subscribeConfirmed: (listener: Parameters<ChannelFieldRadioPort['subscribeMessages']>[0]) => {
+    mockIncoming.add(listener); return () => mockIncoming.delete(listener);
+  },
 }}));
 jest.mock('../src/convoy/fieldLocation/existingPorts', () => ({
   createExistingMeshCoreChannelPort: () => ({
-    isConnected: () => mockConnected,
-    isPrivateChannel: (index: number) => index === 4,
+    isConnected: () => true, isPrivateChannel: (index: number) => index === 4,
     currentModem: () => ({spreadingFactor: 9, bandwidthKhz: 125, codingRate: 5}),
-    sendChannelMessage: mockSend,
     randomBytes: async () => Uint8Array.from(Array(12).fill(17)),
-    subscribeMessages: (listener: Parameters<ChannelFieldRadioPort['subscribeMessages']>[0]) => {
-      mockIncoming.add(listener); return () => mockIncoming.delete(listener);
-    },
     subscribeConnection: (listener: () => void) => {
       mockConnections.add(listener); return () => mockConnections.delete(listener);
     },
@@ -39,17 +53,17 @@ jest.mock('../src/convoy/fieldLocation/existingPorts', () => ({
 }));
 
 function control(renderer: TestRenderer.ReactTestRenderer, label: string, prop = 'onPress') {
-  const node = renderer.root.findAllByProps({accessibilityLabel: label})
-    .find(n => typeof n.props[prop] === 'function');
+  const node = renderer.root.findAllByProps({accessibilityLabel: label}).find(n => typeof n.props[prop] === 'function');
   if (!node) throw new Error('Missing control ' + label);
   return node;
 }
 
-test('mounted field control needs explicit consent; projects only unverified positions; radio switch and background stop it', async () => {
+test('both map entry points use explicit private destination consent, exact local scope, and stop on radio change or background', async () => {
   jest.useFakeTimers();
   jest.setSystemTime(mockFixTime);
   const original = AppState.currentState;
   AppState.currentState = 'active';
+  const catalogue = jest.spyOn(chatPreferenceStore, 'load').mockResolvedValue(mockPreferences);
   let onAppState: ((state: AppStateStatus) => void) | undefined;
   const stateSubscription = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
     onAppState = listener;
@@ -59,60 +73,53 @@ test('mounted field control needs explicit consent; projects only unverified pos
   let renderer!: TestRenderer.ReactTestRenderer;
   try {
     await act(async () => {renderer = TestRenderer.create(<ConnectedChannelFieldLocation onPositions={onPositions} />);});
-    expect(control(renderer, 'Start unverified channel sharing').props.disabled).toBe(true);
+    const press = async (label: string) => {await act(async () => {control(renderer, label).props.onPress();});};
+    expect(control(renderer, 'Start unverified tracking').props.disabled).toBe(true);
     expect(mockConnections.size).toBe(0);
     expect(mockSend).not.toHaveBeenCalled();
-    await act(async () => {control(renderer, 'Unverified vehicle label', 'onChangeText').props.onChangeText('CarA');});
-    expect(control(renderer, 'Start unverified channel sharing').props.disabled).toBe(true);
-    await act(async () => {control(renderer, 'Accept unverified location sharing warning').props.onPress();});
-    expect(control(renderer, 'Start unverified channel sharing').props.disabled).toBe(false);
-    await act(async () => {control(renderer, 'Start unverified channel sharing').props.onPress();});
+    await press('Field test · Ch 4');
+    await act(async () => {control(renderer, 'Tracking vehicle name', 'onChangeText').props.onChangeText('CarA');});
+    expect(control(renderer, 'Start unverified tracking').props.disabled).toBe(true);
+    await press('Consent to private-channel position sharing');
+    expect(control(renderer, 'Start unverified tracking').props.disabled).toBe(false);
+    await press('Start unverified tracking');
+    expect(mockVerify).toHaveBeenCalledTimes(1);
     expect(mockConnections.size).toBe(1);
-    expect(mockSend).not.toHaveBeenCalled();
-    await act(async () => {jest.advanceTimersByTime(10000);});
     expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockSend.mock.calls[0][0]).toBe(4);
-    expect(mockSend.mock.calls[0][1]).toMatch(/^BMFL1\|/);
+    expect(mockSend.mock.calls[0][0]).toEqual(mockScope);
+    expect(mockSend.mock.calls[0][1]).toMatch(/^BMFL2\|/);
     const now = Date.now();
-    const text = encodeUnverifiedChannelPosition({
-      session: 'ab'.repeat(12), sequence: 1, issuedAtMs: now,
-      latitude: -37.82, longitude: 144.96, claimedLabel: 'CarB',
-    });
-    await act(async () => {
-      mockIncoming.forEach(listener => listener({
-        message: {packetType: 'channel', channelIndex: '4', text, timestamp: null, pathLength: null, textType: 0, snr: null},
-        receivedAtMs: now,
-      }));
-    });
-    expect(onPositions).toHaveBeenLastCalledWith([expect.objectContaining({
-      trust: 'unverified-channel', label: 'CHANNEL · CarB', simulated: false,
-    })]);
-    await act(async () => {
-      mockAddress = 'radio-B';
-      [...mockConnections].forEach(listener => listener());
-    });
+    const text = encodeUnverifiedChannelPosition({session: 'ab'.repeat(12), sequence: 1, issuedAtMs: now,
+      latitude: -37.82, longitude: 144.96, claimedLabel: 'CarB'});
+    const envelope: MeshCoreInboundEnvelope = {message: {packetType: 'channel', channelIndex: '4', text,
+      timestamp: null, pathLength: null, textType: 0, snr: null}, receivedAtMs: now,
+      observation: {version: 1, source: 'native-session', origin: 'queued-generation-unknown', radio: mockConfig.radio,
+        configurationId: mockConfig.id, configurationName: mockConfig.name, timestamp: null, snr: null, pathLength: null,
+        association: {version: 1, evidence: 'post-empty-local-observation', incarnation: 2}}};
+    await act(async () => {mockIncoming.forEach(listener => listener({...envelope, observation: undefined}));});
+    expect(onPositions).toHaveBeenLastCalledWith([]);
+    await act(async () => {mockIncoming.forEach(listener => listener(envelope));});
+    expect(onPositions).toHaveBeenLastCalledWith([expect.objectContaining({trust: 'unverified-channel', label: 'CHANNEL · CarB', simulated: false})]);
+    await act(async () => {mockAddress = 'radio-B'; [...mockConnections].forEach(listener => listener());});
     expect(mockConnections.size).toBe(0);
     expect(onPositions).toHaveBeenLastCalledWith([]);
-    expect(control(renderer, 'Start unverified channel sharing').props.disabled).toBe(true);
-    await act(async () => {jest.advanceTimersByTime(60000);});
+    expect(control(renderer, 'Start unverified tracking').props.disabled).toBe(true);
+    await act(async () => {jest.advanceTimersByTime(120001);});
     expect(mockSend).toHaveBeenCalledTimes(1);
-    mockFixTime = Date.now();
+    mockAddress = 'radio-A'; mockFixTime = Date.now();
     await act(async () => {renderer.update(<ConnectedChannelFieldLocation onPositions={onPositions} />);});
-    await act(async () => {control(renderer, 'Accept unverified location sharing warning').props.onPress();});
-    await act(async () => {control(renderer, 'Start unverified channel sharing').props.onPress();});
+    await press('Consent to private-channel position sharing');
+    await press('Start unverified tracking');
     expect(mockConnections.size).toBe(1);
-    await act(async () => {
-      AppState.currentState = 'background';
-      onAppState?.('background');
-    });
+    await act(async () => {AppState.currentState = 'background'; onAppState?.('background');});
     expect(mockConnections.size).toBe(0);
     expect(mockIncoming.size).toBe(0);
+    const sends = mockSend.mock.calls.length;
     await act(async () => {jest.advanceTimersByTime(60000);});
-    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend).toHaveBeenCalledTimes(sends);
   } finally {
     if (renderer) await act(async () => {renderer.unmount();});
-    stateSubscription.mockRestore();
-    AppState.currentState = original;
-    jest.useRealTimers();
+    catalogue.mockRestore(); stateSubscription.mockRestore();
+    AppState.currentState = original; jest.useRealTimers();
   }
 });
