@@ -832,7 +832,7 @@ export function ConvoyMap({
               {microphone ? <MapButton label="MANAGE OFFLINE MAP PACKS" onPress={() => changeSettings('offline')} /> :
                 operationalControls.onManageMapPacks ? <MapButton label="MANAGE OFFLINE MAP PACKS" onPress={operationalControls.onManageMapPacks} /> : null}
               <Text style={styles.summaryText}>
-                {activeConvoyId === null ? 'NO ACTIVE CONVOY · OWN POSITION ONLY' :
+                {activeConvoyId === null ? (liveFields.length ? 'NO AUTHENTICATED CONVOY · UNVERIFIED CHANNEL VEHICLES SHOWN SEPARATELY' : 'NO ACTIVE CONVOY · OWN POSITION ONLY') :
                   `${scene.memberCount} AUTHORISED MEMBERS · ${scene.missingMembers.length} WITHOUT POSITION`}
               </Text>
               {showFieldPositions ? (
