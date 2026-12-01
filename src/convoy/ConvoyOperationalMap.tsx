@@ -32,6 +32,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   const history = useBushMesh();
   const [prefs, setPrefs] = useState<ConvoyPreferences>(DEFAULT_CONVOY_PREFERENCES);
   const [loaded, setLoaded] = useState(false);
+  const [loadDone, setLoadDone] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [page, setPage] = useState<ConvoySettingsPage | null>(null);
@@ -50,6 +51,7 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
       setPrefs(next);
       setError(devicePreferences.getError() ?? '');
       setLoaded(devicePreferences.isSupported() && !devicePreferences.getError());
+      setLoadDone(true);
     });
     return () => {alive.current = false; selectedRef.current = null;};
   }, []);
@@ -152,10 +154,13 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     const timer = setTimeout(() => setBrief(false), 5000);
     return () => clearTimeout(timer);
   }, [dictation.state.phase, dictation.state.detail]);
+  const alias = chat ? management.preferences[chat.id]?.displayName : null;
   const label = !binding ? 'Choose microphone chat' :
-    (chat ? management.preferences[chat.id]?.displayName || chat.name : binding.channelName) + (!chat ? ' · unavailable' : '');
+    (alias && alias !== binding.channelName ? alias + ' · ' + binding.channelName : binding.channelName) +
+      ' · Ch ' + binding.channelIndex + (!chat ? ' · unavailable' : '');
   const detail = dictation.state.detail && brief ? dictation.state.detail :
-    !loaded ? 'Protected settings unavailable' : binding && !chat ? 'Connect / refresh or select a chat' : '';
+    !loadDone ? 'Loading settings…' : !loaded ? 'Protected settings unavailable' :
+    binding && !chat ? 'Connect / refresh or select a chat' : '';
   const microphone = {
     label, detail, phase: dictation.state.phase, level: dictation.state.level, active: dictation.active,
     needsDestination: !binding || !chat,
@@ -175,11 +180,11 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   };
   const radioPanel = <View style={styles.panel}>
     <Text style={styles.label}>Microphone destination</Text>
-    <Text style={styles.detail}>Tap the map microphone to listen offline. Silence or a second tap finishes the turn and submits final recognised speech automatically. Cancel before submission. Radio acceptance does not mean peer delivery.</Text>
-    <Text style={styles.detail}>Only an explicitly selected, verified Radio chat can receive your message. This does not grant convoy membership. Your Radio drafts are unchanged.</Text>
     <Text style={styles.label}>{label}</Text>
-    {!!error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{error}</Text>}
     <Choice label="Refresh verified conversations" disabled={!radioId || busy || radioBusy} onPress={() => {refresh().catch(() => undefined);}} />
+    {!!error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{error}</Text>}
+    <Text style={styles.detail}>Tap to listen offline. Silence or a second tap submits final recognised speech. Cancel before submission.</Text>
+    <Text style={styles.detail}>Radio acceptance is not peer delivery. This selection does not grant convoy membership or change Radio drafts.</Text>
     {!!management.error && <Text style={styles.detail}>{management.error}</Text>}
     {!radioId ? <Text style={styles.detail}>Connect your radio in the existing Radio connection settings, then return here.</Text> : null}
     {management.ready ? management.chats.flatMap(candidate => {

@@ -168,6 +168,11 @@ export function ConvoyMap({
   const microphone = operationalControls?.microphone;
   const [cameraNotice, setCameraNotice] = useState('');
   useEffect(() => {
+    if (!cameraNotice) return;
+    const timer = setTimeout(() => setCameraNotice(''), 5000);
+    return () => clearTimeout(timer);
+  }, [cameraNotice]);
+  useEffect(() => {
     if (operationalControls?.preferredOrientation) setOrientation(operationalControls.preferredOrientation);
   }, [operationalControls?.preferredOrientation]);
   useEffect(() => {
@@ -250,6 +255,9 @@ export function ConvoyMap({
       zoom >= entry.manifest.minZoom && zoom <= entry.manifest.maxZoom)
       .sort((a, b) => b.manifest.maxZoom - a.manifest.maxZoom)[0] ?? builtIn;
   }, [builtIn, packCatalog, readyPacks, requestedPackId, center, zoom]);
+  const manualMapAvailable = !requestedPackId || readyPacks.some(entry => entry.manifest.id === requestedPackId);
+  const mapSelectionLabel = !requestedPackId ? 'Automatic selection' :
+    manualMapAvailable ? 'Manual preference' : 'Saved map unavailable · automatic fallback';
   const maxDisplayZoom = builtIn ? Math.max(builtIn.manifest.maxZoom + 7, ...readyPacks.map(entry => entry.manifest.maxZoom)) : pack?.manifest.maxZoom ?? 20;
   const displayZoom = useMemo(() => {
     if (!pack) {
@@ -749,7 +757,7 @@ export function ConvoyMap({
           {optionsOpen && !settingsPage ? (
             <ScrollView testID="convoy-map-options" style={styles.operationalOptions}
               contentContainerStyle={styles.operationalOptionsContent}>
-              {microphone ? <Text style={styles.settingsDetail}>{requestedPackId ? 'Manual preference' : 'Automatic selection'} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
+              {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
               {cameraControls}
               {packCatalog.length > 0 ? (
                 <View style={styles.controls}>
@@ -829,7 +837,7 @@ export function ConvoyMap({
               </View>
               <ScrollView style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
                 {settingsPage === 'hub' ? ([
-                  ['display', 'Map & display', (requestedPackId ? 'Manual map' : 'Automatic maps') + ' · ' + orientation],
+                  ['display', 'Map & display', mapSelectionLabel + ' · ' + orientation],
                   ['offline', 'Offline maps', readyPacks.length + ' verified local maps'],
                   ['radio', 'Radio & microphone', microphone.label],
                   ['gps', 'GPS & tracking', scene.self && !scene.self.lastKnown ? 'Fresh position available' : 'No fresh GPS fix'],
@@ -848,9 +856,9 @@ export function ConvoyMap({
                   {!!cameraNotice && <Text style={styles.settingsDetail}>{cameraNotice}</Text>}
                   <MapButton label="RETURN TO MAP" onPress={() => changeSettings(null)} />
                 </> : null}
-                {settingsPage === 'radio' ? <MapButton label="SPEECH-TO-TEXT SETUP" onPress={() => changeSettings('speech')} /> : null}
                 {settingsPage === 'convoy' ? <MapButton label="OPEN CONVOY SELECTION" onPress={operationalControls.onOpenConvoy} /> : null}
                 {operationalControls.settingsPanels?.[settingsPage]}
+                {settingsPage === 'radio' ? <MapButton label="SPEECH-TO-TEXT SETUP" onPress={() => changeSettings('speech')} /> : null}
               </ScrollView>
             </View>
           ) : null}

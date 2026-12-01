@@ -30,6 +30,11 @@ if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ] && [ "$mode" != native ]; then
   grep -Eq 'OK \(1 test\)' "$out/smoke-BuiltInMapUiTest-first-launch.txt"
   adb logcat -d -s BushMeshBuiltInMapTest:I > "$out/smoke-built-in-map-proof.txt"
   grep -Fq 'BUNDLED_MAP_OFFLINE_RENDERED' "$out/smoke-built-in-map-proof.txt"
+  if [ "${BUSHMESH_REQUIRE_CONVOY_SETTINGS:-0}" = 1 ]; then
+    grep -Fq 'CONVOY_SETTINGS_AND_UNCONFIGURED_MIC_VERIFIED' "$out/smoke-built-in-map-proof.txt"
+    adb pull "/sdcard/Android/data/$pkg/files/builtin-map-convoy-settings.png" "$out/builtin-map-convoy-settings.png"
+    test -s "$out/builtin-map-convoy-settings.png"
+  fi
   adb pull "/sdcard/Android/data/$pkg/files/builtin-map-first-launch.png" "$out/builtin-map-first-launch.png"
   test -s "$out/builtin-map-first-launch.png"
 fi
@@ -92,7 +97,22 @@ if [ "${BUSHMESH_REQUIRE_BUILTIN_MAP:-0}" = 1 ]; then
   adb shell svc data disable || map_result=1
   if [ "$map_result" -eq 0 ]; then
     # A second independent process must reuse the verified private archive.
+    old_font_scale="$(adb shell settings get system font_scale | tr -d '\r')"
+    if [ "${BUSHMESH_REQUIRE_CONVOY_SETTINGS:-0}" = 1 ]; then
+      adb shell settings put system font_scale 1.30 || map_result=1
+      test "$(adb shell settings get system font_scale | tr -d '\r')" = "1.30" ||
+        test "$(adb shell settings get system font_scale | tr -d '\r')" = "1.3" || map_result=1
+    fi
     independent_test BuiltInMapUiTest "-cold-restart" || map_result=1
+    if [ "${BUSHMESH_REQUIRE_CONVOY_SETTINGS:-0}" = 1 ]; then
+      adb pull "/sdcard/Android/data/$pkg/files/builtin-map-convoy-settings.png" "$out/builtin-map-convoy-settings-large-font.png" || map_result=1
+      test -s "$out/builtin-map-convoy-settings-large-font.png" || map_result=1
+      if [ "$old_font_scale" = "null" ] || [ -z "$old_font_scale" ]; then
+        adb shell settings delete system font_scale || map_result=1
+      else
+        adb shell settings put system font_scale "$old_font_scale" || map_result=1
+      fi
+    fi
     adb pull "/sdcard/Android/data/$pkg/files/builtin-map-first-launch.png" "$out/builtin-map-cold-restart.png" || map_result=1
     test -s "$out/builtin-map-cold-restart.png" || map_result=1
   fi

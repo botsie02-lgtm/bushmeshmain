@@ -104,6 +104,12 @@ class BuiltInMapUiTest {
       await("Map & display")
       await("Offline maps")
       await("Radio & microphone")
+      val settingsShot = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+      try {
+        File(checkNotNull(context.getExternalFilesDir(null)), "builtin-map-convoy-settings.png").outputStream().use {
+          assertTrue(settingsShot.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+      } finally { settingsShot.recycle() }
       tap("Radio & microphone")
       await("Microphone destination")
       await("Refresh verified conversations")

@@ -380,7 +380,8 @@ describe('operational Convoy settings and quick actions', () => {
     for (const label of ['Map & display', 'Offline maps', 'Radio & microphone', 'GPS & tracking', 'Convoy management']) expect(text).toContain(label);
     await act(async () => {press('Radio & microphone');});
     expect(open).toHaveBeenLastCalledWith('radio');
-    await act(async () => {tree.update(view(null, true)); press('Convoy microphone');});
+    await act(async () => {tree.update(view(null, true));});
+    await act(async () => {press('Convoy microphone');});
     expect(open).toHaveBeenLastCalledWith('radio');
     expect(mic.onPress).not.toHaveBeenCalled();
     await act(async () => {tree.update(view(null));});
