@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import {Alert, AppState, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {ConvoyMapProps, ConvoySettingsPage} from '../maps/ConvoyMap';
 import {devicePreferences} from '../device/devicePreferences';
 import {DEFAULT_CONVOY_PREFERENCES, ConvoyPreferences, ConvoyMicrophoneBinding} from '../device/devicePreferenceCodec';
@@ -15,6 +15,13 @@ import {colors} from '../theme/colors';
 import {OperationalMessageWindow, DEFAULT_OVERLAY_DURATION_MS, OVERLAY_DURATIONS_MS, type IncomingConvoyNotice} from './operationalMessageWindow';
 import {conversationKey} from '../screens/radioMessenger/messengerModel';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
+
+const INFORMATIONAL_QUICK_MESSAGES = [
+  {label: 'Regroup', text: 'Regroup requested.'},
+  {label: 'Hazard', text: 'Hazard reported. Proceed with caution.'},
+  {label: 'Stop', text: 'Stop when safe.'},
+  {label: 'Assistance', text: 'Assistance requested. Please respond.'},
+] as const;
 
 let submissionSequence = 0;
 const submissionPrefix = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
@@ -141,7 +148,41 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
           !unresolvedVoiceSubmission(live.current.history.channelMessages.filter(message => message.id !== id), bindingScope(captured)));
       }}};
   })() : undefined;
-  const dictation = useDictation(destination, page === null, !loaded);
+  const quickRef = useRef(false);
+  const lastQuickAt = useRef<number | null>(null);
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickDetail, setQuickDetail] = useState('');
+  const dictation = useDictation(destination, page === null, !loaded || quickBusy);
+  const dictationActive = useRef(dictation.active);
+  dictationActive.current = dictation.active;
+  const requestQuickMessage = (item: typeof INFORMATIONAL_QUICK_MESSAGES[number]) => {
+    const captured = destination;
+    if (!captured?.autoSubmit || !captured.isCurrent() || quickRef.current || dictationActive.current) return;
+    Alert.alert('Send ' + item.label.toLowerCase() + ' message?', 'To ' + binding?.channelName + ': ' + item.text +
+      '\n\nOrdinary Radio message; sender authentication and peer delivery are not guaranteed. Does not dispatch emergency services.', [
+      {text: 'Cancel', style: 'cancel'},
+      {text: 'Send', onPress: () => {
+        if (!captured.isCurrent() || quickRef.current || dictationActive.current || AppState.currentState !== 'active') return;
+        const now = Date.now();
+        if (lastQuickAt.current !== null && now - lastQuickAt.current < 15000) {
+          setQuickDetail('Wait before sending another quick message. Review Radio if the last outcome was uncertain.');
+          return;
+        }
+        quickRef.current = true;
+        lastQuickAt.current = now;
+        setQuickBusy(true);
+        setQuickDetail('Preparing verified Radio submission…');
+        const guard = () => quickRef.current && captured.isCurrent() && !dictationActive.current && AppState.currentState === 'active';
+        const port = captured.autoSubmit!;
+        port.prepare().then(() => {
+          if (!guard()) return 'Nothing sent. Destination or app state changed.';
+          return port.submit(item.text, guard);
+        }).then(result => {if (alive.current) setQuickDetail(result);})
+          .catch(() => {if (alive.current) setQuickDetail('Submission not completed. Review Radio before retrying.');})
+          .finally(() => {quickRef.current = false; if (alive.current) setQuickBusy(false);});
+      }},
+    ]);
+  };
   const messageWindow = useRef(new OperationalMessageWindow());
   const [incoming, setIncoming] = useState<IncomingConvoyNotice | null>(null);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
@@ -190,11 +231,11 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
     !loadDone ? 'Loading settings…' : !loaded ? 'Protected settings unavailable' :
     binding && !chat ? 'Connect / refresh or select a chat' : '';
   const microphone = {
-    label, detail, phase: dictation.state.phase, level: dictation.state.level, active: dictation.active,
+    label, detail: quickBusy ? 'Submitting quick message…' : detail, phase: quickBusy ? 'submitting' : dictation.state.phase, level: dictation.state.level, active: dictation.active || quickBusy,
     needsDestination: !binding || !chat,
     onPress: () => {
       if (dictation.state.phase === 'listening') {dictation.confirm().catch(() => undefined); return;}
-      if (dictation.active) return;
+      if (dictation.active || quickRef.current) return;
       dictation.start().catch(() => undefined);
     },
     onCancel: dictation.cancel,
@@ -229,6 +270,12 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   return React.cloneElement(map, {operationalControls: {
     ...map.props.operationalControls!,
     microphone, settingsPage: page, onSettingsPageChange: changePage,
+    informationalQuickMessages: <View style={styles.panel}>
+      <Text style={styles.label}>Quick Radio messages</Text>
+      <Text style={styles.detail}>To {label}. Ordinary, unverified requests; not emergency dispatch.</Text>
+      {INFORMATIONAL_QUICK_MESSAGES.map(item => <Choice key={item.label} label={item.label} disabled={!destination || quickBusy || dictation.active} onPress={() => requestQuickMessage(item)} />)}
+      {!!quickDetail && <Text style={styles.detail} accessibilityLiveRegion="polite">{quickDetail}</Text>}
+    </View>,
     incomingMessageOverlay: incoming && scopeReady && foreground && !dictation.active && page === null ?
       <View style={styles.incoming} accessibilityLiveRegion="polite">
         <Text style={styles.label} numberOfLines={1}>{incoming.conversation} · {new Date(incoming.receivedAtMs).toLocaleTimeString()}</Text>
