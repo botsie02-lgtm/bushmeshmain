@@ -38,14 +38,14 @@ jobs:
           docker pull "$image"
           digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
           echo "$digest" > routing-output/ENGINE-IMAGE.txt
-          docker run --rm --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-extract -t 2 -p /opt/car.lua /data/high-country.osm.pbf
-          docker run --rm --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-partition -t 2 /data/high-country.osrm
-          docker run --rm --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-customize -t 2 /data/high-country.osrm
+          docker run --rm --user "$(id -u):$(id -g)" --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-extract -t 2 -p /opt/car.lua /data/high-country.osm.pbf
+          docker run --rm --user "$(id -u):$(id -g)" --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-partition -t 2 /data/high-country.osrm
+          docker run --rm --user "$(id -u):$(id -g)" --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-customize -t 2 /data/high-country.osrm
       - name: Exercise actual graph inside network-isolated namespace
         run: |
           set -euo pipefail
           image=$(cat routing-output/ENGINE-IMAGE.txt)
-          id=$(docker run -d --network none --memory 4g -v "$PWD/routing-output:/data:ro" "$image" osrm-routed --algorithm mld -t 2 /data/high-country.osrm)
+          id=$(docker run -d --user "$(id -u):$(id -g)" --network none --memory 4g -v "$PWD/routing-output:/data:ro" "$image" osrm-routed --algorithm mld -t 2 /data/high-country.osrm)
           trap 'docker logs "$id"; docker rm -f "$id"' EXIT
           test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$id")" = none
           pid=$(docker inspect -f '{{.State.Pid}}' "$id")
@@ -76,6 +76,8 @@ jobs:
           No Android engine is attached or activated by this experiment.
           EOF
           (cd routing-output && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          du -b routing-output/high-country.osrm* | tee routing-output/GRAPH-SIZES.txt
+          (cd routing-output && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: high-country-routing-research-${{ github.sha }}
