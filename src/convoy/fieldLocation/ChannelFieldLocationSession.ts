@@ -1,4 +1,5 @@
 import {Buffer} from 'buffer';
+import {distanceMeters} from '../convoy';
 import type {BushMeshLocationFix} from '../../location/positionPlanner';
 import {
   RollingAirtimeBudget,
@@ -7,6 +8,8 @@ import {
 } from '../../radio/loraAirtime';
 import type {MeshCoreInboundEnvelope} from '../../meshcore/meshcoreInboundInbox';
 import {
+  type FieldVehicleColor,
+  type FieldVehicleDetails,
   CHANNEL_FIELD_MAX_FIX_AGE_MS,
   CHANNEL_FIELD_MAX_FUTURE_MS,
   CHANNEL_FIELD_MAX_MESSAGE_AGE_MS,
@@ -58,7 +61,8 @@ export type UnverifiedChannelRemotePosition = {
   receivedAtMs: number;
   claimedFixTimeMs: number;
   expiresAtMs: number;
-  freshness: 'recent' | 'stale';
+  freshness: 'recent' | 'stale' | 'lost';
+  details?: FieldVehicleDetails;
 };
 
 export type ChannelFieldSnapshot = {
@@ -77,6 +81,16 @@ export type FieldSubmitResult =
 
 type RemoteRecord = UnverifiedChannelRemotePosition & {sequence: number};
 type Listener = () => void;
+export type FieldCadenceSeconds = 60 | 120 | 180;
+export type OperationalFieldOptions = {color: FieldVehicleColor; cadenceSeconds: FieldCadenceSeconds};
+export function operationalFieldIntervalMs(previous: BushMeshLocationFix | null,
+  next: BushMeshLocationFix, cadence: FieldCadenceSeconds): number {
+  if (!previous) return cadence * 1000;
+  const moved = distanceMeters(previous, next) >= Math.max(50, (previous.accuracyMeters ?? 100) + (next.accuracyMeters ?? 100));
+  const moving = (next.speedKmh ?? 0) >= 8 || moved;
+  return Math.max(cadence * 1000, (next.accuracyMeters ?? 100) > 50 ? 180_000 : moving ? 60_000 : 180_000);
+}
+
 
 function isRealFreshFix(snapshot: AndroidFieldLocationSnapshot, now: number): snapshot is AndroidFieldLocationSnapshot & {fix: BushMeshLocationFix} {
   const fix = snapshot.fix;
@@ -106,6 +120,7 @@ export class ChannelFieldLocationSession {
   private sequence = 0;
   private lastAttemptMs: number | null = null;
   private inFlight = false;
+  private lastAttemptFix: BushMeshLocationFix | null = null;
   private lastSubmission: ChannelFieldSnapshot['lastSubmission'] = 'not-sent';
   private readonly sentAtMs: number[] = [];
   private readonly remote = new Map<string, RemoteRecord>();
@@ -121,6 +136,7 @@ export class ChannelFieldLocationSession {
     private readonly radio: ChannelFieldRadioPort,
     private readonly readAndroidLocation: () => AndroidFieldLocationSnapshot,
     private readonly clock: () => number = Date.now,
+    private readonly operational?: OperationalFieldOptions,
   ) {}
 
   subscribe(listener: Listener): () => void {
@@ -200,10 +216,11 @@ export class ChannelFieldLocationSession {
     this.sequence = 0;
     this.inFlight = false;
     this.lastAttemptMs = null;
+    this.lastAttemptFix = null;
     this.lastSubmission = 'not-sent';
-    this.sentAtMs.length = 0;
+    if (!this.operational) this.sentAtMs.length = 0;
     this.remote.clear();
-    this.airtime.reset();
+    if (!this.operational) this.airtime.reset();
     this.unsubscribeMessages?.();
     this.unsubscribeMessages = null;
     this.unsubscribeConnection?.();
@@ -236,7 +253,9 @@ export class ChannelFieldLocationSession {
     if (!isRealFreshFix(gps, now)) {
       return {kind: 'suppressed', reason: 'no-fresh-real-android-gps'};
     }
-    if (this.lastAttemptMs !== null && now - this.lastAttemptMs < CHANNEL_FIELD_MIN_INTERVAL_MS) {
+    const interval = this.operational ? operationalFieldIntervalMs(this.lastAttemptFix, gps.fix, this.operational.cadenceSeconds) : CHANNEL_FIELD_MIN_INTERVAL_MS;
+    if (this.lastAttemptFix && gps.fix.timestampMs <= this.lastAttemptFix.timestampMs) return {kind: 'suppressed', reason: 'already-attempted-fix'};
+    if (this.lastAttemptMs !== null && now - this.lastAttemptMs < interval) {
       return {kind: 'suppressed', reason: 'minimum-interval'};
     }
     const recent = this.sentAtMs.filter(t => t > now - CHANNEL_FIELD_WINDOW_MS && t <= now);
@@ -251,6 +270,8 @@ export class ChannelFieldLocationSession {
       session: this.token, sequence, issuedAtMs: gps.fix.timestampMs,
       latitude: gps.fix.latitude, longitude: gps.fix.longitude,
       claimedLabel: this.label,
+      ...(this.operational ? {details: {color: this.operational.color, accuracyMeters: gps.fix.accuracyMeters ?? null,
+        speedKmh: gps.fix.speedKmh ?? null, headingDegrees: gps.fix.headingDegrees ?? null}} : {}),
     });
     let airtimeMs: number;
     try {
@@ -271,6 +292,7 @@ export class ChannelFieldLocationSession {
     // this allowance to avoid retry storms. Never auto-retry.
     this.sequence = sequence;
     this.lastAttemptMs = now;
+    if (this.operational) this.lastAttemptFix = {...gps.fix};
     this.sentAtMs.push(now);
     this.airtime.record(airtimeMs, now);
     this.inFlight = true;
@@ -332,8 +354,9 @@ export class ChannelFieldLocationSession {
       longitude: packet.longitude,
       receivedAtMs: receivedAt,
       claimedFixTimeMs: packet.issuedAtMs,
-      expiresAtMs: Math.min(receivedAt, packet.issuedAtMs) + CHANNEL_FIELD_MAX_MESSAGE_AGE_MS,
+      expiresAtMs: Math.min(receivedAt, packet.issuedAtMs) + (this.operational ? 900_000 : CHANNEL_FIELD_MAX_MESSAGE_AGE_MS),
       freshness: 'recent',
+      ...(packet.details ? {details: packet.details} : {}),
       sequence: packet.sequence,
     });
     this.emit();
@@ -346,7 +369,9 @@ export class ChannelFieldLocationSession {
       if (marker.expiresAtMs <= now || marker.receivedAtMs > now + CHANNEL_FIELD_MAX_FUTURE_MS) {
         this.remote.delete(key);
       } else {
-        marker.freshness = now - marker.receivedAtMs > 45_000 ? 'stale' : 'recent';
+        const age = now - Math.min(marker.receivedAtMs, marker.claimedFixTimeMs);
+        marker.freshness = this.operational ? (age > 360_000 ? 'lost' : age > 120_000 ? 'stale' : 'recent') :
+          now - marker.receivedAtMs > 45_000 ? 'stale' : 'recent';
       }
     }
   }
