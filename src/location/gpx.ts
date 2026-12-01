@@ -62,7 +62,8 @@ export function buildBushMeshTrackGpx(
     '<trk>',
     `<name>${name}</name>`,
     '<trkseg>',
-    ...points.map(trackPointXml),
+    ...points.flatMap((point, index) => index > 0 && (point as BushMeshTrackPoint & {segmentStart?: boolean}).segmentStart
+      ? ['</trkseg>', '<trkseg>', trackPointXml(point)] : [trackPointXml(point)]),
     '</trkseg>',
     '</trk>',
     '</gpx>',

@@ -3,6 +3,8 @@ import TestRenderer, {act} from 'react-test-renderer';
 import {AppState, FlatList, Keyboard, KeyboardAvoidingView, Modal, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, TouchableOpacity} from 'react-native';
 import {RadioScreen} from '../src/screens/RadioScreen';
 import {RadioInbox} from '../src/screens/radioMessenger/RadioInbox';
+import {RadioChatRoom} from '../src/screens/radioMessenger/RadioChatRoom';
+import {equalScope, type ScopedMessage} from '../src/screens/radioMessenger/messengerModel';
 import {ViewedConversationProvider} from '../src/app/activeContext/ViewedConversationContext';
 import {useBushMesh} from '../src/state/BushMeshContext';
 import {useRadioConnection} from '../src/state/RadioConnectionContext';
@@ -878,4 +880,50 @@ test('conversation options heading retains intrinsic height and actions alone ca
   expect(StyleSheet.flatten(actions?.props.style)).toEqual(expect.objectContaining({flexGrow: 0, flexShrink: 1, minHeight: 0}));
   await press('Close chat options');
   expect(tree.root.findAllByType(Modal)).toHaveLength(0);
+});
+
+test('explicit Convoy chat navigation opens exact durable scope, never a reused slot, and consumes the request once', async () => {
+  const chat = chatConfigs[1];
+  const current = {radioId: chatRadio, channelGeneration: 'config:2:' + chat.id, channelIndex: '1', channelName: 'Private'};
+  const previous = {...current, channelGeneration: 'config:1:' + chat.id};
+  const unknown = {...current, channelGeneration: 'config:99:' + chat.id};
+  const record = (id: string, scope: typeof current): BushMeshChannelMessage => ({
+    id, channelIndex: scope.channelIndex, channelName: scope.channelName, text: id,
+    direction: 'received', status: 'confirmed', createdAt: new Date().toISOString(),
+    conversation: {...scope, version: 1, provenance: 'local-observation'},
+  });
+  messages = [record('current-receipt', current), record('old-incarnation-receipt', previous)];
+  jest.spyOn(chatPreferenceStore, 'loadState').mockResolvedValue({
+    entries: {[chat.id]: {...defaultChatPreferences, configuration: chat, incarnation: 2, retired: false}}, sort: 'recent',
+  });
+  const handled = jest.fn();
+  const base = {enableChatManagement: true, onConversationRequestHandled: handled};
+  await mount({...base, requestedConversation: current});
+  let chatRoom = tree.root.findByType(RadioChatRoom);
+  // Live scopes are identity-only; durable scopes may also carry ownership metadata.
+  expect(equalScope(chatRoom.props.scope, current)).toBe(true);
+  expect(equalScope(chatRoom.props.scope, previous)).toBe(false);
+  expect(chatRoom.props.messages.map((entry: ScopedMessage) => entry.message.id)).toEqual(['current-receipt']);
+  expect(chatRoom.props.messages[0].provenance).toBe('local-observation');
+  expect(chatRoom.props.messages[0].message.conversation).toEqual({...current, provenance: 'local-observation', version: 1});
+  expect(handled).toHaveBeenCalledTimes(1);
+  await rerender({...base, requestedConversation: current});
+  expect(handled).toHaveBeenCalledTimes(1);
+  await rerender(base);
+  await rerender({...base, requestedConversation: previous});
+  chatRoom = tree.root.findByType(RadioChatRoom);
+  expect(equalScope(chatRoom.props.scope, previous)).toBe(true);
+  expect(equalScope(chatRoom.props.scope, current)).toBe(false);
+  expect(chatRoom.props.scope).toMatchObject({provenance: 'local-observation', version: 1});
+  expect(chatRoom.props.messages.map((entry: ScopedMessage) => entry.message.id)).toEqual(['old-incarnation-receipt']);
+  expect(chatRoom.props.messages[0].provenance).toBe('local-observation');
+  expect(chatRoom.props.messages[0].message.conversation).toEqual({...previous, provenance: 'local-observation', version: 1});
+  expect(chatRoom.props.canSubmit).toBe(false);
+  await rerender(base);
+  await rerender({...base, requestedConversation: unknown});
+  expect(tree.root.findAllByType(RadioChatRoom)).toHaveLength(0);
+  expect(handled).toHaveBeenCalledTimes(3);
+  expect(carrierSwitch).not.toHaveBeenCalled();
+  expect(verifiedSend).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
 });

@@ -43,6 +43,8 @@ import type {FieldChannelPosition} from './fieldChannelPositionAdapter';
 import {BoundedOfflineTileQueue, tileRequestsNearestCentre} from './offlineTileQueue';
 import {projectOfflinePolyline} from './offlineTrackProjection';
 import {colors} from '../theme/colors';
+import {distanceMeters, formatDistance, compassDirection} from '../convoy/convoy';
+import {operationalBoundsForCoordinates} from './operationalPicture';
 import type {MapBrowsingCamera} from '../persistence/mapStateSnapshot';
 
 export type ConvoyMapTileSource = {
@@ -56,7 +58,7 @@ export type ConvoyMapTileSource = {
   }) => Promise<string | null>;
 };
 
-export type ConvoySettingsPage = 'hub' | 'display' | 'offline' | 'radio' | 'gps' | 'convoy' | 'speech';
+export type ConvoySettingsPage = 'hub' | 'display' | 'offline' | 'radio' | 'gps' | 'convoy' | 'speech' | 'navigation';
 export type ConvoyMapMicrophone = {
   label: string;
   phase: string;
@@ -71,12 +73,23 @@ export type OperationalMapControls = {
   onOpenConvoy: () => void;
   /** Legacy preview/test-only port. Production Convoy supplies microphone. */
   onOpenRadio?: () => void;
+  onOpenConversation?: (scope: import('../screens/radioMessenger/messengerModel').RadioConversationScope) => void;
   onManageMapPacks?: () => void;
   integratedMicrophone?: boolean;
   microphone?: ConvoyMapMicrophone;
+  trackingSharing?: {label: string; onStop: () => void};
+  incomingMessageOverlay?: React.ReactNode;
+  informationalQuickMessages?: React.ReactNode;
+  verifiedOperationalInput?: import('../convoy/verifiedOperationalOverview').VerifiedOperationalInput | null;
+  onChangeFormationGapThresholds?: (cautionMeters: number, criticalMeters: number) => void;
+  verifiedOverviewPanel?: React.ReactNode;
   settingsPanels?: Partial<Record<ConvoySettingsPage, React.ReactNode>>;
   onSettingsPageChange?: (page: ConvoySettingsPage | null) => void;
   settingsPage?: ConvoySettingsPage | null;
+  /** Local user-authored waypoint controls; no additional location provider. */
+  onSaveWaypoint?: (coordinate: MapCoordinate) => void;
+  waypointSavingEnabled?: boolean;
+  navigationSummary?: string;
   preferredMapId?: string | null;
   settingsSaving?: boolean;
   onMapPreference?: (id: string | null) => void;
@@ -99,6 +112,8 @@ export type ConvoyMapProps = {
   overlays?: readonly ConvoyMapOverlay[];
   /** Diagnostic only. These are not authenticated convoy members. */
   fieldChannelPositions?: readonly FieldChannelPosition[];
+  /** Explicitly consented, unauthenticated tracking layer, never roster data. */
+  liveFieldPositions?: readonly FieldChannelPosition[];
   height?: number;
   nowMs?: number;
 };
@@ -151,6 +166,7 @@ export function ConvoyMap({
   tileSource = nativeOfflineTileSource,
   overlays = EMPTY_OVERLAYS,
   fieldChannelPositions = EMPTY_FIELD_POSITIONS,
+  liveFieldPositions = EMPTY_FIELD_POSITIONS,
   height = 350,
   nowMs,
   operationalControls,
@@ -192,6 +208,9 @@ export function ConvoyMap({
     onSettingsPageChange?.(page);
   };
   const [showFieldPositions, setShowFieldPositions] = useState(false);
+  const [fieldFollowId, setFieldFollowId] = useState<string | null>(null);
+  const [fieldFrameCenter, setFieldFrameCenter] = useState<MapCoordinate | null>(null);
+  const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(operationalControls && !selfFix ? 3 : 13);
   const [manualCenter, setManualCenter] = useState<MapCoordinate | null>(null);
   const [uris, setUris] = useState<Record<string, string>>({});
@@ -236,9 +255,19 @@ export function ConvoyMap({
   );
   const builtIn = useMemo(() => selectRenderableMapPack(packCatalog, BUILTIN_AUSTRALIA_ID), [packCatalog]);
   const overview = useMemo(() => builtIn ? mapPackBoundsCenter(builtIn.manifest) : null, [builtIn]);
+  const liveFields = liveFieldPositions.filter(field => !field.simulated && field.trust === 'unverified-channel' &&
+    isValidMapCoordinate(field.coordinate));
+  const followingField = liveFields.find(f => f.id === fieldFollowId && f.freshness === 'recent');
+  const selectedField = liveFields.find(f => f.id === selectedFieldId);
+  useEffect(() => {
+    if (fieldFollowId && !followingField) {setFieldFollowId(null); setCameraMode('follow-self');}
+    if (selectedFieldId && !selectedField) setSelectedFieldId(null);
+    if (fieldFrameCenter && !liveFieldPositions.length) {setFieldFrameCenter(null); setCameraMode('follow-self');}
+  }, [fieldFollowId, followingField, selectedFieldId, selectedField, fieldFrameCenter, liveFieldPositions.length]);
   const requestedCamera = useMemo(
-    () => resolveConvoyMapCamera(scene, cameraMode, orientation, manualCenter ?? overview),
-    [scene, cameraMode, orientation, manualCenter, overview],
+    () => followingField || fieldFrameCenter ? resolveConvoyMapCamera(scene, 'free', 'north-up', followingField?.coordinate ?? fieldFrameCenter) :
+      resolveConvoyMapCamera(scene, cameraMode, orientation, manualCenter ?? overview),
+    [scene, cameraMode, orientation, manualCenter, overview, followingField, fieldFrameCenter],
   );
   const camera = useMemo(() => {
     const next = stabilizeConvoyMapCamera(stableCameraRef.current, requestedCamera, zoom);
@@ -279,10 +308,10 @@ export function ConvoyMap({
   }, [pack, builtIn, maxDisplayZoom, cameraMode, center, zoom, scene, viewport]);
 
   useEffect(() => {
-    if (cameraMode !== 'free' || !manualCenter || !onBrowsingCameraChange) return;
+    if (fieldFollowId || fieldFrameCenter || cameraMode !== 'free' || !manualCenter || !onBrowsingCameraChange) return;
     const handle = setTimeout(() => onBrowsingCameraChange({center: manualCenter, zoom: displayZoom}), 350);
     return () => clearTimeout(handle);
-  }, [cameraMode, manualCenter, displayZoom, onBrowsingCameraChange]);
+  }, [cameraMode, manualCenter, displayZoom, onBrowsingCameraChange, fieldFollowId, fieldFrameCenter]);
 
   const tiles = useMemo(() => {
     if (!pack || !center) return [];
@@ -403,6 +432,7 @@ export function ConvoyMap({
     const angle = (-camera.rotationDegrees * Math.PI) / 180;
     const mapDx = dx * Math.cos(angle) - dy * Math.sin(angle);
     const mapDy = dx * Math.sin(angle) + dy * Math.cos(angle);
+    setFieldFollowId(null); setFieldFrameCenter(null);
     setManualCenter(coordinateFromScreenOffset(center, displayZoom, mapDx, mapDy));
     setCameraMode('free');
   }, [center, displayZoom, camera.rotationDegrees]);
@@ -416,6 +446,7 @@ export function ConvoyMap({
   const liveZoomRef = useRef<(step: number) => void>(() => undefined);
   liveZoomRef.current = step => {
     if (!center) return;
+    setFieldFollowId(null); setFieldFrameCenter(null);
     setManualCenter(center);
     setCameraMode('free');
     setZoom(Math.max(builtIn?.manifest.minZoom ?? pack?.manifest.minZoom ?? 0, Math.min(maxDisplayZoom, displayZoom + step)));
@@ -538,7 +569,7 @@ export function ConvoyMap({
   if (center) {
     overlays.forEach(overlay => {
       const points = projectOfflinePolyline(overlay.points, 128);
-      if ((overlay.kind === 'route' || overlay.kind === 'trail') &&
+      if ((overlay.kind === 'route' || overlay.kind === 'trail' || overlay.kind === 'imported-route') &&
           points.length >= 2) {
         for (let i = 1; i < points.length; i += 1) {
           const a = screenPixel(points[i - 1], center, displayZoom, viewport);
@@ -551,14 +582,17 @@ export function ConvoyMap({
             <View key={`${overlay.id}:${i}`} style={[
               styles.routeLine,
               overlay.kind === 'trail' && styles.trailLine,
+              overlay.kind === 'imported-route' && styles.importedRouteLine,
               {left: a.left, top: a.top, width: length,
                 transform: [{rotate: `${Math.atan2(b.top - a.top, b.left - a.left) * 180 / Math.PI}deg`}]},
             ]} />,
           );
         }
       } else if (overlay.kind !== 'route' &&
-        overlay.kind !== 'trail' && points[0]) {
+        overlay.kind !== 'trail' && overlay.kind !== 'imported-route' && points[0]) {
         const xy = screenPixel(points[0], center, displayZoom, viewport);
+        if (overlay.kind === 'waypoint' && (xy.left < -100 || xy.top < -100 ||
+            xy.left > viewport.width + 100 || xy.top > viewport.height + 100)) return;
         overlayPoints.push(
           <View key={overlay.id} style={[styles.overlayAnchor, {left: xy.left, top: xy.top}]}>
             <View style={[styles.overlayPill, {transform: [{rotate: `${-camera.rotationDegrees}deg`}]}]}>
@@ -573,11 +607,12 @@ export function ConvoyMap({
   }
 
   // Deliberately separate, opt-in field-test radio position layer.
-  // This never enters the authorised convoy scene, camera framing or
-  // membership/route data model.
+  // This never enters the authorised convoy scene or membership/route model.
+  // Explicit field-only camera actions remain separate.
   const fieldNodes: React.JSX.Element[] = [];
-  if (showFieldPositions && center) {
-    fieldChannelPositions.slice(0, 24).forEach(field => {
+  if (center) {
+    [...liveFields, ...(showFieldPositions ? fieldChannelPositions : [])].slice(0, 44).forEach(field => {
+      const operationalField = liveFields.some(f => f.id === field.id);
       if (field.trust !== 'unverified-channel' ||
           !isValidMapCoordinate(field.coordinate) ||
           !Number.isFinite(field.receivedAtMs) ||
@@ -586,11 +621,12 @@ export function ConvoyMap({
       if (px.left < -75 || px.left > viewport.width + 75 ||
           px.top < -75 || px.top > viewport.height + 75) return;
       const age = Math.max(0, Math.floor(((nowMs ?? clockMs) - field.receivedAtMs) / 1000));
+      const markerColor = {lime: '#a3e635', blue: '#60a5fa', orange: '#fb923c', purple: '#c084fc', teal: '#2dd4bf', grey: '#d1d5db'}[field.vehicleColor ?? 'grey'];
       fieldNodes.push(
-        <View key={'field:' + field.id} style={[
+        <TouchableOpacity accessibilityRole="button" disabled={!operationalField} onPress={() => {setSelectedFieldId(field.id); setOptionsOpen(true);}} key={'field:' + field.id} style={[
           styles.fieldAnchor, {left: px.left, top: px.top},
         ]}>
-          <View style={styles.fieldDot} />
+          <View style={[styles.fieldDot, operationalField && {backgroundColor: markerColor, opacity: field.freshness === 'recent' ? 1 : 0.55}]} />
           <View style={[
             styles.fieldLabel,
             {transform: [{rotate: String(-camera.rotationDegrees) + 'deg'}]},
@@ -599,16 +635,26 @@ export function ConvoyMap({
               {field.simulated ? 'SIMULATED RADIO' : 'UNVERIFIED RADIO'} · {field.label}
             </Text>
             <Text style={styles.fieldAge}>
-              {statusLabel(age)} · NOT A CONVOY MEMBER
+              {statusLabel(age)} · {operationalField ? field.freshness === 'lost' ? 'LOST · LAST KNOWN' : field.freshness === 'stale' ? 'STALE · LAST KNOWN' : 'RECENT CLAIM' : 'NOT A CONVOY MEMBER'}
             </Text>
           </View>
-        </View>,
+        </TouchableOpacity>,
       );
     });
   }
 
+  const frameFieldVehicles = () => {
+    const points = [...liveFields.filter(f => f.freshness === 'recent').map(f => f.coordinate),
+      ...(scene.self && !scene.self.lastKnown ? [scene.self.coordinate] : [])];
+    const target = operationalBoundsForCoordinates(points)?.center;
+    if (!target) return;
+    setFieldFollowId(null); setFieldFrameCenter(target); setCameraMode('free');
+    setZoom(fitConvoyZoom(points, target, viewport, builtIn?.manifest.minZoom ?? 0, maxDisplayZoom));
+    setOptionsOpen(false);
+  };
   const choosePack = (id: string | null) => {
     if (operationalControls?.settingsSaving) return;
+    setFieldFollowId(null); setFieldFrameCenter(null);
     setRequestedPackId(id);
     operationalControls?.onMapPreference?.(id);
     const chosen = readyPacks.find(entry => entry.manifest.id === id);
@@ -620,6 +666,7 @@ export function ConvoyMap({
     if (microphone) setOptionsOpen(false);
   };
   const recenter = () => {
+    setFieldFollowId(null); setFieldFrameCenter(null);
     if (!scene.self || scene.self.lastKnown) {
       setCameraNotice('No fresh GPS fix. Map position retained.');
       return;
@@ -632,6 +679,7 @@ export function ConvoyMap({
   const cameraControls = (
       <View style={styles.controls}>
         <MapButton label="FOLLOW" selected={cameraMode === 'follow-self'} onPress={() => {
+          setFieldFollowId(null); setFieldFrameCenter(null);
           // Preserve a manually chosen pack centre when live GPS is absent.
           if (scene.self && !scene.self.lastKnown) {
             setManualCenter(null);
@@ -640,12 +688,14 @@ export function ConvoyMap({
           setCameraMode('follow-self');
         }} />
         {microphone ? <MapButton label="FREE BROWSING" selected={cameraMode === 'free'} onPress={() => {
+          setFieldFollowId(null); setFieldFrameCenter(null);
           if (center) setManualCenter(center);
           setCameraMode('free');
         }} /> : null}
-        <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => setCameraMode('frame-convoy')} />
+        <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => {setFieldFollowId(null); setFieldFrameCenter(null); setCameraMode('frame-convoy');}} />
         {pack ? (
           <MapButton label="VIEW PACK" onPress={() => {
+            setFieldFollowId(null); setFieldFrameCenter(null);
             setManualCenter(mapPackBoundsCenter(pack.manifest));
             setCameraMode('free');
             setZoom(Math.max(pack.manifest.minZoom, Math.min(pack.manifest.maxZoom, 13)));
@@ -723,6 +773,11 @@ export function ConvoyMap({
             <Text style={styles.emptyBody}>GPS is unavailable. A last-known fix or authorised convoy update will restore the view.</Text>
           </View>
         )}
+        {optionsOpen && center && operationalControls?.onSaveWaypoint && !settingsPage ?
+          <View pointerEvents="none" style={{position: 'absolute', left: '50%', top: '50%', width: 24, height: 24,
+            marginLeft: -12, marginTop: -12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.border, borderRadius: 12}}>
+            <Text style={styles.mapStatus}>+</Text>
+          </View> : null}
         {!operationalControls ? <View pointerEvents="none" style={styles.bottomLegend}>
           <Text style={styles.legendText}>
             {loadedTiles}/{tileKeys.length} tiles loaded · {missingTiles} unavailable
@@ -743,6 +798,10 @@ export function ConvoyMap({
               <Text style={styles.floatingIcon}>⌖</Text>
             </TouchableOpacity>
           </View> : null}
+          {operationalControls.trackingSharing && !settingsPage ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Stop position sharing"
+            style={styles.trackingIndicator} onPress={operationalControls.trackingSharing.onStop}>
+            <Text style={styles.fieldText}>{operationalControls.trackingSharing.label} · STOP</Text>
+          </TouchableOpacity> : null}
           {!!cameraNotice && microphone ? <View pointerEvents="none" style={styles.cameraNotice}><Text style={styles.mapStatus}>{cameraNotice}</Text></View> : null}
           {mapStatus !== 'OFFLINE BASEMAP READY' || (builtIn && displayZoom > builtIn.manifest.maxZoom) ? (
             <View pointerEvents="none" style={[styles.operationalStatus, microphone && styles.statusWithActions]}>
@@ -754,11 +813,38 @@ export function ConvoyMap({
               <Text style={styles.attribution}>{builtIn && readyPacks.length > 1 ? [...new Set(readyPacks.map(entry => entry.manifest.attribution).filter(Boolean))].join(' · ') : pack.manifest.attribution}</Text>
             </View>
           ) : null}
+          {!optionsOpen && !settingsPage && !microphone?.active && operationalControls.incomingMessageOverlay ? (
+            <View style={styles.incomingMessageOverlay} pointerEvents="box-none">{operationalControls.incomingMessageOverlay}</View>
+          ) : null}
           {optionsOpen && !settingsPage ? (
             <ScrollView testID="convoy-map-options" style={styles.operationalOptions}
               contentContainerStyle={styles.operationalOptionsContent}>
               {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
+              {operationalControls.informationalQuickMessages}
+              {operationalControls.verifiedOverviewPanel}
+              {operationalControls.onSaveWaypoint ? <>
+                <MapButton label="SAVE MAP CENTRE AS WAYPOINT" disabled={!center || !operationalControls.waypointSavingEnabled}
+                  onPress={() => {if (center) operationalControls.onSaveWaypoint?.(center);}} />
+                <MapButton label="WAYPOINTS & NAVIGATION" onPress={() => changeSettings('navigation')} />
+              </> : null}
               {cameraControls}
+              {liveFields.length ? <>
+                <Text style={styles.warning}>UNVERIFIED VEHICLE CLAIMS · not authenticated members</Text>
+                <MapButton label="FRAME RECENT CHANNEL VEHICLES" onPress={frameFieldVehicles} />
+                {liveFields.map(field => <MapButton key={field.id} label={field.label + ' · ' + (field.freshness ?? 'unknown').toUpperCase()}
+                  selected={selectedFieldId === field.id} onPress={() => setSelectedFieldId(field.id)} />)}
+                {selectedField ? <>
+                  <Text style={styles.settingsDetail}>{selectedField.label} · {statusLabel(Math.max(0, Math.floor(((nowMs ?? clockMs) - selectedField.receivedAtMs) / 1000)))}
+                    {' · '}{selectedField.accuracyMeters == null ? 'accuracy unknown' : 'claimed ±' + selectedField.accuracyMeters + ' m'}
+                    {' · '}{selectedField.speedKmh == null ? 'speed unknown' : selectedField.speedKmh + ' km/h'}
+                    {' · '}{selectedField.headingDegrees == null ? 'heading unknown' : compassDirection(selectedField.headingDegrees)}
+                    {' · '}{scene.self && !scene.self.lastKnown ? formatDistance(distanceMeters(scene.self.coordinate, selectedField.coordinate)) + ' straight-line' : 'own GPS unavailable'}
+                  </Text>
+                  <MapButton label="FOLLOW UNVERIFIED VEHICLE" disabled={selectedField.freshness !== 'recent'} onPress={() => {
+                    setFieldFrameCenter(null); setFieldFollowId(selectedField.id); setCameraMode('free'); setOptionsOpen(false);
+                  }} />
+                </> : null}
+              </> : null}
               {packCatalog.length > 0 ? (
                 <View style={styles.controls}>
                   {(microphone ? readyPacks : packCatalog).map(entry => (
@@ -774,9 +860,17 @@ export function ConvoyMap({
               {microphone ? <MapButton label="MANAGE OFFLINE MAP PACKS" onPress={() => changeSettings('offline')} /> :
                 operationalControls.onManageMapPacks ? <MapButton label="MANAGE OFFLINE MAP PACKS" onPress={operationalControls.onManageMapPacks} /> : null}
               <Text style={styles.summaryText}>
-                {activeConvoyId === null ? 'NO ACTIVE CONVOY · OWN POSITION ONLY' :
+                {activeConvoyId === null ? (liveFields.length ? 'NO AUTHENTICATED CONVOY · UNVERIFIED CHANNEL VEHICLES SHOWN SEPARATELY' : 'NO ACTIVE CONVOY · OWN POSITION ONLY') :
                   `${scene.memberCount} AUTHORISED MEMBERS · ${scene.missingMembers.length} WITHOUT POSITION`}
               </Text>
+              {activeConvoyId !== null ? <>
+                <Text style={styles.settingsLabel}>Authorised member positions</Text>
+                {scene.points.filter(point => point.kind === 'member').map(point =>
+                  <Text key={point.id} style={styles.settingsDetail}>{point.label} · {point.freshness === 'lost' ? 'Position updates lost' : point.freshness === 'stale' ? 'Stale position' : point.freshness === 'recent' ? 'Recent position' : 'Live position'} · {point.ageSeconds}s ago</Text>)}
+                {scene.missingMembers.map(member => <Text key={member.id} style={styles.settingsDetail}>{member.label} · No position available</Text>)}
+                {scene.memberCount === 0 ? <Text style={styles.settingsDetail}>No authorised position projection available. Separation and contact status unknown.</Text> : null}
+                <Text style={styles.settingsDetail}>Position freshness is not proof of radio reachability or rescue availability.</Text>
+              </> : null}
               {showFieldPositions ? (
                 <Text style={styles.warning}>Radio diagnostic observations are not authorised convoy members.</Text>
               ) : null}
@@ -789,15 +883,15 @@ export function ConvoyMap({
               <Text style={styles.floatingIcon}>{optionsOpen ? '×' : '☷'}</Text>
             </TouchableOpacity>
             <TouchableOpacity testID="convoy-control-microphone" accessibilityRole="button"
-              accessibilityLabel={microphone ? 'Convoy microphone' : 'Open Radio for dictation'}
-              accessibilityHint={microphone ? (microphone.active ? 'Tap again to finish listening early.' : 'Tap to dictate and automatically submit final recognised speech to the selected Radio conversation.') : 'Opens the existing Radio messenger. Does not start recording.'}
+              accessibilityLabel={microphone || operationalControls.integratedMicrophone ? 'Convoy microphone' : 'Open Radio for dictation'}
+              accessibilityHint={microphone ? (microphone.active ? 'Tap again to finish listening early.' : 'Tap to dictate and automatically submit final recognised speech to the selected Radio conversation.') : operationalControls.integratedMicrophone ? 'Microphone unavailable.' : 'Opens the existing Radio messenger. Does not start recording.'}
               accessibilityState={microphone ? {selected: microphone.phase === 'listening', disabled: microphone.phase === 'submitting'} : undefined}
-              disabled={microphone?.phase === 'submitting'}
+              disabled={microphone?.phase === 'submitting' || (!!operationalControls.integratedMicrophone && !microphone)}
               style={[styles.floatingMicButton, microphone?.phase === 'listening' && styles.micListening]}
               onPress={() => {
                 if (microphone?.needsDestination) changeSettings('radio');
                 else if (microphone) {setOptionsOpen(false); microphone.onPress();}
-                else operationalControls.onOpenRadio?.();
+                else if (!operationalControls.integratedMicrophone) operationalControls.onOpenRadio?.();
               }}>
               <View pointerEvents="none" style={styles.micGlyph}>
                 <View style={styles.micCapsule} />
@@ -813,6 +907,7 @@ export function ConvoyMap({
           </View>
           {microphone && !optionsOpen && !settingsPage ? (
             <View style={styles.micCaption} pointerEvents="box-none">
+              {!!operationalControls.navigationSummary && !microphone.active && <Text style={styles.micDestination}>{operationalControls.navigationSummary}</Text>}
               <Text style={styles.micDestination} numberOfLines={2} accessibilityLabel={'Microphone destination: ' + microphone.label}>{microphone.label}</Text>
               {microphone.phase === 'listening' ? <View style={styles.micMeter} accessibilityLabel={microphone.level === null ? 'Audio level unavailable' : 'Live microphone activity'}>
                 {[0.35, 0.6, 0.85, 1, 0.85, 0.6, 0.35].map((weight, i) => <View key={i} style={[styles.micBar, {height: 4 + 16 * weight * (microphone.level ?? 0)}]} />)}
@@ -832,16 +927,17 @@ export function ConvoyMap({
                 </TouchableOpacity>
                 <Text style={styles.settingsTitle}>{settingsPage === 'hub' ? 'Convoy settings' : ({
                   display: 'Map & display', offline: 'Offline maps', radio: 'Radio & microphone',
-                  gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Speech-to-text setup',
+                  gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Speech-to-text setup', navigation: 'Waypoints & navigation',
                 } as const)[settingsPage]}</Text>
               </View>
-              <ScrollView style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+              <ScrollView key={settingsPage} style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
                 {settingsPage === 'hub' ? ([
                   ['display', 'Map & display', mapSelectionLabel + ' · ' + orientation],
                   ['offline', 'Offline maps', readyPacks.length + ' verified local maps'],
                   ['radio', 'Radio & microphone', microphone.label],
                   ['gps', 'GPS & tracking', scene.self && !scene.self.lastKnown ? 'Fresh position available' : 'No fresh GPS fix'],
                   ['convoy', 'Convoy management', activeConvoyId ? 'Active convoy selected' : 'No active convoy'],
+                  ...(operationalControls.onSaveWaypoint ? [['navigation', 'Waypoints & navigation', 'Saved destinations · direct guidance'] as const] : []),
                 ] as const).map(([page, label, detail]) => <TouchableOpacity key={page} accessibilityRole="button" accessibilityLabel={label}
                   style={styles.settingsRow} onPress={() => changeSettings(page)}>
                   <Text style={styles.settingsLabel}>{label} ›</Text><Text style={styles.settingsDetail}>{detail}</Text>
@@ -927,18 +1023,20 @@ export function ConvoyMap({
 }
 
 const styles = StyleSheet.create({
+  trackingIndicator: {position: 'absolute', top: 64, left: 8, maxWidth: '72%', backgroundColor: '#432d08', borderRadius: 8, padding: 10, zIndex: 5},
   operationalContainer: {flex: 1, backgroundColor: '#101D23', position: 'relative'},
+  incomingMessageOverlay: {position: 'absolute', top: 116, left: 8, right: 8, maxHeight: '36%'},
   topActions: {position: 'absolute', top: 8, right: 8, gap: 8},
   topAction: {width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', alignItems: 'center'},
   cameraNotice: {position: 'absolute', top: 42, left: 8, right: 66, padding: 6, backgroundColor: colors.surface, borderRadius: 6},
   micListening: {backgroundColor: '#26734b', borderColor: '#aaffb7'},
-  micCaption: {position: 'absolute', bottom: 104, left: '12%', right: '12%', alignItems: 'center', gap: 3},
+  micCaption: {position: 'absolute', zIndex: 9, bottom: 104, left: '12%', right: '12%', alignItems: 'center', gap: 3},
   micDestination: {color: colors.textPrimary, backgroundColor: colors.surface, borderRadius: 7, fontSize: 12, fontWeight: '700', textAlign: 'center', paddingHorizontal: 8, paddingVertical: 4},
   micDetail: {color: colors.textPrimary, backgroundColor: colors.surface, borderRadius: 7, fontSize: 12, textAlign: 'center', padding: 6},
   micMeter: {height: 22, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.surface, borderRadius: 6, paddingHorizontal: 8},
   micBar: {width: 4, borderRadius: 2, backgroundColor: colors.accent},
   micCancel: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 10, backgroundColor: colors.surface},
-  settingsSurface: {position: 'absolute', top: 6, left: 6, right: 6, bottom: 6, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, elevation: 12},
+  settingsSurface: {position: 'absolute', zIndex: 20, top: 6, left: 6, right: 6, bottom: 6, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, elevation: 12},
   settingsHeader: {flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, borderBottomWidth: 1, borderColor: colors.border},
   settingsBack: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 8},
   settingsTitle: {color: colors.textPrimary, flex: 1, fontSize: 19, fontWeight: '800'},
@@ -957,7 +1055,7 @@ const styles = StyleSheet.create({
     width: '92%', maxWidth: 420, maxHeight: '55%', backgroundColor: colors.surface,
     borderRadius: 14, borderWidth: 1, borderColor: colors.border},
   operationalOptionsContent: {padding: 10, gap: 6},
-  floatingControls: {position: 'absolute', bottom: 30, left: 0, right: 0,
+  floatingControls: {position: 'absolute', zIndex: 10, bottom: 30, left: 0, right: 0,
     flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 16},
   floatingSideButton: {width: 56, height: 56, borderRadius: 28,
     backgroundColor: 'rgba(16,29,35,0.94)', borderWidth: 1, borderColor: colors.border,
@@ -1005,6 +1103,7 @@ const styles = StyleSheet.create({
   legendText: {color: colors.textSecondary, fontSize: 9},
   routeLine: {height: 3, backgroundColor: colors.accent, position: 'absolute'},
   trailLine: {height: 2, backgroundColor: '#64D6C0'},
+  importedRouteLine: {height: 2, backgroundColor: '#D5A8FF'},
   accuracyRing: {position: 'absolute', borderWidth: 1, borderColor: '#70CBFF',
     backgroundColor: 'rgba(112,203,255,0.10)'},
   fieldAnchor: {position: 'absolute', width: 0, height: 0},

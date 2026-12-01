@@ -4,7 +4,7 @@ work="$(realpath -m "$1")"
 out="$(realpath -m "$2")"
 mkdir -p "$work/natural-earth" "$out"
 mode="${3:-all}"
-case "$mode" in all|national|regional) ;; *) exit 2;; esac
+case "$mode" in all|national|regional|sources|natural-earth) ;; *) exit 2;; esac
 # Fixed upstream release, actual source file hashes recorded by the generator.
 ne="https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2"
 for layer in \
@@ -24,7 +24,8 @@ for layer in \
     fi
   done
 done
-if [ "$mode" != regional ]; then
+if [ "$mode" = natural-earth ]; then exit 0; fi
+if [ "$mode" = all ] || [ "$mode" = national ]; then
   python tools/maps/build_australian_offline_maps.py --natural-earth "$work/natural-earth" --output "$out" --region australia
   (cd "$out" && sha256sum -c australia.sha256)
 fi
@@ -81,6 +82,7 @@ test -s "$work/OSM-SOURCE.txt"
   osmium --version
   python -m pip freeze
 } > "$out/SOURCE-PROVENANCE.txt"
+if [ "$mode" = sources ]; then exit 0; fi
 for region in melbourne high-country; do
   case "$region" in
     melbourne) bbox="144.62,-38.15,145.51,-37.49";;

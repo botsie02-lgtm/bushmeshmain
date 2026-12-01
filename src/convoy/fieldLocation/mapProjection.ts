@@ -19,7 +19,9 @@ export function projectExplicitChannelMarkers(
     label: 'CHANNEL · ' + m.claimedLabel,
     coordinate: {latitude: m.latitude, longitude: m.longitude},
     receivedAtMs: m.receivedAtMs,
-    accuracyMeters: null,
+    accuracyMeters: m.details?.accuracyMeters ?? null,
+    ...(m.details ? {vehicleColor: m.details.color, speedKmh: m.details.speedKmh, headingDegrees: m.details.headingDegrees,
+      freshness: m.freshness, claimedFixTimeMs: m.claimedFixTimeMs} : {}),
     simulated: false,
     trust: 'unverified-channel',
   }));

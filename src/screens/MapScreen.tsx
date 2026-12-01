@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -25,6 +25,8 @@ import {
 } from '../convoy/operationalMarkers';
 import {ConvoyMap, ConvoyMapTileSource, OperationalMapControls} from '../maps/ConvoyMap';
 import {ConvoyOperationalMap} from '../convoy/ConvoyOperationalMap';
+import {ConvoyTripPanel} from '../convoy/navigation/ConvoyTripPanel';
+import {tripSegments, tripStore} from '../convoy/navigation/tripStore';
 import {ConvoyMapMember, ConvoyMapOverlay} from '../maps/convoyMapModel';
 import {projectOfflinePolyline, projectOfflineTrack} from '../maps/offlineTrackProjection';
 import {projectFieldChannelPositions, type FieldChannelPosition} from '../maps/fieldChannelPositionAdapter';
@@ -114,6 +116,8 @@ export function MapScreen({
   const {operationalMarkers} = useDrive();
   const {
     latestFix,
+    nativeSource,
+    status: locationStatus,
     trackPoints,
     trackDistanceMeters,
     trackStartedAtMs,
@@ -150,6 +154,17 @@ export function MapScreen({
     [trackPoints],
   );
   const trail = useMemo(() => projectOfflineTrack(trackPoints), [trackPoints]);
+  const tripSnapshot = useSyncExternalStore(tripStore.subscribe, tripStore.getSnapshot);
+  useEffect(() => {if (operationalControls) tripStore.initialize().catch(() => undefined);}, [operationalControls]);
+  const tripOverlays = useMemo<ConvoyMapOverlay[]>(() => {
+    if (!operationalControls || !tripSnapshot.ready) return [];
+    const selected = tripSnapshot.archive.trips.find(t => t.id === tripSnapshot.archive.selectedId);
+    if (!selected) return [];
+    const segments = tripSegments(selected).filter(s => s.length >= 2).slice(-32);
+    const budget = Math.max(2, Math.floor(128 / Math.max(1, segments.length)));
+    return segments.map((s, i) => ({id: 'native-trip:' + selected.id + ':' + i, kind: 'trail',
+      label: 'Recorded native GPS trip', points: projectOfflineTrack(s, budget).vertices}));
+  }, [operationalControls, tripSnapshot]);
   const [explicitChannelMarkers, setExplicitChannelMarkers] = useState<FieldChannelPosition[]>([]);
   const fieldChannelPositions = useMemo(
     () => [...explicitChannelMarkers, ...projectFieldChannelPositions(vehicles, nowMs)],
@@ -168,13 +183,14 @@ export function MapScreen({
       label: 'Local route engine',
       points: projectedRoute,
     }] : []),
-    ...(trail.vertices.length >= 2 ? [{
+    ...tripOverlays,
+    ...(!operationalControls && trail.vertices.length >= 2 ? [{
       id: 'local-recorded-trail',
       kind: 'trail' as const,
       label: 'Recorded GPS trail',
       points: trail.vertices,
     }] : []),
-  ], [overlays, projectedRoute, activePlan, trail]);
+  ], [overlays, projectedRoute, activePlan, trail, operationalControls, tripOverlays]);
   const movingTarget = useMemo(
     () => getMovingTargetGuidance(localPosition, navigationTargetVehicle, nowMs),
     [localPosition, navigationTargetVehicle, nowMs],
@@ -219,7 +235,11 @@ export function MapScreen({
   );
 
   if (operationalControls) {
-    return operationalControls.integratedMicrophone ? <ConvoyOperationalMap map={map} /> : map;
+    return operationalControls.integratedMicrophone ? <ConvoyOperationalMap map={map}
+      nativeNavigationFix={nativeSource && (locationStatus === 'tracking' || locationStatus === 'tracking-no-link') && latestFix?.nativeVerified === true ? {
+        latitude: latestFix.latitude, longitude: latestFix.longitude, receivedAtMs: latestFix.timestampMs,
+        headingDegrees: latestFix.headingDegrees ?? null, accuracyMeters: latestFix.accuracyMeters ?? null,
+      } : null} tripPanel={<ConvoyTripPanel />} /> : map;
   }
 
   return (

@@ -147,6 +147,9 @@ class BushMeshLocationModule(
     )
     val timestampMs = location.time.takeIf { it > 0L } ?: System.currentTimeMillis()
     val fix = Arguments.createMap().apply {
+      @Suppress("DEPRECATION")
+      val mocked = if (Build.VERSION.SDK_INT >= 31) location.isMock else location.isFromMockProvider
+      putBoolean("nativeVerified", location.provider == LocationManager.GPS_PROVIDER && !mocked && location.time > 0L)
       putDouble("latitude", location.latitude)
       putDouble("longitude", location.longitude)
       putDouble("timestampMs", timestampMs.toDouble())

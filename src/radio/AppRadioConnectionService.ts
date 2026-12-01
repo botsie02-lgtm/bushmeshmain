@@ -1105,6 +1105,22 @@ export class AppRadioConnectionService {
       !this.chatOperationActive && !this.snapshot.isWriting;
   }
 
+  /** Exact local carrier binding for explicitly consented, unverified telemetry. */
+  captureFieldLocationScope(configurationId: string) {
+    const radio = this.getChatRadio();
+    const epoch = this.chatSessionEpoch;
+    if (!radio || !this.isChatObservationCurrent(radio, epoch)) return null;
+    const captured = this.inboundBoundary.capturePrivateScope(radio, epoch, configurationId);
+    return captured ? {...captured, epoch} : null;
+  }
+
+  isFieldLocationScopeCurrent(scope: {config: ChatConfiguration; incarnation: number; revision: number; epoch: number}): boolean {
+    return scope.config.privateChannel && this.getChatRadio() === scope.config.radio &&
+      this.chatSessionEpoch === scope.epoch &&
+      this.inboundBoundary.isCurrent(scope.config.radio, scope.epoch,
+        scope.config.id, scope.incarnation, scope.revision);
+  }
+
   private async withChatPort<T>(
     expectedRadio: string,
     task: (port: MeshCoreChannelProvisioningPort, assertCurrent: () => void) => Promise<T>,
@@ -1282,6 +1298,44 @@ export class AppRadioConnectionService {
     await this.withChatPort(expected.radio, async port => {
       await this.requireChatConfiguration(port, expected);
     });
+  }
+
+  /** Nonzero does not imply private: exclude the default public key and
+   * hashtag channels (public deterministic keys). Never expose key material. */
+  private async requireFieldCredential(port: MeshCoreChannelProvisioningPort, config: ChatConfiguration): Promise<void> {
+    const channel = await this.requireChatConfiguration(port, config);
+    const key = meshCoreSecretToHex(channel.secret);
+    if (!config.privateChannel || /^0{32}$/.test(key) || key === '8B3387E9C5CDEA6AC9E5EDBAA115CD72' ||
+        channel.channelName.trim().startsWith('#') || /^public$/i.test(channel.channelName.trim())) {
+      throw new Error('Public channel is ineligible for position sharing.');
+    }
+  }
+
+  async verifyFieldLocationCredential(config: ChatConfiguration): Promise<void> {
+    await this.withChatPort(config.radio, async port => {await this.requireFieldCredential(port, config);});
+  }
+
+  /** Best-effort routine RF admission, not a reservation of firmware airtime.
+   * Readback uses the existing queue without holding the ordinary chat lock.
+   * A new ordinary command or mutation preempts an unsent routine position. */
+  async sendRoutineFieldLocation(scope: {config: ChatConfiguration; incarnation: number; revision: number; epoch: number},
+    text: string, guard: () => boolean): Promise<void> {
+    const session = this.snapshot.connectionOwner === 'android-native' ? this.nativeSession : this.meshCoreClient;
+    const current = () => guard() && this.isFieldLocationScopeCurrent(scope) &&
+      !this.snapshot.isWriting && !this.chatOperationActive &&
+      session === (this.snapshot.connectionOwner === 'android-native' ? this.nativeSession : this.meshCoreClient);
+    if (!session || !current() || !session.isCommandQueueIdle()) throw new Error('Routine position deferred.');
+    try {await this.requireFieldCredential(session, scope.config);}
+    catch (error) {
+      if (this.isFieldLocationScopeCurrent(scope)) {
+        this.inboundBoundary.clear();
+        this.chatSessionEpoch += 1;
+        this.patch({});
+      }
+      throw error;
+    }
+    if (!current() || !session.isCommandQueueIdle()) throw new Error('Routine position deferred.');
+    await session.sendChannelMessage(scope.config.slot, text, current);
   }
 
   /** Check and submit within the same guarded radio command ownership scope. */

@@ -35,6 +35,7 @@ import {SecureDataStatusBanner} from '../../components/SecureDataStatusBanner';
 import {SpeechStatusBanner} from '../../components/SpeechStatusBanner';
 import {ActiveConvoyCarrierProfile} from '../../convoy/carrierCredentials';
 import {ConnectedConvoyEnrolment} from '../../convoy/ui/ConnectedConvoyEnrolment';
+import {TravelGroupScreen} from '../../convoy/TravelGroupScreen';
 import {ConnectedDriveDashboard} from '../../drive/dashboard/ConnectedDriveDashboard';
 import {ConnectedFieldReadinessDashboard} from '../../drive/fieldReadiness/ConnectedFieldReadinessDashboard';
 import type {ConvoyMapMember} from '../../maps/convoyMapModel';
@@ -45,12 +46,13 @@ import {DriveScreen} from '../../screens/DriveScreen';
 import {LocationScreen} from '../../screens/LocationScreen';
 import {MapScreen} from '../../screens/MapScreen';
 import {RadioScreen} from '../../screens/RadioScreen';
+import type {RadioConversationScope} from '../../screens/radioMessenger/messengerModel';
 import {RadioMessagingSettingsScreen, RADIO_SETTINGS_LABELS, type RadioSettingsPage} from '../../screens/RadioMessagingSettingsScreen';
 import {colors} from '../../theme/colors';
 
 export type MainTab = 'drive' | 'radio' | 'convoy' | 'contacts' | 'device';
 type DriveView = 'home' | 'dashboard' | 'map' | 'legacy';
-type ConvoyView = 'map' | 'select' | 'tools' | 'enrolment';
+type ConvoyView = 'map' | 'select' | 'tools' | 'enrolment' | 'travel-group';
 type DeviceView = 'hub' | 'gps' | 'maps';
 
 /** Do not pass untrusted MeshCore contacts or legacy vehicle positions to
@@ -116,9 +118,11 @@ function Surface({
   );
 }
 
-function ConvoySelector({openTools, openEnrolment, openFieldSection}: {
+function ConvoySelector({openTools, openEnrolment, openFieldSection, openRadio, openTravelGroup}: {
   openTools: () => void;
   openEnrolment: () => void;
+  openRadio: () => void;
+  openTravelGroup: () => void;
   openFieldSection: (section: FieldPulseKind) => void;
 }): React.JSX.Element {
   const {
@@ -147,7 +151,7 @@ function ConvoySelector({openTools, openEnrolment, openFieldSection}: {
         eyebrow="OPERATIONAL STATE"
         title={activeConvoy?.displayName ?? 'No active convoy'}
         description={activeConvoy
-          ? 'Verified for the current local identity.'
+          ? 'Verified for the current local identity. Leaving the active convoy clears your selection only; it does not revoke membership or group keys.'
           : status === 'checking'
             ? 'Validating identity and saved selection…'
             : 'Connect a trusted identity and choose an authorised membership.'}>
@@ -197,6 +201,13 @@ function ConvoySelector({openTools, openEnrolment, openFieldSection}: {
         <Action label="View unavailable secure enrolment" onPress={openEnrolment} secondary />
       </Surface>
       <Surface
+        eyebrow="PRIVATE CHANNEL TRAVEL GROUP · NOT AUTHENTICATED"
+        title="Travel together using Radio"
+        description="Use the existing Radio chat creation and protected invitation flow to share a private channel. Channel access does not identify verified members, grant roles, or enable authenticated location sharing.">
+        <Action label="Manage private travel groups" onPress={openTravelGroup} />
+        <Action label="Open Radio chats and invitations" onPress={openRadio} secondary />
+      </Surface>
+      <Surface
         eyebrow="CARRIER SETUP"
         title="MeshCore carrier and legacy tools"
         description="Create/join a channel, adjust carrier settings and inspect legacy positions. A carrier PSK or invite is not proof of BushMesh membership.">
@@ -232,6 +243,8 @@ export function AppShell(): React.JSX.Element {
   const [radioPage, setRadioPage] = useState<RadioSettingsPage>('hub');
   const [directRadioPage, setDirectRadioPage] = useState(false);
   const [radioVisited, setRadioVisited] = useState(false);
+  const [requestedConversation, setRequestedConversation] = useState<RadioConversationScope | null>(null);
+  const clearRequestedConversation = useCallback(() => setRequestedConversation(null), []);
   const [radioRoomKeyboardOpen, setRadioRoomKeyboardOpen] = useState(false);
   const hideRadioTabs = activeTab === 'radio' && !radioSettingsOpen && radioRoomKeyboardOpen;
   useEffect(() => {if (activeTab === 'radio') setRadioVisited(true);}, [activeTab]);
@@ -442,6 +455,8 @@ export function AppShell(): React.JSX.Element {
                 onRoomKeyboardVisibilityChange={setRadioRoomKeyboardOpen}
                 onOpenMessagingSettings={openMessagingSettings}
                 onOpenRadioConnection={openRadioConnection}
+                requestedConversation={requestedConversation}
+                onConversationRequestHandled={clearRequestedConversation}
                 onOpenCarrierDetails={() => {
                   setConvoyView('tools');
                   setActiveTab('convoy');
@@ -459,6 +474,7 @@ export function AppShell(): React.JSX.Element {
               authorisedMembers={NO_AUTHORISED_MAP_MEMBER_POSITIONS}
               operationalControls={{
                 onOpenConvoy: () => setConvoyView('select'),
+                onOpenConversation: scope => {setRequestedConversation(scope); setActiveTab('radio');},
                 integratedMicrophone: true,
               }}
             />
@@ -470,8 +486,17 @@ export function AppShell(): React.JSX.Element {
               <ConvoySelector
                 openTools={() => setConvoyView('tools')}
                 openEnrolment={() => setConvoyView('enrolment')}
+                openRadio={() => setActiveTab('radio')}
+                openTravelGroup={() => setConvoyView('travel-group')}
                 openFieldSection={openFieldSection}
               />
+            </View>
+          ) : convoyView === 'travel-group' ? (
+            <View style={styles.screen}>
+              <View style={styles.subnav}>
+                <Action label="Back to convoy selection" onPress={() => setConvoyView('select')} secondary />
+              </View>
+              <TravelGroupScreen />
             </View>
           ) : convoyView === 'enrolment' ? (
             <View style={styles.screen}>

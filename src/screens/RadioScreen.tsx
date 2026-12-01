@@ -44,6 +44,9 @@ export type RadioScreenProps = {
   onOpenConversationMenu?: (scope: RadioConversationScope) => void;
   onOpenMessagingSettings?: () => void;
   onOpenRadioConnection?: () => void;
+  /** One-shot navigation only, with exact radio and configuration-generation identity. */
+  requestedConversation?: RadioConversationScope | null;
+  onConversationRequestHandled?: () => void;
   /**
    * Durable, non-secret radio ID and channel configuration generation from the
    * radio/history worker. Must be verified before use, not inferred from a
@@ -93,6 +96,7 @@ function ManagedRadioScreen(props: RadioScreenProps): React.JSX.Element {
 function RadioMessenger({
   onOpenCarrierDetails, onCreateChat, onJoinChat,
   onOpenChatSettings, onOpenConversationMenu, onOpenMessagingSettings, onOpenRadioConnection,
+  requestedConversation, onConversationRequestHandled,
   trustedScopes = [], verifiedMessageOwnership = NO_PROOF,
   unreadCounts = NO_UNREAD, onConversationRead, management, settingsVisible, tabVisible = true, onRoomKeyboardVisibilityChange,
 }: RadioScreenProps & {management?: ChatManagementController}): React.JSX.Element {
@@ -159,6 +163,7 @@ function RadioMessenger({
   const selectedRef = useRef(selectedScope);
   selectedRef.current = selectedScope;
   const lastNavigation = useRef<string | null>(null);
+  const handledConversationRequest = useRef<RadioConversationScope | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [notices, setNotices] = useState<Record<string, string>>({});
   const [uncertain, setUncertain] = useState<ReadonlySet<string>>(new Set());
@@ -365,6 +370,7 @@ function RadioMessenger({
   // View selection is navigation only. An external channel-index request can
   // open the currently observed room, never rewrite the actual carrier.
   useEffect(() => {
+    if (requestedConversation) return; // Full-identity navigation takes precedence over a legacy slot request.
     const navigation = viewedConversation?.kind === 'meshcore-channel'
       ? viewedConversation.channelIndex : null;
     if (navigation === lastNavigation.current) return;
@@ -378,7 +384,29 @@ function RadioMessenger({
     if (!scope) return;
     lastNavigation.current = navigation;
     setSelectedScope(scope);
-  }, [viewedConversation, liveScopes, trustedScopes]);
+  }, [viewedConversation, liveScopes, trustedScopes, requestedConversation]);
+
+  useEffect(() => {
+    if (!requestedConversation) {handledConversationRequest.current = null; return;}
+    if (!tabVisible || settingsVisible || handledConversationRequest.current === requestedConversation) return;
+    handledConversationRequest.current = requestedConversation;
+    const exact = liveScopes.find(scope => equalScope(scope, requestedConversation)) ??
+      durableScopes.find(scope => equalScope(scope, requestedConversation)) ?? null;
+    // Never substitute a reused slot or another conversation. A historical
+    // scope remains read-only unless its full identity is live-verified.
+    setManagementSelection(null);
+    setPendingChat(null);
+    setShowNew(false);
+    setShowUnattributed(false);
+    setShowDiagnostics(false);
+    setSettingsOpen(false);
+    setForwardingMessage(null);
+    setSearchRoom(false);
+    setSelectedScope(exact);
+    lastNavigation.current = exact?.channelIndex ?? null;
+    setViewedConversation(exact ? {kind: 'meshcore-channel', channelIndex: exact.channelIndex} : null);
+    onConversationRequestHandled?.();
+  }, [requestedConversation, onConversationRequestHandled, tabVisible, settingsVisible, liveScopes, durableScopes, setViewedConversation]);
 
   const activeKey = selectedScope ? conversationKey(selectedScope) : null;
   const activeDraft = activeKey ? drafts[activeKey] ?? (selectedScope ? preferencesFor(selectedScope)?.draft : '') ?? '' : '';

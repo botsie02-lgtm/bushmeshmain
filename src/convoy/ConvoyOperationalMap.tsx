@@ -1,5 +1,5 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {Alert, AppState, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {ConvoyMapProps, ConvoySettingsPage} from '../maps/ConvoyMap';
 import {devicePreferences} from '../device/devicePreferences';
 import {DEFAULT_CONVOY_PREFERENCES, ConvoyPreferences, ConvoyMicrophoneBinding} from '../device/devicePreferenceCodec';
@@ -7,12 +7,28 @@ import {useChatManagement} from '../radio/chatManagement/useChatManagement';
 import {ChatConfiguration, chatPreferenceStore} from '../radio/chatManagement/chatPreferences';
 import {useRadioConnection} from '../state/RadioConnectionContext';
 import {useBushMesh} from '../state/BushMeshContext';
+import {nativeSpeech} from '../native/NativeSpeech';
+import {convoySpeechPolicy} from '../speech/convoySpeechPolicy';
 import {useDictation, DictationDestination} from '../speech/VoiceComposerControls';
 import {VoiceReadinessPanel} from '../speech/VoiceReadinessPanel';
 import {DeviceGpsSettingsPanel} from '../components/DeviceGpsSettingsPanel';
 import {MapPackCatalogPanel} from '../components/MapPackCatalogPanel';
 import {colors} from '../theme/colors';
+import {useOperationalFieldTracking} from './fieldLocation/useOperationalFieldTracking';
+import {OperationalMessageWindow, DEFAULT_OVERLAY_DURATION_MS, OVERLAY_DURATIONS_MS, type IncomingConvoyNotice} from './operationalMessageWindow';
+import {conversationKey, equalScope} from '../screens/radioMessenger/messengerModel';
+import {useConvoyWaypoints} from './navigation/ConvoyWaypointPanel';
+import type {ConvoyMapFix} from '../maps/convoyMapModel';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
+
+import {evaluateVerifiedOperationalOverview} from './verifiedOperationalOverview';
+
+const INFORMATIONAL_QUICK_MESSAGES = [
+  {label: 'Regroup', text: 'Regroup requested.'},
+  {label: 'Hazard', text: 'Hazard reported. Proceed with caution.'},
+  {label: 'Stop', text: 'Stop when safe.'},
+  {label: 'Assistance', text: 'Assistance requested. Please respond.'},
+] as const;
 
 let submissionSequence = 0;
 const submissionPrefix = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
@@ -26,10 +42,22 @@ function Choice({label, detail, selected, onPress, disabled = false}: {label: st
 
 /** Operational Convoy UI only. Uses the same radio catalogue, owning service,
  * encrypted journal and finite native dictation as Radio; no background listener. */
-export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapProps>}) {
+export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel}: {
+  map: React.ReactElement<ConvoyMapProps>; nativeNavigationFix?: ConvoyMapFix | null; tripPanel?: React.ReactNode;
+}) {
+  const navigation = useConvoyWaypoints(nativeNavigationFix, map.props.nowMs);
   const management = useChatManagement();
   const radio = useRadioConnection();
   const history = useBushMesh();
+  const verifiedInput = map.props.operationalControls?.verifiedOperationalInput ?? null;
+  const [, setOverviewClock] = useState(0);
+  useEffect(() => {
+    if (!verifiedInput) return;
+    const timer = setInterval(() => setOverviewClock(value => value + 1), 5000);
+    return () => clearInterval(timer);
+  }, [verifiedInput]);
+  const overview = verifiedInput?.roster.convoyId === map.props.activeConvoyId
+    ? evaluateVerifiedOperationalOverview(verifiedInput, Date.now()) : null;
   const [prefs, setPrefs] = useState<ConvoyPreferences>(DEFAULT_CONVOY_PREFERENCES);
   const [loaded, setLoaded] = useState(false);
   const [loadDone, setLoadDone] = useState(false);
@@ -139,11 +167,98 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
           !unresolvedVoiceSubmission(live.current.history.channelMessages.filter(message => message.id !== id), bindingScope(captured)));
       }}};
   })() : undefined;
-  const dictation = useDictation(destination, page === null, !loaded);
+  const quickRef = useRef(false);
+  const quickConfirmation = useRef<object | null>(null);
+  const lastQuickAt = useRef<number | null>(null);
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickDetail, setQuickDetail] = useState('');
+  const dictation = useDictation(destination, page === null, !loaded || quickBusy);
+  const speechOwner = useRef({});
+  const microphoneIntent = useRef(false);
+  const microphoneAttempt = useRef(0);
+  const [audioDetail, setAudioDetail] = useState('');
+  const dictationActive = useRef(dictation.active);
+  dictationActive.current = dictation.active;
+  const tracking = useOperationalFieldTracking(management, !dictation.active && !quickBusy && !management.busy && !management.radioBusy);
+  const requestQuickMessage = (item: typeof INFORMATIONAL_QUICK_MESSAGES[number]) => {
+    const captured = destination;
+    if (!captured?.autoSubmit || !captured.isCurrent() || quickRef.current || quickConfirmation.current || dictationActive.current || microphoneIntent.current) return;
+    const confirmation = {};
+    quickConfirmation.current = confirmation;
+    const discard = () => {if (quickConfirmation.current === confirmation) quickConfirmation.current = null;};
+    Alert.alert('Send ' + item.label.toLowerCase() + ' message?', 'To ' + binding?.channelName + ': ' + item.text +
+      '\n\nOrdinary Radio message; sender authentication and peer delivery are not guaranteed. Does not dispatch emergency services.', [
+      {text: 'Cancel', style: 'cancel', onPress: discard},
+      {text: 'Send', onPress: () => {
+        if (quickConfirmation.current !== confirmation) return;
+        discard();
+        if (!captured.isCurrent() || quickRef.current || dictationActive.current || microphoneIntent.current || AppState.currentState !== 'active') return;
+        const now = Date.now();
+        if (lastQuickAt.current !== null && now - lastQuickAt.current < 15000) {
+          setQuickDetail('Wait before sending another quick message. Review Radio if the last outcome was uncertain.');
+          return;
+        }
+        quickRef.current = true;
+        lastQuickAt.current = now;
+        setQuickBusy(true);
+        setQuickDetail('Preparing verified Radio submission…');
+        const guard = () => quickRef.current && captured.isCurrent() && !dictationActive.current && AppState.currentState === 'active';
+        const port = captured.autoSubmit!;
+        port.prepare().then(() => {
+          if (!guard()) return 'Nothing sent. Destination or app state changed.';
+          return port.submit(item.text, guard);
+        }).then(result => {if (alive.current) setQuickDetail(result);})
+          .catch(() => {if (alive.current) setQuickDetail('Submission not completed. Review Radio before retrying.');})
+          .finally(() => {quickRef.current = false; if (alive.current) setQuickBusy(false);});
+      }},
+    ], {cancelable: true, onDismiss: discard});
+  };
+  const messageWindow = useRef(new OperationalMessageWindow());
+  const [incoming, setIncoming] = useState<IncomingConvoyNotice | null>(null);
+  const incomingRef = useRef(incoming);
+  incomingRef.current = incoming;
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  const scopeReady = loaded && !!chat && !!binding && !saving &&
+    radio.getChatRadio() === binding.radioId && radio.getChatSessionEpoch() === epoch && history.messageHistoryAvailable &&
+    history.messagePersistenceStatus === 'ready' && history.connectionStatus === 'Connected';
+  const scopeKey = scopeReady && binding ? conversationKey(bindingScope(binding)) : null;
+  const duration = prefs.messageOverlayDurationMs ?? DEFAULT_OVERLAY_DURATION_MS;
+  useLayoutEffect(() => {
+    const owner = speechOwner.current;
+    convoySpeechPolicy.activate(owner);
+    return () => convoySpeechPolicy.release(owner);
+  }, []);
+  useLayoutEffect(() => {
+    convoySpeechPolicy.update(speechOwner.current, scopeReady && binding ? bindingScope(binding) : null,
+      !foreground || page !== null || dictation.active || quickBusy);
+  }, [binding, scopeReady, foreground, page, dictation.active, quickBusy]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'background') {quickConfirmation.current = null; microphoneAttempt.current++;}
+      setForeground(state === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
+  useEffect(() => {
+    messageWindow.current.reset(scopeKey && binding && foreground ? bindingScope(binding) : null, Date.now());
+    incomingRef.current = null;
+    setIncoming(null);
+  }, [scopeKey, binding, foreground, epoch]);
+  useEffect(() => {
+    const visible = foreground && page === null && !dictation.active && !quickBusy && scopeReady;
+    const notice = messageWindow.current.consume(history.channelMessages, Date.now(), duration, visible);
+    if (!visible) {incomingRef.current = null; setIncoming(null);}
+    else if (notice) {incomingRef.current = notice; setIncoming(notice);}
+  }, [history.channelMessages, foreground, page, dictation.active, quickBusy, scopeReady, duration, scopeKey, epoch]);
+  useEffect(() => {
+    if (!incoming) return;
+    const timer = setTimeout(() => {if (incomingRef.current === incoming) {incomingRef.current = null; setIncoming(null);}}, duration);
+    return () => clearTimeout(timer);
+  }, [incoming, duration]);
   const cancelRef = useRef(dictation.cancel);
   cancelRef.current = dictation.cancel;
   const changePage = useCallback((next: ConvoySettingsPage | null) => {
-    if (next) cancelRef.current();
+    if (next) {quickConfirmation.current = null; microphoneAttempt.current++; cancelRef.current();}
     // Synchronous guard invalidation before React renders the new settings page.
     live.current.page = next;
     setPage(next);
@@ -158,23 +273,51 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
   const label = !binding ? 'Choose microphone chat' :
     (alias && alias !== binding.channelName ? alias + ' · ' + binding.channelName : binding.channelName) +
       ' · Ch ' + binding.channelIndex + (!chat ? ' · unavailable' : '');
-  const detail = dictation.state.detail && brief ? dictation.state.detail :
+  const detail = audioDetail || (dictation.state.detail && brief ? dictation.state.detail :
     !loadDone ? 'Loading settings…' : !loaded ? 'Protected settings unavailable' :
-    binding && !chat ? 'Connect / refresh or select a chat' : '';
+    binding && !chat ? 'Connect / refresh or select a chat' : '');
   const microphone = {
-    label, detail, phase: dictation.state.phase, level: dictation.state.level, active: dictation.active,
+    label, detail: quickBusy ? 'Submitting quick message…' : detail, phase: quickBusy ? 'submitting' : dictation.state.phase, level: dictation.state.level, active: dictation.active || quickBusy,
     needsDestination: !binding || !chat,
     onPress: () => {
       if (dictation.state.phase === 'listening') {dictation.confirm().catch(() => undefined); return;}
-      if (dictation.active) return;
-      dictation.start().catch(() => undefined);
+      if (dictation.active || quickRef.current || quickConfirmation.current || microphoneIntent.current || !destination?.isCurrent()) return;
+      microphoneIntent.current = true;
+      const attempt = ++microphoneAttempt.current;
+      const captured = destination;
+      const owner = speechOwner.current;
+      setAudioDetail('');
+      convoySpeechPolicy.setCapture(owner, true);
+      const current = () => alive.current && microphoneAttempt.current === attempt &&
+        captured.isCurrent() && AppState.currentState === 'active';
+      const start = async () => {
+        // Native ownership is authoritative, including manually started speech.
+        // Never interrupt critical output, and never start after failed stop.
+        const status = await nativeSpeech.getStatus();
+        if (!current()) return;
+        if (convoySpeechPolicy.hasOrdinaryPlayback() || status.speaking) {
+          const stopped = await nativeSpeech.stopOrdinary();
+          if (!current()) return;
+          if (!stopped) {setAudioDetail('Speech output is busy. Tap the microphone again when it is ready.'); return;}
+        }
+        if (current()) await dictation.start();
+      };
+      start().catch(() => {
+        if (current()) setAudioDetail('Audio ownership could not be checked. Nothing sent.');
+      }).finally(() => {
+        microphoneIntent.current = false;
+        convoySpeechPolicy.setCapture(owner, false);
+      });
     },
-    onCancel: dictation.cancel,
+    onCancel: () => {microphoneAttempt.current++; dictation.cancel();},
   };
   const select = (candidate: ChatConfiguration) => {
     const next = bindingFor(candidate, management.preferences);
     if (!next || !management.ready || radio.getChatRadio() !== next.radioId ||
         radio.getChatSessionEpoch() !== epoch || management.busy || management.radioBusy) return;
+    quickConfirmation.current = null;
+    microphoneAttempt.current++;
+    setAudioDetail('');
     dictation.cancel();
     persist({microphone: next}).catch(() => undefined);
   };
@@ -193,18 +336,72 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
         detail={'Channel ' + candidate.slot + ' · ' + candidate.name} selected={bindingMatches(binding, next)}
         disabled={!loaded || saving || busy || radioBusy} onPress={() => select(candidate)} />] : [];
     }) : <Text style={styles.detail}>Verified catalogue not ready. Refresh after connecting.</Text>}
+    <Text style={styles.label}>Incoming message display</Text>
+    <Text style={styles.detail}>Only newly received messages locally associated with the selected microphone chat. Sender identity is unverified; all messages remain in Radio history.</Text>
+    {OVERLAY_DURATIONS_MS.map(value => <Choice key={value} label={(value / 1000) + ' seconds'} selected={duration === value} disabled={!loaded || saving} onPress={() => {persist({messageOverlayDurationMs: value}).catch(() => undefined);}} />)}
     <Choice label="Clear microphone destination" disabled={!loaded || saving || !binding} onPress={() => {persist({microphone: null}).catch(() => undefined);}} />
   </View>;
-  return React.cloneElement(map, {operationalControls: {
+  return React.cloneElement(map, {liveFieldPositions: tracking.positions, overlays: [...(map.props.overlays ?? []), ...navigation.overlays], operationalControls: {
     ...map.props.operationalControls!,
-    microphone, settingsPage: page, onSettingsPageChange: changePage,
+    microphone, trackingSharing: tracking.sharing, settingsPage: page, onSettingsPageChange: changePage,
+    verifiedOverviewPanel: <View style={styles.panel}>
+      <Text style={styles.label}>Authenticated operational status</Text>
+      {!overview ? <Text style={styles.detail}>Unavailable: current verified tracking and membership projection required.</Text> : <>
+        {overview.members.map(member => <Text key={member.id} style={styles.detail}>{member.label}: {member.contact.replace(/-/g, ' ')} · position {member.position}</Text>)}
+        {overview.members.length === 0 ? <Text style={styles.detail}>No other authorised members.</Text> : null}
+        {overview.gaps.map(gap => <Text key={JSON.stringify([gap.aheadId, gap.behindId])} style={styles.detail}>{gap.aheadId} – {gap.behindId}: {gap.decision.state} {gap.estimatedMeters !== null ? '· approx. ' + Math.round(gap.estimatedMeters) + ' m' : '· separation unavailable'}</Text>)}
+        {map.props.operationalControls?.onChangeFormationGapThresholds ? [[300, 600], [600, 1000], [1000, 1800]].map(([caution, critical]) => <Choice key={caution} label={'Gap thresholds: ' + caution + ' / ' + critical + ' m'} selected={verifiedInput?.formation.cautionGapMeters === caution && verifiedInput?.formation.criticalGapMeters === critical} onPress={() => map.props.operationalControls?.onChangeFormationGapThresholds?.(caution, critical)} />) : null}
+        <Text style={styles.detail}>Contact reflects authenticated updates, not guaranteed radio reachability. Gap status requires fresh positions and known accuracy.</Text>
+      </>}
+    </View>,
+    informationalQuickMessages: <View style={styles.panel}>
+      <Text style={styles.label}>Quick Radio messages</Text>
+      <Text style={styles.detail}>To {label}. Ordinary, unverified requests; not emergency dispatch.</Text>
+      {INFORMATIONAL_QUICK_MESSAGES.map(item => <Choice key={item.label} label={item.label} disabled={!destination || quickBusy || dictation.active} onPress={() => requestQuickMessage(item)} />)}
+      {!!quickDetail && <Text style={styles.detail} accessibilityLiveRegion="polite">{quickDetail}</Text>}
+    </View>,
+    incomingMessageOverlay: incoming && scopeReady && foreground && !dictation.active && !quickBusy && page === null ?
+      <View style={styles.incoming} accessibilityLiveRegion="polite">
+        <Text style={styles.label} numberOfLines={1}>{incoming.conversation} · {new Date(incoming.receivedAtMs).toLocaleTimeString()}</Text>
+        <Text style={styles.detail}>{incoming.sender} · Informational only</Text>
+        <ScrollView style={styles.incomingText} nestedScrollEnabled>
+          <Text style={styles.label}>{incoming.text}</Text>
+        </ScrollView>
+        <View style={styles.incomingActions}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss incoming message" onPress={() => {incomingRef.current = null; setIncoming(null);}} style={styles.incomingAction}><Text style={styles.label}>Dismiss</Text></TouchableOpacity>
+          {binding && map.props.operationalControls?.onOpenConversation ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Open associated Radio conversation" onPress={() => {
+            const state = live.current;
+            const scope = bindingScope(binding);
+            if (!alive.current || !state.loaded || savingRef.current || state.page !== null ||
+                AppState.currentState !== 'active' || dictationActive.current || microphoneIntent.current || quickRef.current ||
+                incomingRef.current !== incoming || !bindingMatches(binding, selectedRef.current) ||
+                !bindingMatches(binding, state.binding) || state.chat?.id !== binding.configurationId ||
+                state.epoch !== epoch || state.radio.getChatRadio() !== binding.radioId ||
+                state.radio.getChatSessionEpoch() !== epoch || state.history.connectionStatus !== 'Connected' ||
+                !state.history.messageHistoryAvailable || state.history.messagePersistenceStatus !== 'ready' ||
+                !state.history.channelMessages.some(message => message.id === incoming.id &&
+                  message.direction === 'received' && message.conversation?.provenance === 'local-observation' &&
+                  equalScope(scope, message.conversation))) return;
+            incomingRef.current = null;
+            setIncoming(null);
+            map.props.operationalControls?.onOpenConversation?.(scope);
+          }} style={styles.incomingAction}><Text style={styles.label}>Open chat</Text></TouchableOpacity> : null}
+        </View>
+      </View> : null,
+    waypointSavingEnabled: navigation.canSave,
+    navigationSummary: navigation.summary,
+    onSaveWaypoint: coordinate => {
+      changePage('navigation');
+      navigation.save(coordinate).catch(() => undefined);
+    },
     preferredMapId: prefs.mapId, preferredOrientation: prefs.orientation,
     settingsSaving: saving,
     onMapPreference: id => {persist({mapId: id}).catch(() => undefined);},
     onOrientationPreference: orientation => {persist({orientation}).catch(() => undefined);},
     settingsPanels: {
       radio: radioPanel, speech: <VoiceReadinessPanel />, offline: <MapPackCatalogPanel />,
-      gps: <DeviceGpsSettingsPanel />,
+      gps: <><DeviceGpsSettingsPanel />{tracking.panel}</>,
+      navigation: <>{navigation.panel}{tripPanel}</>,
       convoy: <Text style={styles.detail}>Select an available operational convoy or use the existing management tools. Radio chat selection is independent of authenticated membership.</Text>,
       display: error ? <Text style={styles.detail}>{error}</Text> : null,
     },
@@ -212,6 +409,10 @@ export function ConvoyOperationalMap({map}: {map: React.ReactElement<ConvoyMapPr
 }
 const styles = StyleSheet.create({
   panel: {gap: 10},
+  incoming: {flexShrink: 1, padding: 8, gap: 4, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 10},
+  incomingText: {flexShrink: 1},
+  incomingActions: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
+  incomingAction: {minHeight: 48, justifyContent: 'center', paddingHorizontal: 8},
   choice: {minHeight: 54, borderWidth: 1, borderColor: colors.border, borderRadius: 9, padding: 12, gap: 4},
   selected: {borderColor: colors.accent, borderWidth: 2},
   label: {color: colors.textPrimary, fontSize: 15, fontWeight: '700'},

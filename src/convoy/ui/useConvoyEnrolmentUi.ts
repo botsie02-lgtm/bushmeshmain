@@ -2,6 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {checkedMembership} from '../../app/activeContext/operationalConvoy';
 import {useActiveOperationalConvoy} from '../../app/activeContext/ActiveOperationalConvoyContext';
 import type {ConvoyMembershipService} from '../membership/ConvoyMembershipService';
+import {observeOperationalRoster} from '../membership/operationalRoster';
 import type {ConvoySecurityV1Port} from '../membership/securityV1';
 import type {ConvoyInvitation, ConvoyMembershipSnapshot} from '../membership/model';
 import type {PendingJoinViewV3} from '../enrolmentV3';
@@ -116,29 +117,21 @@ export function useConvoyEnrolmentUi({
       const administration = await service.listAdministration();
       let verifiedSelection: EnrolmentUiInput['verifiedSelection'] = null;
       let roster: VerifiedRosterView | null = null;
-      if (selectionId !== null) {
-        const current = checkedMembership(
-          await service.resolveAuthorized(selectionId, identity.deviceId),
-          selectionId,
-          identity.deviceId,
-        );
-        if (current && current.membershipRecordRef === selectionRecord) {
-          const members = await service.listMembers(selectionId);
-          // Recheck after reading roster to close a revoke/epoch transition race.
-          const later = checkedMembership(
-            await service.resolveAuthorized(selectionId, identity.deviceId),
-            selectionId,
-            identity.deviceId,
-          );
-          if (later && later.membershipRecordRef === current.membershipRecordRef) {
-            verifiedSelection = later;
-            roster = {
-              convoyId: selectionId,
-              localIdentityRef: identity.deviceId,
-              membershipRecordRef: later.membershipRecordRef,
-              members,
-            };
-          }
+      if (selectionId !== null && selectionRecord !== null) {
+        const observation = await observeOperationalRoster(service, identityProvider, {
+          convoyId: selectionId,
+          localIdentityRef: identity.deviceId,
+          membershipRecordRef: selectionRecord,
+        });
+        if (observation && observation.localFingerprint === identity.fingerprint &&
+          observation.localKeyEpoch === identity.keyEpoch) {
+          verifiedSelection = observation.membership;
+          roster = {
+            convoyId: selectionId,
+            localIdentityRef: identity.deviceId,
+            membershipRecordRef: observation.membership.membershipRecordRef,
+            members: observation.members,
+          };
         }
       }
       if (token === generation.current) {

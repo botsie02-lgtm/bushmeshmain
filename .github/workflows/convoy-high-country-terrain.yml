@@ -1,0 +1,82 @@
+name: Optional High Country terrain research
+on:
+  push:
+    branches: [feature/convoy-advanced-navigation-v1]
+    paths:
+      - 'tools/maps/build_high_country_terrain.py'
+      - 'tools/maps/build_australian_offline_maps.py'
+      - 'tools/maps/build_australian_offline_maps.sh'
+      - '.github/workflows/convoy-high-country-terrain.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  terrain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install source and raster utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y osmium-tool gdal-bin fonts-dejavu-core
+          python -m pip install --only-binary=:all: 'numpy<3' 'Pillow==11.3.0' 'shapely==2.1.1' 'pyshp==2.3.1' 'osmium==4.0.2' 'rasterio==1.4.3'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
+      - name: Acquire reviewed raw sources, not rendered tiles
+        run: |
+          set -euo pipefail
+          mkdir -p terrain-output source
+          echo 'b271c01b7197858d908058b749a62f43bb9d0a0c663186707d0dc24a2ced76a3  accepted-source/high-country.osm.pbf' | sha256sum -c
+          cp accepted-source/high-country.osm.pbf source/
+          cp accepted-source/OSM-SOURCE.txt terrain-output/
+          printf 'Accepted raw clip run 46351522554; source clip SHA-256 b271c01b7197858d908058b749a62f43bb9d0a0c663186707d0dc24a2ced76a3\n' > terrain-output/SOURCE-PROVENANCE.txt
+          bash tools/maps/build_australian_offline_maps.sh source terrain-output natural-earth
+          URL=https://dea-public-data.s3-ap-southeast-2.amazonaws.com/projects/elevation/ga_srtm_dem1sv1_0/dems1sv1_0.tif
+          curl -fLSsI --retry 3 --max-time 120 "$URL" > terrain-output/DEM-SOURCE-HEADERS.txt
+          gdal_translate -projwin 145.85 -36.45 147.85 -37.75 -projwin_srs EPSG:4326 -of GTiff "/vsicurl/$URL" source/dem-clip.tif
+          gdalwarp -t_srs EPSG:3857 -tr 30 30 -r bilinear -dstnodata -9999 source/dem-clip.tif source/dem-mercator.tif
+          python - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          def digest(p):
+              with Path(p).open('rb') as stream:
+                  return hashlib.file_digest(stream, 'sha256').hexdigest()
+          Path('terrain-output/DEM-SOURCE.json').write_text(json.dumps(dict(
+              product='ga_srtm_dem1sv1_0', measurement='dem_s', source='DEA public S3 smoothed DEM',
+              license='CC BY 4.0', originalRegionalClipSha256=digest('source/dem-clip.tif'),
+              projectedClipSha256=digest('source/dem-mercator.tif'),
+              upstreamHeaders=Path('terrain-output/DEM-SOURCE-HEADERS.txt').read_text()), indent=2))
+          PY
+      - name: Generate optional terrain archive and verify all raster tiles
+        run: |
+          set -euo pipefail
+          python tools/maps/build_high_country_terrain.py --natural-earth source/natural-earth --osm source/high-country.osm.pbf --dem source/dem-mercator.tif --source-record terrain-output/DEM-SOURCE.json --output terrain-output
+          (cd terrain-output && sha256sum -c high-country-terrain.sha256)
+          cat > terrain-output/LICENCES.txt <<'EOF'
+          © Commonwealth of Australia (Geoscience Australia), SRTM-derived 1 Second Digital Elevation Models v1.0, product 72759, smoothed DEM; CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+          Source https://knowledge.dea.ga.gov.au/data/external-data/ga-srtm-1-second-dem/
+          Modified by clipping, reprojection, hillshade and contour rendering.
+          © OpenStreetMap contributors, ODbL 1.0 https://www.openstreetmap.org/copyright
+          Natural Earth public domain https://www.naturalearthdata.com/about/terms-of-use/
+          Not a road-routing graph; no track legality, availability or safety guarantee.
+          Optional only; no changes to accepted Australian, Melbourne or High Country archives.
+          EOF
+          cp source/dem-clip.tif terrain-output/
+          cp source/high-country.osm.pbf terrain-output/
+          (cd terrain-output && sha256sum dem-clip.tif high-country.osm.pbf > raw-regional-sources.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: high-country-terrain-research-${{ github.sha }}
+          path: terrain-output/
+          if-no-files-found: error
+          retention-days: 30

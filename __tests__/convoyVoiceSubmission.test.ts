@@ -109,3 +109,20 @@ test('unresolved history blocks only the bound chat and distinguishes known not-
   expect(unresolvedVoiceSubmission([{...record, status: 'failed', submissionNotAttempted: true}], scope)).toBe(false);
   expect(unresolvedVoiceSubmission([{...record, status: 'accepted'}], scope)).toBe(false);
 });
+
+test('overlay duration is protected, whitelisted and survives a fresh preferences store', async () => {
+  let stored: string | null = null;
+  const port = {loadDevicePreferences: async () => stored,
+    saveDevicePreferences: async (value: string) => {stored = value; return true;}};
+  const store = new DevicePreferencesStore(port);
+  for (const messageOverlayDurationMs of [4000, 8000, 15000] as const) {
+    await store.update({convoy: {...DEFAULT_CONVOY_PREFERENCES, microphone: binding, messageOverlayDurationMs}});
+    const reopened = new DevicePreferencesStore(port);
+    await reopened.initialize();
+    expect(reopened.getSnapshot().convoy).toMatchObject({microphone: binding, messageOverlayDurationMs});
+  }
+  for (const invalid of [0, -1, 60000, '8000', null]) {
+    expect(decodeDevicePreferences(JSON.stringify({...DEFAULT_DEVICE_PREFERENCES,
+      convoy: {...DEFAULT_CONVOY_PREFERENCES, messageOverlayDurationMs: invalid}})).convoy?.messageOverlayDurationMs).toBeUndefined();
+  }
+});

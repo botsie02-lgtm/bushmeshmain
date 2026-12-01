@@ -16,6 +16,7 @@ import {BushMeshLocationFix} from './positionPlanner';
 import {gpsAcquisitionHint} from '../device/gps/gpsPreferenceCodec';
 
 type NativeGpsFix = {
+  nativeVerified?: boolean;
   latitude: number;
   longitude: number;
   timestampMs: number;
@@ -58,6 +59,7 @@ function toLocationFix(value: NativeGpsFix): BushMeshLocationFix | null {
     latitude,
     longitude,
     timestampMs,
+    ...(value.nativeVerified === true ? {nativeVerified: true} : {}),
     altitudeMeters: asFiniteNumber(value.altitudeMeters),
     speedKmh: asFiniteNumber(value.speedKmh),
     headingDegrees: asFiniteNumber(value.headingDegrees),

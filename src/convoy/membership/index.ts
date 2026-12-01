@@ -19,3 +19,6 @@ export type {
   ConvoyJoinRequest, ConvoyMembershipSnapshot, ConvoyRegistryEntry,
   ConvoyRole, ConvoyMemberPresence,
 } from './model';
+
+export {observeOperationalRoster} from './operationalRoster';
+export type {OperationalRosterObservation} from './operationalRoster';

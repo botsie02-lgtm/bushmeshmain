@@ -45,6 +45,16 @@ export class InboundConversationBoundary {
     const associated = matched && this.read === b && b.empty && incarnation !== undefined;
     return {config, incarnation: associated ? incarnation : undefined, revision: this.revision};
   }
+  /** Capture an exact, current local observation boundary; never a peer identity. */
+  capturePrivateScope(radio: string, epoch: number, id: string) {
+    const b = this.binding;
+    const config = b?.configs.find(c => c.id === id && c.privateChannel);
+    const incarnation = b?.incarnations[id];
+    if (!b || !config || b.radio !== radio || b.epoch !== epoch || !b.empty ||
+        incarnation === undefined) return null;
+    return {config: {...config}, incarnation, revision: this.revision};
+  }
+
   isCurrent(radio: string, epoch: number, id: string, incarnation: number, revision: number): boolean {
     const b = this.binding;
     return revision === this.revision && !!b && b.radio === radio && b.epoch === epoch &&

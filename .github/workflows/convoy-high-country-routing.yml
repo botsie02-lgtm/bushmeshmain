@@ -1,0 +1,86 @@
+name: High Country regional routing research
+on:
+  push:
+    branches: [feature/convoy-advanced-navigation-v1]
+    paths:
+      - '.github/workflows/convoy-high-country-routing.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  graph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
+      - name: Verify licensed bounded regional raw OSM source
+        run: |
+          set -euo pipefail
+          mkdir -p routing-output
+          echo 'b271c01b7197858d908058b749a62f43bb9d0a0c663186707d0dc24a2ced76a3  accepted-source/high-country.osm.pbf' | sha256sum -c
+          cp accepted-source/high-country.osm.pbf accepted-source/OSM-SOURCE.txt routing-output/
+          printf 'Accepted raw clip run 46351522554, complete ways; regional boundary restrictions may be incomplete.\n' > routing-output/SOURCE-PROVENANCE.txt
+      - name: Build genuine road graph with pinned OSRM release
+        run: |
+          set -euo pipefail
+          image=ghcr.io/project-osrm/osrm-backend:v5.27.1
+          docker pull "$image"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+          echo "$digest" > routing-output/ENGINE-IMAGE.txt
+          docker run --rm --user "$(id -u):$(id -g)" --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-extract -t 2 -p /opt/car.lua /data/high-country.osm.pbf
+          docker run --rm --user "$(id -u):$(id -g)" --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-partition -t 2 /data/high-country.osrm
+          docker run --rm --user "$(id -u):$(id -g)" --network none --memory 5g -v "$PWD/routing-output:/data" "$digest" osrm-customize -t 2 /data/high-country.osrm
+      - name: Exercise actual graph inside network-isolated namespace
+        run: |
+          set -euo pipefail
+          image=$(cat routing-output/ENGINE-IMAGE.txt)
+          id=$(docker run -d --user "$(id -u):$(id -g)" --network none --memory 4g -v "$PWD/routing-output:/data:ro" "$image" osrm-routed --algorithm mld -t 2 /data/high-country.osrm)
+          trap 'docker logs "$id"; docker rm -f "$id"' EXIT
+          test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$id")" = none
+          pid=$(docker inspect -f '{{.State.Pid}}' "$id")
+          for attempt in $(seq 1 30); do
+            if sudo nsenter -t "$pid" -n curl -fsS --max-time 10 'http://127.0.0.1:5000/route/v1/driving/146.088,-37.053;146.251,-37.105?overview=full&geometries=geojson&steps=true&radiuses=300;300' > routing-output/route-proof.json; then break; fi
+            sleep 2
+          done
+          sudo nsenter -t "$pid" -n curl -sS --max-time 10 'http://127.0.0.1:5000/route/v1/driving/150,-34;146.251,-37.105?radiuses=100;100' > routing-output/outside-proof.json
+          python - <<'PY'
+          import json,math
+          from pathlib import Path
+          p=Path('routing-output')
+          result=json.loads((p/'route-proof.json').read_text())
+          assert result['code']=='Ok'
+          r=result['routes'][0]
+          geometry=r['geometry']['coordinates']
+          assert len(geometry)>5 and r['distance']>1000 and r['duration']>0
+          assert all(w['distance']<=300 for w in result['waypoints'])
+          assert json.loads((p/'outside-proof.json').read_text())['code'] in ('NoSegment','NoRoute')
+          assert all(146.0<=x<=147.7 and -37.6<=y<=-36.6 for x,y in geometry)
+          print('OFFLINE_OSRM_GRAPH_PROOF',len(geometry),r['distance'],r['duration'])
+          PY
+          cat > routing-output/LICENCES.txt <<'EOF'
+          OSRM v5.27.1 BSD-2-Clause https://github.com/Project-OSRM/osrm-backend
+          © OpenStreetMap contributors, ODbL 1.0 https://www.openstreetmap.org/copyright
+          Regional source PBF included for database provenance and redistribution.
+          Standard car profile research; NOT a verified 4WD navigation solution, no access/closure guarantee.
+          No Android engine is attached or activated by this experiment.
+          EOF
+          (cd routing-output && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          du -b routing-output/high-country.osrm* | tee routing-output/GRAPH-SIZES.txt
+          (cd routing-output && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: high-country-routing-research-${{ github.sha }}
+          path: routing-output/
+          if-no-files-found: error
+          retention-days: 30

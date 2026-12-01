@@ -57,7 +57,12 @@ class HistoryNativeStorageTest {
     } finally {
       instrumentation.runOnMainSync { activity.finish() }
       context.deleteSharedPreferences(name)
-      KeyStore.getInstance("AndroidKeyStore").apply { load(null); if (containsAlias(alias)) deleteEntry(alias) }
+      android.util.AtomicFile(java.io.File(context.noBackupFilesDir, name + "_trips.enc")).delete()
+      KeyStore.getInstance("AndroidKeyStore").apply {
+        load(null)
+        if (containsAlias(alias)) deleteEntry(alias)
+        if (containsAlias(alias + "_trips")) deleteEntry(alias + "_trips")
+      }
     }
   }
 
@@ -78,6 +83,39 @@ class HistoryNativeStorageTest {
     assertFalse(nativeCall { store.loadMessages(it) }.first)
     assertTrue(prefs.edit().putString("encrypted_messages_snapshot", currentEnvelope).commit())
     assertTrue(nativeCall { store.loadMessages(it) } == Pair(true, snapshot))
+  }
+
+  @Test fun independentTripArchiveNativeCapacityAndReadback() = withScratch { store, prefs, alias ->
+    val radio = """{"version":1,"savedAtMs":1,"messages":[]}"""
+    assertTrue(nativeCall { store.saveMessages(radio, it) }.first)
+    val original = prefs.getString("encrypted_messages_snapshot", null)
+    val sample = buildString {
+      append("""{"version":1,"activeId":null,"selectedId":"trip-1","trips":[{"id":"trip-1","name":"Synthetic test","startedAtMs":0,"points":[""")
+      repeat(6000) { i ->
+        if (i > 0) append(',')
+        append("""{"latitude":-37.1,"longitude":146.2,"timestampMs":${i * 10000L},"recordedAtMs":${i * 10000L},"accuracyMeters":8,"altitudeMeters":null,"segmentStart":${i == 0}}""")
+      }
+      append("]}]}")
+    }
+    val start = SystemClock.elapsedRealtime()
+    assertTrue(nativeCall { store.saveConvoyTrips(sample, it) }.first)
+    val writeMs = SystemClock.elapsedRealtime() - start
+    val readStart = SystemClock.elapsedRealtime()
+    assertEquals(Pair(true, sample), nativeCall { store.loadConvoyTrips(it) })
+    val readMs = SystemClock.elapsedRealtime() - readStart
+    assertFalse(nativeCall { store.saveConvoyTrips("x".repeat(1800001), it) }.first)
+    assertEquals(Pair(true, sample), nativeCall { store.loadConvoyTrips(it) })
+    assertEquals(original, prefs.getString("encrypted_messages_snapshot", null))
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val file = java.io.File(context.noBackupFilesDir, alias + "_trips.enc")
+    val envelope = file.readBytes()
+    assertFalse(String(envelope, Charsets.US_ASCII).contains("Synthetic test"))
+    file.writeText("v1:broken:broken")
+    assertFalse(nativeCall { store.loadConvoyTrips(it) }.first)
+    assertEquals("v1:broken:broken", file.readText())
+    file.writeBytes(envelope)
+    assertEquals(Pair(true, sample), nativeCall { store.loadConvoyTrips(it) })
+    report("CONVOY_TRIP_NATIVE_SCALE points=6000 bytes=${sample.length} envelopeBytes=${envelope.size} writeMs=$writeMs readMs=$readMs pssKb=${Debug.getPss()}")
   }
 
   private val config = "a".repeat(64)

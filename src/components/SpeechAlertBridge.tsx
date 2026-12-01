@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef} from 'react';
 
 import {nativeSpeech} from '../native/NativeSpeech';
+import {convoySpeechPolicy} from '../speech/convoySpeechPolicy';
 import {
   isSpeakableCriticalAlert,
   speechForCriticalAlert,
@@ -34,6 +35,9 @@ export function SpeechAlertBridge(): null {
     }
 
     lastSpokenIdRef.current = newestSpeakable.id;
+    // Legacy radio quick actions cannot be promoted into authenticated
+    // operational Convoy speech; do not replay on leaving the map.
+    if (!convoySpeechPolicy.permitsLegacyCriticalSpeech()) return;
     nativeSpeech
       .speak(speechForCriticalAlert(newestSpeakable), true)
       .catch(() => {

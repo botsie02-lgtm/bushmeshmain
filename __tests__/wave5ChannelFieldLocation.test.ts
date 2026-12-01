@@ -2,6 +2,8 @@ import {MeshCoreInboundInbox} from '../src/meshcore/meshcoreInboundInbox';
 import {
   ChannelFieldLocationSession,
   CHANNEL_FIELD_PRIVACY_WARNING,
+  FieldAirtimeLedger,
+  operationalFieldIntervalMs,
   type ChannelFieldRadioPort,
   type AndroidFieldLocationSnapshot,
 } from '../src/convoy/fieldLocation/ChannelFieldLocationSession';
@@ -323,5 +325,106 @@ describe('MeshCore durable inbox retains its original consumer alongside field l
     expect(persisted).toEqual(['ordinary message']);
     expect(inbox.pendingCount()).toBe(0);
     unobserve(); unset();
+  });
+});
+
+describe('operational BMFL2 tracking qualification', () => {
+  const sessions: ChannelFieldLocationSession[] = [];
+  afterEach(() => {sessions.splice(0).forEach(s => s.dispose());});
+  const metadata = {color: 'orange' as const, accuracyMeters: 8, speedKmh: 50, headingDegrees: 90};
+
+  it('round trips metadata, validates bounds, accepts firmware label without authenticating it', () => {
+    const value = {session: 'aa'.repeat(12), sequence: 1, issuedAtMs: START,
+      latitude: -37.81, longitude: 144.96, claimedLabel: 'Vehicle_A', details: metadata};
+    const text = encodeUnverifiedChannelPosition(value);
+    expect(text).toMatch(/^BMFL2\|/);
+    expect(text.length).toBeLessThanOrEqual(110);
+    expect(decodeUnverifiedChannelPosition('Radio A: ' + text)).toEqual(value);
+    expect(decodeUnverifiedChannelPosition(text.replace(/\|90$/, '|360'))).toBeNull();
+    expect(decodeUnverifiedChannelPosition(text + '|extra')).toBeNull();
+  });
+
+  it('slows stationary and poor accuracy fixes, honours supported cadence', () => {
+    const previous = fix(START).fix!;
+    const stationary = {...previous, timestampMs: START + 60_000};
+    expect(operationalFieldIntervalMs(previous, stationary, 60)).toBe(180_000);
+    expect(operationalFieldIntervalMs(previous, {...stationary, speedKmh: 30}, 60)).toBe(60_000);
+    expect(operationalFieldIntervalMs(previous, {...stationary, latitude: -37.83}, 120)).toBe(120_000);
+    expect(operationalFieldIntervalMs(previous, {...stationary, speedKmh: 30, accuracyMeters: 90}, 60)).toBe(180_000);
+  });
+
+  it('two radios, movement, dropped/delayed/duplicated/reordered packets and lost last-known state', async () => {
+    let now = START;
+    let gpsA = fix(now);
+    let gpsB = fix(now, -37.82);
+    const a = new TestChannelRadio();
+    const b = new TestChannelRadio();
+    const sender = new ChannelFieldLocationSession(a, () => gpsA, () => now, {color: 'orange', cadenceSeconds: 60});
+    const receiver = new ChannelFieldLocationSession(b, () => gpsB, () => now, {color: 'blue', cadenceSeconds: 60});
+    sessions.push(sender, receiver);
+    expect(await sender.start(consent)).toBe(true);
+    expect(await receiver.start({...consent, claimedLabel: 'Truck_B'})).toBe(true);
+    // Locally accepted, but deliberately dropped: no receiver marker.
+    expect((await sender.shareLatestFix()).kind).toBe('submitted-to-meshcore');
+    expect(receiver.snapshot().remoteMarkers).toEqual([]);
+    now += 60_001;
+    gpsA = {...fix(now, -37.83), fix: {...fix(now, -37.83).fix!, speedKmh: 50, headingDegrees: 90}};
+    a.onSend = async (_, text) => {b.receive('Radio A: ' + text, now);};
+    expect((await sender.shareLatestFix()).kind).toBe('submitted-to-meshcore');
+    const received = receiver.snapshot().remoteMarkers[0];
+    expect(received).toMatchObject({details: metadata, sourceAuthentication: 'none-channel-key-only', transportSourceDeviceId: null});
+    b.receive(a.sent[0], now); // reordering
+    b.receive(a.sent[1], now); // duplicate
+    expect(receiver.snapshot().remoteMarkers[0]).toEqual(received);
+    b.onSend = async (_, text) => {a.receive(text, now);};
+    gpsB = fix(now, -37.82);
+    expect((await receiver.shareLatestFix()).kind).toBe('submitted-to-meshcore');
+    expect(sender.snapshot().remoteMarkers).toHaveLength(1);
+    now += 121_000;
+    expect(receiver.snapshot().remoteMarkers[0].freshness).toBe('stale');
+    now += 240_000;
+    expect(receiver.snapshot().remoteMarkers[0].freshness).toBe('lost');
+    b.receive(a.sent[1], now);
+    expect(receiver.snapshot().remoteMarkers[0].freshness).toBe('lost');
+    now += 540_000;
+    expect(receiver.snapshot().remoteMarkers).toEqual([]);
+  });
+
+  it('deferred send spends allowance and stopping/reconsenting cannot bypass shared interval', async () => {
+    let now = START;
+    const a = new TestChannelRadio();
+    const ledger = new FieldAirtimeLedger();
+    const options = {color: 'lime' as const, cadenceSeconds: 60 as const, ledger};
+    const sender = new ChannelFieldLocationSession(a, () => fix(now), () => now, options);
+    sessions.push(sender);
+    await sender.start(consent);
+    a.onSend = async () => {throw new Error('Routine position deferred: ordinary messaging');};
+    expect((await sender.shareLatestFix()).kind).toBe('suppressed');
+    sender.stop();
+    const replacement = new ChannelFieldLocationSession(a, () => fix(now), () => now, options);
+    sessions.push(replacement);
+    await replacement.start(consent);
+    expect(await replacement.shareLatestFix()).toEqual({kind: 'suppressed', reason: 'shared-minimum-interval'});
+    expect(a.sent).toHaveLength(1);
+    now -= 1000;
+    expect(await replacement.shareLatestFix()).toEqual({kind: 'suppressed', reason: 'clock-rollback'});
+    now = START + 60_001;
+    a.onSend = null;
+    expect((await replacement.shareLatestFix()).kind).toBe('submitted-to-meshcore');
+  });
+
+  it('remote session flood remains bounded and duplicate claims do not reset expiry', async () => {
+    let now = START;
+    const radio = new TestChannelRadio();
+    const receiver = new ChannelFieldLocationSession(radio, () => fix(now), () => now, {color: 'blue', cadenceSeconds: 60});
+    sessions.push(receiver);
+    await receiver.start(consent);
+    for (let n = 50; n < 90; n++) {
+      radio.receive(encodeUnverifiedChannelPosition({session: n.toString(16).repeat(12), sequence: 1, issuedAtMs: now,
+        latitude: -37.8, longitude: 144.9, claimedLabel: 'Claim', details: metadata}), now);
+    }
+    expect(receiver.snapshot().remoteMarkers).toHaveLength(20);
+    now += 901_000;
+    expect(receiver.snapshot().remoteMarkers).toEqual([]);
   });
 });

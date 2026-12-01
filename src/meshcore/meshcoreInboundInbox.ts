@@ -38,6 +38,7 @@ export class MeshCoreInboundInbox {
   private occurrenceSequence = 0;
   private consumer: Consumer | null = null;
   private readonly observers = new Set<(envelope: MeshCoreInboundEnvelope) => void>();
+  private readonly confirmedObservers = new Set<(envelope: MeshCoreInboundEnvelope) => void>();
   private busy = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -80,6 +81,14 @@ export class MeshCoreInboundInbox {
   subscribeObserved(listener: (envelope: MeshCoreInboundEnvelope) => void): () => void {
     this.observers.add(listener);
     return () => {this.observers.delete(listener);};
+  }
+
+  /** Only locally associated, durably consumed queue observations. This is
+   * not authenticated sender evidence. The original observer remains unchanged.
+   * Consumers must still revalidate their own live radio/configuration scope. */
+  subscribeConfirmed(listener: (envelope: MeshCoreInboundEnvelope) => void): () => void {
+    this.confirmedObservers.add(listener);
+    return () => {this.confirmedObservers.delete(listener);};
   }
 
   setConsumer(consumer: Consumer | null): () => void {
@@ -127,6 +136,16 @@ export class MeshCoreInboundInbox {
           return;
         }
         this.pending.shift();
+        const observation = first.observation;
+        if (observation?.association?.evidence === 'post-empty-local-observation' &&
+            observation.radio && observation.configurationId && !observation.retentionReason) {
+          this.confirmedObservers.forEach(observer => {
+            try {
+              observer({message: {...first.message}, receivedAtMs: first.receivedAtMs,
+                observation: {...observation, association: {...observation.association!}}});
+            } catch { /* Observers cannot change durable inbox delivery. */ }
+          });
+        }
       }
     } finally {
       this.busy = false;

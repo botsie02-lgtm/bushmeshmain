@@ -6,6 +6,8 @@ import {
   decodeDevicePreferences,
   encodeDevicePreferences,
   decodeConvoyPreferences,
+  decodeTravelGroupBinding,
+  decodeLocalVehicleProfile,
 } from './devicePreferenceCodec';
 
 type NativePreferencePort = {
@@ -39,6 +41,8 @@ export class DevicePreferencesStore {
   getSnapshot(): DevicePreferences {
     return {
       ...this.value,
+      ...(this.value.travelGroup !== undefined ? {travelGroup: decodeTravelGroupBinding(this.value.travelGroup)} : {}),
+      ...(this.value.localVehicle !== undefined ? {localVehicle: decodeLocalVehicleProfile(this.value.localVehicle)} : {}),
       ...(this.value.convoy ? {convoy: decodeConvoyPreferences(this.value.convoy)} : {}),
       previousVerified: this.value.previousVerified
         ? {...this.value.previousVerified,

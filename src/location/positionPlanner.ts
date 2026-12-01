@@ -8,6 +8,8 @@ export type BushMeshLocationFix = {
   latitude: number;
   longitude: number;
   timestampMs: number;
+  /** Native bridge provenance, not cryptographic attestation. */
+  nativeVerified?: boolean;
   altitudeMeters?: number | null;
   speedKmh?: number | null;
   headingDegrees?: number | null;
