@@ -43,6 +43,7 @@ import type {FieldChannelPosition} from './fieldChannelPositionAdapter';
 import {BoundedOfflineTileQueue, tileRequestsNearestCentre} from './offlineTileQueue';
 import {projectOfflinePolyline} from './offlineTrackProjection';
 import {colors} from '../theme/colors';
+import {distanceMeters, formatDistance, compassDirection} from '../convoy/convoy';
 import type {MapBrowsingCamera} from '../persistence/mapStateSnapshot';
 
 export type ConvoyMapTileSource = {
@@ -74,6 +75,7 @@ export type OperationalMapControls = {
   onManageMapPacks?: () => void;
   integratedMicrophone?: boolean;
   microphone?: ConvoyMapMicrophone;
+  trackingSharing?: {label: string; onStop: () => void};
   settingsPanels?: Partial<Record<ConvoySettingsPage, React.ReactNode>>;
   onSettingsPageChange?: (page: ConvoySettingsPage | null) => void;
   settingsPage?: ConvoySettingsPage | null;
@@ -99,6 +101,8 @@ export type ConvoyMapProps = {
   overlays?: readonly ConvoyMapOverlay[];
   /** Diagnostic only. These are not authenticated convoy members. */
   fieldChannelPositions?: readonly FieldChannelPosition[];
+  /** Explicitly consented, unauthenticated tracking layer, never roster data. */
+  liveFieldPositions?: readonly FieldChannelPosition[];
   height?: number;
   nowMs?: number;
 };
@@ -151,6 +155,7 @@ export function ConvoyMap({
   tileSource = nativeOfflineTileSource,
   overlays = EMPTY_OVERLAYS,
   fieldChannelPositions = EMPTY_FIELD_POSITIONS,
+  liveFieldPositions = EMPTY_FIELD_POSITIONS,
   height = 350,
   nowMs,
   operationalControls,
@@ -192,6 +197,8 @@ export function ConvoyMap({
     onSettingsPageChange?.(page);
   };
   const [showFieldPositions, setShowFieldPositions] = useState(false);
+  const [fieldFollowId, setFieldFollowId] = useState<string | null>(null);
+  const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(operationalControls && !selfFix ? 3 : 13);
   const [manualCenter, setManualCenter] = useState<MapCoordinate | null>(null);
   const [uris, setUris] = useState<Record<string, string>>({});
@@ -236,9 +243,18 @@ export function ConvoyMap({
   );
   const builtIn = useMemo(() => selectRenderableMapPack(packCatalog, BUILTIN_AUSTRALIA_ID), [packCatalog]);
   const overview = useMemo(() => builtIn ? mapPackBoundsCenter(builtIn.manifest) : null, [builtIn]);
+  const liveFields = liveFieldPositions.filter(field => !field.simulated && field.trust === 'unverified-channel' &&
+    isValidMapCoordinate(field.coordinate));
+  const followingField = liveFields.find(f => f.id === fieldFollowId && f.freshness === 'recent');
+  const selectedField = liveFields.find(f => f.id === selectedFieldId);
+  useEffect(() => {
+    if (fieldFollowId && !followingField) {setFieldFollowId(null); setCameraMode('follow-self');}
+    if (selectedFieldId && !selectedField) setSelectedFieldId(null);
+  }, [fieldFollowId, followingField, selectedFieldId, selectedField]);
   const requestedCamera = useMemo(
-    () => resolveConvoyMapCamera(scene, cameraMode, orientation, manualCenter ?? overview),
-    [scene, cameraMode, orientation, manualCenter, overview],
+    () => followingField ? resolveConvoyMapCamera(scene, 'free', 'north-up', followingField.coordinate) :
+      resolveConvoyMapCamera(scene, cameraMode, orientation, manualCenter ?? overview),
+    [scene, cameraMode, orientation, manualCenter, overview, followingField],
   );
   const camera = useMemo(() => {
     const next = stabilizeConvoyMapCamera(stableCameraRef.current, requestedCamera, zoom);
@@ -279,10 +295,10 @@ export function ConvoyMap({
   }, [pack, builtIn, maxDisplayZoom, cameraMode, center, zoom, scene, viewport]);
 
   useEffect(() => {
-    if (cameraMode !== 'free' || !manualCenter || !onBrowsingCameraChange) return;
+    if (fieldFollowId || cameraMode !== 'free' || !manualCenter || !onBrowsingCameraChange) return;
     const handle = setTimeout(() => onBrowsingCameraChange({center: manualCenter, zoom: displayZoom}), 350);
     return () => clearTimeout(handle);
-  }, [cameraMode, manualCenter, displayZoom, onBrowsingCameraChange]);
+  }, [cameraMode, manualCenter, displayZoom, onBrowsingCameraChange, fieldFollowId]);
 
   const tiles = useMemo(() => {
     if (!pack || !center) return [];
@@ -403,6 +419,7 @@ export function ConvoyMap({
     const angle = (-camera.rotationDegrees * Math.PI) / 180;
     const mapDx = dx * Math.cos(angle) - dy * Math.sin(angle);
     const mapDy = dx * Math.sin(angle) + dy * Math.cos(angle);
+    setFieldFollowId(null);
     setManualCenter(coordinateFromScreenOffset(center, displayZoom, mapDx, mapDy));
     setCameraMode('free');
   }, [center, displayZoom, camera.rotationDegrees]);
@@ -416,6 +433,7 @@ export function ConvoyMap({
   const liveZoomRef = useRef<(step: number) => void>(() => undefined);
   liveZoomRef.current = step => {
     if (!center) return;
+    setFieldFollowId(null);
     setManualCenter(center);
     setCameraMode('free');
     setZoom(Math.max(builtIn?.manifest.minZoom ?? pack?.manifest.minZoom ?? 0, Math.min(maxDisplayZoom, displayZoom + step)));
@@ -576,8 +594,9 @@ export function ConvoyMap({
   // This never enters the authorised convoy scene, camera framing or
   // membership/route data model.
   const fieldNodes: React.JSX.Element[] = [];
-  if (showFieldPositions && center) {
-    fieldChannelPositions.slice(0, 24).forEach(field => {
+  if (center) {
+    [...liveFields, ...(showFieldPositions ? fieldChannelPositions : [])].slice(0, 44).forEach(field => {
+      const operationalField = liveFields.some(f => f.id === field.id);
       if (field.trust !== 'unverified-channel' ||
           !isValidMapCoordinate(field.coordinate) ||
           !Number.isFinite(field.receivedAtMs) ||
@@ -586,11 +605,12 @@ export function ConvoyMap({
       if (px.left < -75 || px.left > viewport.width + 75 ||
           px.top < -75 || px.top > viewport.height + 75) return;
       const age = Math.max(0, Math.floor(((nowMs ?? clockMs) - field.receivedAtMs) / 1000));
+      const markerColor = {lime: '#a3e635', blue: '#60a5fa', orange: '#fb923c', purple: '#c084fc', teal: '#2dd4bf', grey: '#d1d5db'}[field.vehicleColor ?? 'grey'];
       fieldNodes.push(
-        <View key={'field:' + field.id} style={[
+        <TouchableOpacity accessibilityRole="button" disabled={!operationalField} onPress={() => {setSelectedFieldId(field.id); setOptionsOpen(true);}} key={'field:' + field.id} style={[
           styles.fieldAnchor, {left: px.left, top: px.top},
         ]}>
-          <View style={styles.fieldDot} />
+          <View style={[styles.fieldDot, operationalField && {backgroundColor: markerColor, opacity: field.freshness === 'recent' ? 1 : 0.55}]} />
           <View style={[
             styles.fieldLabel,
             {transform: [{rotate: String(-camera.rotationDegrees) + 'deg'}]},
@@ -599,16 +619,29 @@ export function ConvoyMap({
               {field.simulated ? 'SIMULATED RADIO' : 'UNVERIFIED RADIO'} · {field.label}
             </Text>
             <Text style={styles.fieldAge}>
-              {statusLabel(age)} · NOT A CONVOY MEMBER
+              {statusLabel(age)} · {operationalField ? field.freshness === 'lost' ? 'LOST · LAST KNOWN' : field.freshness === 'stale' ? 'STALE · LAST KNOWN' : 'RECENT CLAIM' : 'NOT A CONVOY MEMBER'}
             </Text>
           </View>
-        </View>,
+        </TouchableOpacity>,
       );
     });
   }
 
+  const frameFieldVehicles = () => {
+    const points = [...liveFields.filter(f => f.freshness === 'recent').map(f => f.coordinate),
+      ...(scene.self && !scene.self.lastKnown ? [scene.self.coordinate] : [])];
+    if (!points.length) return;
+    const latitudes = points.map(p => p.latitude);
+    const longitudes = points.map(p => p.longitude);
+    const target = {latitude: (Math.min(...latitudes) + Math.max(...latitudes)) / 2,
+      longitude: (Math.min(...longitudes) + Math.max(...longitudes)) / 2};
+    setFieldFollowId(null); setManualCenter(target); setCameraMode('free');
+    setZoom(fitConvoyZoom(points, target, viewport, builtIn?.manifest.minZoom ?? 0, maxDisplayZoom));
+    setOptionsOpen(false);
+  };
   const choosePack = (id: string | null) => {
     if (operationalControls?.settingsSaving) return;
+    setFieldFollowId(null);
     setRequestedPackId(id);
     operationalControls?.onMapPreference?.(id);
     const chosen = readyPacks.find(entry => entry.manifest.id === id);
@@ -620,6 +653,7 @@ export function ConvoyMap({
     if (microphone) setOptionsOpen(false);
   };
   const recenter = () => {
+    setFieldFollowId(null);
     if (!scene.self || scene.self.lastKnown) {
       setCameraNotice('No fresh GPS fix. Map position retained.');
       return;
@@ -632,6 +666,7 @@ export function ConvoyMap({
   const cameraControls = (
       <View style={styles.controls}>
         <MapButton label="FOLLOW" selected={cameraMode === 'follow-self'} onPress={() => {
+          setFieldFollowId(null);
           // Preserve a manually chosen pack centre when live GPS is absent.
           if (scene.self && !scene.self.lastKnown) {
             setManualCenter(null);
@@ -640,12 +675,14 @@ export function ConvoyMap({
           setCameraMode('follow-self');
         }} />
         {microphone ? <MapButton label="FREE BROWSING" selected={cameraMode === 'free'} onPress={() => {
+          setFieldFollowId(null);
           if (center) setManualCenter(center);
           setCameraMode('free');
         }} /> : null}
-        <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => setCameraMode('frame-convoy')} />
+        <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => {setFieldFollowId(null); setCameraMode('frame-convoy');}} />
         {pack ? (
           <MapButton label="VIEW PACK" onPress={() => {
+            setFieldFollowId(null);
             setManualCenter(mapPackBoundsCenter(pack.manifest));
             setCameraMode('free');
             setZoom(Math.max(pack.manifest.minZoom, Math.min(pack.manifest.maxZoom, 13)));
@@ -743,6 +780,10 @@ export function ConvoyMap({
               <Text style={styles.floatingIcon}>⌖</Text>
             </TouchableOpacity>
           </View> : null}
+          {operationalControls.trackingSharing && !settingsPage ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Stop position sharing"
+            style={styles.trackingIndicator} onPress={operationalControls.trackingSharing.onStop}>
+            <Text style={styles.fieldText}>{operationalControls.trackingSharing.label} · STOP</Text>
+          </TouchableOpacity> : null}
           {!!cameraNotice && microphone ? <View pointerEvents="none" style={styles.cameraNotice}><Text style={styles.mapStatus}>{cameraNotice}</Text></View> : null}
           {mapStatus !== 'OFFLINE BASEMAP READY' || (builtIn && displayZoom > builtIn.manifest.maxZoom) ? (
             <View pointerEvents="none" style={[styles.operationalStatus, microphone && styles.statusWithActions]}>
@@ -759,6 +800,23 @@ export function ConvoyMap({
               contentContainerStyle={styles.operationalOptionsContent}>
               {microphone ? <Text style={styles.settingsDetail}>{mapSelectionLabel} · {pack?.manifest.name ?? 'No verified map'}{pack ? ' · z' + pack.manifest.minZoom + '–' + pack.manifest.maxZoom : ''}</Text> : null}
               {cameraControls}
+              {liveFields.length ? <>
+                <Text style={styles.warning}>UNVERIFIED VEHICLE CLAIMS · not authenticated members</Text>
+                <MapButton label="FRAME RECENT CHANNEL VEHICLES" onPress={frameFieldVehicles} />
+                {liveFields.map(field => <MapButton key={field.id} label={field.label + ' · ' + (field.freshness ?? 'unknown').toUpperCase()}
+                  selected={selectedFieldId === field.id} onPress={() => setSelectedFieldId(field.id)} />)}
+                {selectedField ? <>
+                  <Text style={styles.settingsDetail}>{selectedField.label} · {statusLabel(Math.max(0, Math.floor(((nowMs ?? clockMs) - selectedField.receivedAtMs) / 1000)))}
+                    {' · '}{selectedField.accuracyMeters == null ? 'accuracy unknown' : 'claimed ±' + selectedField.accuracyMeters + ' m'}
+                    {' · '}{selectedField.speedKmh == null ? 'speed unknown' : selectedField.speedKmh + ' km/h'}
+                    {' · '}{selectedField.headingDegrees == null ? 'heading unknown' : compassDirection(selectedField.headingDegrees)}
+                    {' · '}{scene.self && !scene.self.lastKnown ? formatDistance(distanceMeters(scene.self.coordinate, selectedField.coordinate)) + ' straight-line' : 'own GPS unavailable'}
+                  </Text>
+                  <MapButton label="FOLLOW UNVERIFIED VEHICLE" disabled={selectedField.freshness !== 'recent'} onPress={() => {
+                    setFieldFollowId(selectedField.id); setCameraMode('free'); setOptionsOpen(false);
+                  }} />
+                </> : null}
+              </> : null}
               {packCatalog.length > 0 ? (
                 <View style={styles.controls}>
                   {(microphone ? readyPacks : packCatalog).map(entry => (
@@ -927,6 +985,7 @@ export function ConvoyMap({
 }
 
 const styles = StyleSheet.create({
+  trackingIndicator: {position: 'absolute', top: 64, left: 8, maxWidth: '72%', backgroundColor: '#432d08', borderRadius: 8, padding: 10, zIndex: 5},
   operationalContainer: {flex: 1, backgroundColor: '#101D23', position: 'relative'},
   topActions: {position: 'absolute', top: 8, right: 8, gap: 8},
   topAction: {width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', alignItems: 'center'},
