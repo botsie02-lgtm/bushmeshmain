@@ -96,7 +96,14 @@ export function useOperationalFieldTracking(management: ChatManagementController
       if (!current()) throw new Error('Consent or radio changed.');
       const scope = appRadioConnectionService.captureFieldLocationScope(config.id);
       if (!scope || scope.incarnation !== incarnation || !current()) throw new Error('Channel observation boundary unavailable.');
-      const port = createScopedFieldLocationPort(scope, Date.now(), current, () => live.current.messagingIdle);
+      const port = createScopedFieldLocationPort(scope, Date.now(), current, () => live.current.messagingIdle, () => {
+        const gps = live.current.location;
+        return gps?.nativeSource === true && gps.providerLabel === 'Android GPS' &&
+          (gps.status === 'tracking' || gps.status === 'tracking-no-link') &&
+          !!gps.latestFix && gps.latestFix.accuracyMeters != null && gps.latestFix.accuracyMeters >= 0 &&
+          gps.latestFix.accuracyMeters <= 100 && Date.now() - gps.latestFix.timestampMs <= 30_000 &&
+          gps.latestFix.timestampMs <= Date.now() + 5_000;
+      });
       const session = new ChannelFieldLocationSession(port, () => {
         const gps = live.current.location;
         return gps ? readRealAndroidLocation(gps) : {providerId: 'none', status: 'stopped', fix: null};
