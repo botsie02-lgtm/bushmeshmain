@@ -86,7 +86,7 @@ jobs:
         run: python -m unittest discover -s tools/maps -p 'test_*.py'
 
   android-debug:
-    if: startsWith(github.ref, 'refs/heads/integration/') || github.ref == 'refs/heads/feature/unified-application-settings-v1'
+    if: startsWith(github.ref, 'refs/heads/integration/') || github.ref == 'refs/heads/feature/unified-application-settings-v1' || github.ref == 'refs/heads/feature/operational-usability-v2'
     runs-on: ubuntu-latest
     timeout-minutes: 45
 

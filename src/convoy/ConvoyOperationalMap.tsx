@@ -273,9 +273,9 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
   }, [dictation.state.phase, dictation.state.detail]);
   const alias = chat ? management.preferences[chat.id]?.displayName : null;
   const readiness = !binding ? 'No destination selected' :
-    !radioId ? (history.connectionStatus === 'Connected' ? 'Connected · checking radio identity' : history.connectionStatus === 'Connecting' ? 'Reconnecting to radio' : 'Radio disconnected') :
+    !radioId ? (history.connectionStatus === 'Connected' ? 'Connected · checking radio identity' : radio.snapshot?.status === 'Connecting' ? 'Reconnecting to radio' : 'Radio disconnected') :
     radioId !== binding.radioId ? 'Connected · different radio' :
-    chat ? 'Connected · ready' : management.ready ? 'Connected · selected conversation unavailable' :
+    chat ? (radioBusy || !history.canSendChannelMessage ? 'Connected · radio busy' : 'Connected · ready') : management.ready ? 'Connected · selected conversation unavailable' :
     management.error ? 'Connected · conversation verification failed' : 'Connected · validating conversation';
   const label = !binding ? 'Choose microphone chat' :
     (alias && alias !== binding.channelName ? alias + ' · ' + binding.channelName : binding.channelName) +

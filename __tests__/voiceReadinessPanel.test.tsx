@@ -42,7 +42,7 @@ test('mount shares native TTS status with provider and does not loop on provider
   expect(content()).toContain('Ready offline');
   expect(content()).toContain('English (Australia)');
   await act(async () => {button('Advanced voice diagnostics').props.onPress();});
-  expect(content()).toContain('reported installed');
+  expect(content()).toContain('Ready offline');
   expect(content()).toContain('Offline voice: en-AU');
   await act(async () => {button('Choose installed offline voice').props.onPress();});
   expect(nativeSpeech.getStatus).toHaveBeenCalledTimes(1);
@@ -79,7 +79,7 @@ test('unmount before status resolves never starts a stale language probe', async
   expect(nativeSpeechRecognition.checkLanguage).not.toHaveBeenCalled();
   await act(async () => {tree!.update(view());});
   expect(nativeSpeechRecognition.checkLanguage).toHaveBeenCalledTimes(1);
-  expect(content()).toContain('reported installed');
+  expect(content()).toContain('Ready offline');
 });
 
 test('reopening the same locale shares the pending native language probe', async () => {
@@ -90,7 +90,7 @@ test('reopening the same locale shares the pending native language probe', async
   await act(async () => {tree!.update(view());});
   expect(nativeSpeechRecognition.checkLanguage).toHaveBeenCalledTimes(1);
   await act(async () => {pending.resolve('installed');});
-  expect(content()).toContain('reported installed');
+  expect(content()).toContain('Ready offline');
 });
 
 test('a different locale waits for the previous probe and ignores its old result', async () => {
@@ -116,11 +116,11 @@ test('explicit download rechecks actual provider inventory and never assumes suc
   const download = jest.spyOn(nativeSpeechRecognition, 'downloadLanguage').mockResolvedValue('completed');
   await mount();
   expect(download).not.toHaveBeenCalled();
-  expect(content()).toContain('download required');
+  expect(content()).toContain('Download required');
   await act(async () => {button('Download selected offline model').props.onPress();});
   expect(download).toHaveBeenCalledWith('en-AU', expect.any(String));
   expect(inventory).toHaveBeenCalledTimes(2);
-  expect(content()).toContain('download required');
+  expect(content()).toContain('Download required');
   expect(content()).toContain('Rechecking actual installed readiness');
 });
 

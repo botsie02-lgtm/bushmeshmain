@@ -54,7 +54,7 @@ test('selects an exact private chat, persists local vehicle and deselects withou
   await press('Select Alpha');
   expect(saved.travelGroup).toMatchObject({configurationId: alpha.id, radioId: alpha.radio, incarnation: 2});
   expect(mockRadio.verifyChatConfiguration).toHaveBeenCalledWith(alpha);
-  expect(body()).toContain('Matched latest verified catalogue');
+  expect(body()).toContain('Ready · selected private channel');
   expect(body()).toContain('not provided by travel groups');
   await input('Vehicle description', '4WD');
   await press('Save local vehicle profile');

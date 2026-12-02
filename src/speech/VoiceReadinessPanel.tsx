@@ -101,7 +101,7 @@ export function VoiceReadinessPanel() {
         (s?.offlineVoice ? 'Offline voice: ' + s.languageTag : supported && !s ? 'Offline voice status unavailable.' : 'Offline English voice unavailable.') + ' Microphone permission: ' + (r.permissionGranted === true ? 'granted' : r.permissionGranted === false ? 'not granted' : 'unknown') + '.' +
         ' Dictation stays on this device.');
     } catch {
-      if (current()) {setStatus('Speech status unavailable.'); setRecognizerAvailable(false); setModelStatus('unknown'); setInventory(null);}
+      if (current()) {setStatus('Speech status unavailable.'); setRecognizerAvailable(false); setOfflineVoice(null); setPermission(undefined); setModelStatus('unknown'); setInventory(null); setFeedback('Speech readiness could not be checked. Refresh and try again.');}
     }
   }, [refreshSpeech, supported]);
 
@@ -127,7 +127,7 @@ export function VoiceReadinessPanel() {
         await nativeSpeech.setVoicePreferences({...prefs, voice: prefs.preferredVoice === undefined ? prefs.voice : prefs.preferredVoice, ...patch});
         if (current()) {await refresh(current, true); if (current()) setFeedback('Voice preference saved.');}
       } catch {
-        if (current()) setStatus('Voice preference not saved. Stop speech and try again.');
+        if (current()) setFeedback('Voice preference not saved. Stop speech and try again.');
       }
     }).catch(() => undefined);
   };
@@ -162,7 +162,7 @@ export function VoiceReadinessPanel() {
       <Text style={[styles.text, selected && styles.selected]}>{selected ? '✓ ' : ''}{display}</Text>
     </TouchableOpacity>;
 
-  const readiness = !prefs || busy ? 'Checking setup…' : !recognizerAvailable ? 'Unsupported or unavailable' : modelStatus === 'pending' ? 'Download pending' : modelStatus === 'download-required' ? 'Download required' : modelStatus === 'unsupported' ? 'Unsupported language' : permission === false ? 'Permission required' : modelStatus === 'installed' && permission === true ? 'Ready offline' : 'Setup required · check with a local test';
+  const readiness = busy ? 'Checking setup…' : !prefs ? 'Setup unavailable · refresh readiness' : !recognizerAvailable ? 'Unsupported or unavailable' : modelStatus === 'pending' ? 'Download pending' : modelStatus === 'download-required' ? 'Download required' : modelStatus === 'unsupported' ? 'Unsupported language' : permission === false ? 'Permission required' : modelStatus === 'installed' && permission === true ? 'Ready offline' : 'Setup required · check with a local test';
   return <View style={styles.container}><Text style={styles.heading}>Offline voice readiness</Text><Text style={styles.text}>Dictation: {readiness}</Text><Text style={styles.text}>Speaking voice: {offlineVoice === true ? 'Ready offline' : offlineVoice === false ? 'Unavailable' : 'Checking readiness'}</Text>
     {prefs && <>
       <Text style={styles.heading}>Text-to-speech voice and playback</Text><Text style={styles.text}>Selected: {prefs.preferredVoice === null ? 'Automatic English voice' : prefs.voice ?? 'No installed voice'} </Text>
@@ -175,7 +175,7 @@ export function VoiceReadinessPanel() {
           try {
             if (!await nativeSpeech.speakOrdinaryAndWait('BushMesh offline speech test.')) throw new Error('Speech unavailable.');
           } catch {
-            if (current()) setStatus('Offline speech test failed.');
+            if (current()) setFeedback('Offline speech test failed.');
           }
         }).catch(() => undefined);
       }, false, 'Test speaking voice', offlineVoice !== true)}</>}
@@ -203,7 +203,7 @@ export function VoiceReadinessPanel() {
     {(permission === false || advanced) && choice('Open microphone and app settings', () => {
       run(async current => {
         try {await Linking.openSettings();}
-        catch {if (current()) setStatus('Open Android app settings manually.');}
+        catch {if (current()) setFeedback('Open Android app settings manually.');}
       }).catch(() => undefined);
     })}
   </View>;

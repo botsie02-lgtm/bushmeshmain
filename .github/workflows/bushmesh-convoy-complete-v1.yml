@@ -360,7 +360,7 @@ jobs:
           retention-days: 14
   publish:
     name: Publish approved combined field-test APK after all qualification gates
-    if: github.ref == 'refs/heads/integration/bushmesh-convoy-complete-v1' || github.ref == 'refs/heads/feature/unified-application-settings-v1'
+    if: github.ref == 'refs/heads/integration/bushmesh-convoy-complete-v1' || github.ref == 'refs/heads/feature/unified-application-settings-v1' || github.ref == 'refs/heads/feature/operational-usability-v2'
     needs: [maps, application, android-build, android]
     runs-on: ubuntu-latest
     timeout-minutes: 25

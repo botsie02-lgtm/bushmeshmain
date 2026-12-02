@@ -137,7 +137,7 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
     });
     const clock = setInterval(() => setClockMs(Date.now()), 10_000);
     return () => {active = false; listener.remove(); clearInterval(clock);};
-  }, []);
+  }, [session.status]);
 
   const result = useMemo(() => readiness ? buildGpsDiagnostics({
     readiness,
@@ -187,7 +187,7 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
         <GpsRow label="Local GPS" value={changingGps ? 'Changing…' : localEnabled ? 'On' : 'Off'}/>
         <GpsRow label="Android location" value={readiness?.gpsEnabled === true ? 'On' : readiness?.gpsEnabled === false ? 'Off' : 'Checking'}/>
         <GpsRow label="Permission" value={readiness?.precisePermission === 'granted' ? 'Granted' : readiness?.precisePermission === 'denied' ? 'Required' : 'Checking'}/>
-        <GpsRow label="Position" value={!localEnabled ? 'Local GPS off' : result?.fixSource === 'session' && result.fixState === 'fresh' ? 'Current fix' : result?.fixSource === 'session' && result.fixState === 'stale' ? 'Stale fix' : 'Searching for GPS fix'}/>
+        <GpsRow label="Position" value={!localEnabled ? 'Local GPS off' : readiness?.gpsEnabled === false || readiness?.precisePermission === 'denied' ? 'Position unavailable' : result?.fixSource === 'session' && result.fixState === 'fresh' ? 'Current fix' : result?.fixSource === 'session' && result.fixState === 'stale' ? 'Stale fix' : 'Searching for GPS fix'}/>
         {session.lastError && <Text style={styles.warning}>{session.lastError}</Text>}
         {readiness?.gpsEnabled === false && <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => {Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS').catch(() => setStatus('Open Android location settings manually.'));}}><Text style={styles.buttonText}>Open Android location settings</Text></TouchableOpacity>}
         {readiness?.precisePermission === 'denied' && <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => {Linking.openSettings().catch(() => setStatus('Open Android app settings manually.'));}}><Text style={styles.buttonText}>Open Android permission settings</Text></TouchableOpacity>}

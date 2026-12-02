@@ -67,6 +67,7 @@ export function useChatManagement() {
     const verified = authoritative?.();
     if (authoritative && (!verified || JSON.stringify(verified) !== JSON.stringify(next))) throw new Error('Verified catalogue changed or storage unavailable.');
     const entries = authoritative ? await chatPreferenceStore.load() : await chatPreferenceStore.rememberConfigurations(expected, next);
+    if (authoritative && JSON.stringify(authoritative()) !== JSON.stringify(next)) throw new Error('Verified catalogue changed during protected readback.');
     if (live.current.getChatRadio() !== expected || live.current.getChatSessionEpoch() !== expectedEpoch) throw new Error('Radio changed.');
     setPreferences(entries);
     setCatalogueStatus('ready');
@@ -97,7 +98,7 @@ export function useChatManagement() {
   const requireCurrent = (chat: ChatConfiguration) => {
     if (!ready || (live.current.getVerifiedChatCatalogue && !live.current.getVerifiedChatCatalogue()?.some(c => c.id === chat.id)) || loadedEpoch !== live.current.getChatSessionEpoch() || loadedRadio !== chat.radio ||
         live.current.getChatRadio() !== chat.radio ||
-        !configs.some(c => c.id === chat.id)) {
+        !(live.current.getVerifiedChatCatalogue?.() ?? configs).some(c => c.id === chat.id)) {
       throw new Error('Chat changed. Refresh chats.');
     }
   };
@@ -196,14 +197,15 @@ export function useChatManagement() {
 
   const verified = connection.getVerifiedChatCatalogue?.();
   const current = ready && radio === loadedRadio && loadedEpoch === sessionEpoch &&
-    (!connection.getVerifiedChatCatalogue || (!!verified && JSON.stringify(verified) === JSON.stringify(configs)));
+    (!connection.getVerifiedChatCatalogue || !!verified);
+  const displayedConfigs = verified ?? configs;
   return {
     radio, sessionEpoch, busy, error,
     capacity: radio && current
-      ? {used: configs.length, total: connection.snapshot.channels.length} : null,
+      ? {used: displayedConfigs.length, total: connection.snapshot.channels.length} : null,
     ready: current,
     // Display cache only: all transport operations continue to require current.
-    chats: configs,
+    chats: displayedConfigs,
     preferences, catalogueStatus,
     refresh, update, provision, leave, credential, sort, changeSort,
     updateLocal,
