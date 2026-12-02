@@ -1,5 +1,5 @@
-import React, {useEffect, useMemo, useState} from 'react';
-import {AppState, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {AppState, Linking, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View} from 'react-native';
 
 import {
   buildGpsDiagnostics,
@@ -91,6 +91,24 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [clockMs, setClockMs] = useState(Date.now());
+  const [advanced, setAdvanced] = useState(false);
+  const [changingGps, setChangingGps] = useState(false);
+  const gpsChange = useRef(false);
+  const localEnabled = session.nativeSource && (session.status === 'tracking' || session.status === 'tracking-no-link');
+  const changeGps = async (enabled: boolean) => {
+    if (gpsChange.current) return;
+    gpsChange.current = true; setChangingGps(true); setStatus(null);
+    try {
+      if (!enabled) session.stop();
+      else {
+        const current = await readAndroidGpsReadiness(); setReadiness(current);
+        if (current.gpsEnabled === false) {setStatus('Enable Android location, then return and turn on phone GPS.'); await Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS'); return;}
+        await session.startNativeGps();
+      }
+      setReadiness(await readAndroidGpsReadiness());
+    } catch {setStatus('GPS change could not be completed. Check Android location settings.');}
+    finally {gpsChange.current = false; setChangingGps(false);}
+  };
 
   useEffect(() => {
     let active = true;
@@ -160,11 +178,23 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
         <Text style={styles.eyebrow}>DEVICE / LOCATION</Text>
         <Text style={styles.title}>Phone GPS & preferences</Text>
         <Text style={styles.description}>
-          Inspect Android GPS permissions, source, freshness and battery policy.
-          Reading this screen never requests access or starts tracking.
+          Use the phone GPS for navigation and trip recording. Location sharing is separate.
         </Text>
       </View>
 
+      <Section title="Use phone GPS">
+        <View style={styles.switchRow}><Text style={styles.label}>Use phone GPS</Text><Switch accessibilityLabel="Use phone GPS" value={localEnabled} disabled={changingGps || !session.nativeGpsSupported} onValueChange={value => {changeGps(value).catch(() => undefined);}}/></View>
+        <GpsRow label="Local GPS" value={changingGps ? 'Changing…' : localEnabled ? 'On' : 'Off'}/>
+        <GpsRow label="Android location" value={readiness?.gpsEnabled === true ? 'On' : readiness?.gpsEnabled === false ? 'Off' : 'Checking'}/>
+        <GpsRow label="Permission" value={readiness?.precisePermission === 'granted' ? 'Granted' : readiness?.precisePermission === 'denied' ? 'Required' : 'Checking'}/>
+        <GpsRow label="Position" value={!localEnabled ? 'Local GPS off' : result?.fixSource === 'session' && result.fixState === 'fresh' ? 'Current fix' : result?.fixSource === 'session' && result.fixState === 'stale' ? 'Stale fix' : 'Searching for GPS fix'}/>
+        {session.lastError && <Text style={styles.warning}>{session.lastError}</Text>}
+        {readiness?.gpsEnabled === false && <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => {Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS').catch(() => setStatus('Open Android location settings manually.'));}}><Text style={styles.buttonText}>Open Android location settings</Text></TouchableOpacity>}
+        {readiness?.precisePermission === 'denied' && <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => {Linking.openSettings().catch(() => setStatus('Open Android app settings manually.'));}}><Text style={styles.buttonText}>Open Android permission settings</Text></TouchableOpacity>}
+        <Text style={styles.description}>Local GPS does not transmit your position. Manage separate consent in Convoy GPS & tracking.</Text>
+      </Section>
+      <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setAdvanced(v => !v)}><Text style={styles.buttonText}>{advanced ? 'Hide advanced GPS settings' : 'Advanced GPS settings'}</Text></TouchableOpacity>
+      {advanced && <>
       <Section title="Permission & availability">
         <GpsRow label="Precise GPS permission"
           value={readiness?.precisePermission ?? 'Checking…'}
@@ -327,14 +357,14 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
       </Section>
       <GpsFieldDiagnosticsPanel />
       </>}
+      </>}
       {readiness?.error ? <Text style={styles.warning}>{readiness.error}</Text> : null}
       {gpsPreferences.getError() ? (
         <Text style={styles.warning}>{gpsPreferences.getError()}</Text>
       ) : null}
       {status ? <Text accessibilityRole="alert" style={styles.message}>{status}</Text> : null}
       <Text style={styles.note}>
-        Preferences are local to this phone. Existing GPS start/stop controls
-        remain the only way to change the active location session.
+        Preferences are local to this phone. The switch uses the same GPS session as map and trip controls.
       </Text>
     </ScrollView>
   );
@@ -353,20 +383,21 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', alignItems: 'flex-start', gap: 8,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border,
     paddingVertical: 7},
-  label: {color: colors.textSecondary, fontSize: 11, flex: 1},
-  value: {color: colors.textPrimary, fontSize: 11, textAlign: 'right',
+  switchRow: {flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 12},
+  label: {color: colors.textPrimary, fontSize: 14, flex: 1},
+  value: {color: colors.textPrimary, fontSize: 14, textAlign: 'right',
     flex: 1, fontWeight: '700'},
   warning: {color: colors.warning, fontSize: 11, lineHeight: 16},
   note: {color: colors.textMuted, fontSize: 10, lineHeight: 16, marginTop: 4},
   options: {flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginVertical: 3},
-  choice: {paddingVertical: 9, paddingHorizontal: 11,
+  choice: {minHeight: 48, justifyContent: 'center', paddingVertical: 9, paddingHorizontal: 11,
     borderWidth: 1, borderColor: colors.border, borderRadius: 11},
   selected: {backgroundColor: colors.accent, borderColor: colors.accent},
-  choiceText: {fontWeight: '800', fontSize: 10, color: colors.textSecondary},
+  choiceText: {fontWeight: '800', fontSize: 14, color: colors.textSecondary},
   selectedText: {color: colors.background},
   disabled: {opacity: 0.45},
   button: {padding: 11, borderColor: colors.border, borderWidth: 1,
     borderRadius: 10, alignItems: 'center'},
-  buttonText: {color: colors.accent, fontWeight: '900', fontSize: 10},
+  buttonText: {color: colors.accent, fontWeight: '900', fontSize: 14},
   message: {color: colors.textPrimary, fontSize: 11, lineHeight: 16},
 });

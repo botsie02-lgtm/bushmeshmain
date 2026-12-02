@@ -73,7 +73,7 @@ function DistanceUnits() {
   const [prefs, setPrefs] = useState(() => devicePreferences.getSnapshot());
   const [error, setError] = useState('');
   useEffect(() => {const sync = () => {setPrefs(devicePreferences.getSnapshot()); setError(devicePreferences.getError() ?? '');}; const unsubscribe = devicePreferences.subscribe(sync); devicePreferences.initialize().then(sync).catch(() => setError('Device preferences unavailable.')); return unsubscribe;}, []);
-  return <Section heading="Distance units" detail={'Current: ' + prefs.distanceUnit + '. Applies to supported device readouts.'}>{(['metric', 'imperial'] as const).map(unit => <TouchableOpacity key={unit} accessibilityRole="radio" accessibilityState={{checked: prefs.distanceUnit === unit}} style={styles.action} onPress={() => devicePreferences.update({distanceUnit: unit}).catch(() => setError('Unable to save distance units.'))}><Text style={styles.actionText}>{unit === 'metric' ? 'Metric' : 'Imperial'}</Text></TouchableOpacity>)}{!!error && <Text style={styles.warning}>{error}</Text>}</Section>;
+  return <Section heading="Distance units" detail={'Current: ' + prefs.distanceUnit + '. Applies to supported device readouts.'}>{(['metric', 'imperial'] as const).map(unit => <TouchableOpacity key={unit} accessibilityRole="radio" accessibilityState={{checked: prefs.distanceUnit === unit}} style={[styles.action, prefs.distanceUnit === unit && {borderColor: colors.accent, borderWidth: 2}]} onPress={() => devicePreferences.update({distanceUnit: unit}).catch(() => setError('Unable to save distance units.'))}><Text style={styles.actionText}>{prefs.distanceUnit === unit ? '✓ ' : ''}{unit === 'metric' ? 'Metric · kilometres' : 'Imperial · miles'}</Text></TouchableOpacity>)}{!!error && <Text style={styles.warning}>{error}</Text>}</Section>;
 }
 export function VoiceAudioSettings({scope}: {scope?: RadioConversationScope} = {}) {
   const {supported, runtimeState, languageTag, errorMessage, radioMessagesEnabled, criticalAlertsEnabled, setRadioMessagesEnabled, setCriticalAlertsEnabled} = useSpeech();
@@ -207,7 +207,7 @@ const styles = StyleSheet.create({
   section: {backgroundColor: colors.surface, borderColor: colors.border,
     borderWidth: 1, borderRadius: 14, padding: 12, gap: 8},
   heading: {color: colors.textPrimary, fontSize: 16, fontWeight: '800'},
-  detail: {color: colors.textSecondary, fontSize: 12, lineHeight: 18},
+  detail: {color: colors.textSecondary, fontSize: 14, lineHeight: 20},
   warning: {color: colors.warning, fontSize: 12, lineHeight: 18},
   action: {minHeight: 48, borderRadius: 10, borderWidth: 1,
     borderColor: colors.border, justifyContent: 'center', paddingHorizontal: 12},

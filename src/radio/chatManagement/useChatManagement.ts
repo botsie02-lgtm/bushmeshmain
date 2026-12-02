@@ -95,7 +95,7 @@ export function useChatManagement() {
   }, [radio, sessionEpoch]);
 
   const requireCurrent = (chat: ChatConfiguration) => {
-    if (!ready || loadedEpoch !== live.current.getChatSessionEpoch() || loadedRadio !== chat.radio ||
+    if (!ready || (live.current.getVerifiedChatCatalogue && !live.current.getVerifiedChatCatalogue()?.some(c => c.id === chat.id)) || loadedEpoch !== live.current.getChatSessionEpoch() || loadedRadio !== chat.radio ||
         live.current.getChatRadio() !== chat.radio ||
         !configs.some(c => c.id === chat.id)) {
       throw new Error('Chat changed. Refresh chats.');

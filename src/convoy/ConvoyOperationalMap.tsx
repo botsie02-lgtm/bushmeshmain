@@ -408,7 +408,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
       radio: radioPanel, speech: <VoiceAudioSettings />, offline: <MapPackCatalogPanel />,
       gps: <><DeviceGpsSettingsPanel />{tracking.panel}</>,
       navigation: <>{navigation.panel}{tripPanel}</>,
-      convoy: <Text style={styles.detail}>Select an available operational convoy or use the existing management tools. Radio chat selection is independent of authenticated membership.</Text>,
+      convoy: <View style={styles.panel}><Text style={styles.label}>Travel groups & vehicle profile</Text><Text style={styles.detail}>Create, join, change or leave a private travel group through Convoy selection. Private-channel participants are not authenticated members.</Text><Text style={styles.detail}>{tracking.sharing ? tracking.sharing.label : 'Vehicle location sharing is off'}</Text></View>,
       display: error ? <Text style={styles.detail}>{error}</Text> : null,
     },
   }});

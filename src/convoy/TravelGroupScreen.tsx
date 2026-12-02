@@ -65,7 +65,7 @@ export function TravelGroupScreen(): React.JSX.Element {
     const key = JSON.stringify([radioId, sessionEpoch]);
     if (attempted.current === key) return;
     attempted.current = key;
-    refresh().catch(() => undefined);
+    refresh(true).catch(() => undefined);
   }, [foreground, radioId, sessionEpoch, busy, radioBusy, storageReady, refresh]);
 
   const blocked = !storageReady || saving || busy || radioBusy || !foreground;
@@ -145,9 +145,9 @@ export function TravelGroupScreen(): React.JSX.Element {
     <View style={styles.section}>
       <Text style={styles.heading}>{saved?.channelName ?? 'No travel group selected'}</Text>
       <Text style={styles.body}>Radio: {radioId ? 'Connected identity available' : 'Not connected or identity unavailable'}</Text>
-      <Text style={styles.body}>Channel: {selectedChat ? 'Matched latest verified catalogue' : saved ? 'Saved choice · awaiting matching radio/configuration' : 'Not selected'}</Text>
+      <Text style={styles.body}>Channel: {selectedChat ? 'Ready · selected private channel' : saved ? (ready ? 'Saved choice · channel unavailable on this radio' : 'Saved choice · checking conversation') : 'Not selected'}</Text>
       <Text style={styles.body}>Authenticated membership: not provided by travel groups</Text>
-      <Text style={styles.body}>Location sharing: not enabled by this selection</Text>
+      <Text style={styles.body}>Location sharing: group selection does not start sharing. Manage consent and live status in Convoy GPS & tracking.</Text>
       {saved && <Action label="Stop using travel group (keep channel)" disabled={blocked} onPress={() => {save(null).catch(() => undefined);}}/>}
     </View>
     <View style={styles.section}>

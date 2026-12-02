@@ -6,7 +6,7 @@ import {nativeSpeech, type NativeSpeechStatus, type VoicePreferences} from '../s
 import {nativeSpeechRecognition} from '../src/native/NativeSpeechRecognition';
 
 const ready: NativeSpeechStatus = {initialized: true, initializing: false, failed: false, languageTag: 'en-AU', offlineVoice: true, criticalAlertsEnabled: true, radioMessagesEnabled: false};
-const recognition = {supported: true, listening: false, apiLevel: 36, reason: null};
+const recognition = {supported: true, listening: false, apiLevel: 36, reason: null, permissionGranted: true};
 const preferences: VoicePreferences = {locale: 'en-AU', rate: 1, voice: 'local', voices: [{locale: 'en-AU', name: 'local'}]};
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -39,6 +39,9 @@ test('mount shares native TTS status with provider and does not loop on provider
   expect(nativeSpeech.getStatus).toHaveBeenCalledTimes(1);
   expect(nativeSpeechRecognition.getStatus).toHaveBeenCalledTimes(1);
   expect(nativeSpeechRecognition.checkLanguage).toHaveBeenCalledWith('en-AU');
+  expect(content()).toContain('Ready offline');
+  expect(content()).toContain('English (Australia)');
+  await act(async () => {button('Advanced voice diagnostics').props.onPress();});
   expect(content()).toContain('reported installed');
   expect(content()).toContain('Offline voice: en-AU');
   await act(async () => {button('Choose installed offline voice').props.onPress();});
@@ -64,7 +67,7 @@ test('manual refresh is single flight and a preference write gets fresh language
   expect(nativeSpeech.setVoicePreferences).toHaveBeenCalledWith({...preferences, locale: 'en-GB'});
   expect(nativeSpeech.getStatus).toHaveBeenCalledTimes(3);
   expect(nativeSpeechRecognition.checkLanguage).toHaveBeenLastCalledWith('en-GB');
-  expect(content()).toContain('en-GB model: download required');
+  expect(content()).toContain('Download required');
 });
 
 test('unmount before status resolves never starts a stale language probe', async () => {
@@ -102,7 +105,7 @@ test('a different locale waits for the previous probe and ignores its old result
   await act(async () => {pending.resolve('installed');});
   expect(nativeSpeechRecognition.checkLanguage).toHaveBeenCalledTimes(2);
   expect(nativeSpeechRecognition.checkLanguage).toHaveBeenLastCalledWith('en-GB');
-  expect(content()).toContain('en-GB model: download required');
+  expect(content()).toContain('Download required');
   expect(content()).not.toContain('reported installed');
 });
 

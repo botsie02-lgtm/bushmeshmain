@@ -974,7 +974,7 @@ export function ConvoyMap({
                 </TouchableOpacity>) : null}
                 {settingsPage === 'hub' && operationalControls.onOpenApplicationSettings ? <MapButton label="APPLICATION SETTINGS" onPress={() => {changeSettings(null); operationalControls.onOpenApplicationSettings?.();}} /> : null}
                 {settingsPage === 'display' ? <>
-                  <Text style={styles.settingsDetail}>Choose automatic regional coverage or view an installed map. Heading-up uses a valid fresh heading only.</Text>
+                  <Text style={styles.settingsLabel}>Active map: {pack?.manifest.name ?? 'No verified map'}</Text><Text style={styles.settingsDetail}>Selection: {mapSelectionLabel} · Orientation: {orientation === 'north-up' ? 'North up' : 'Heading up'}. Choose automatic regional coverage or an installed map. Heading-up uses a valid fresh heading only.</Text>
                   {cameraControls}
                   <MapButton label="AUTO" selected={requestedPackId === null} disabled={operationalControls.settingsSaving} onPress={() => choosePack(null)} />
                   {readyPacks.map(entry => <MapButton key={entry.manifest.id} label={entry.manifest.name} selected={requestedPackId === entry.manifest.id} disabled={operationalControls.settingsSaving}

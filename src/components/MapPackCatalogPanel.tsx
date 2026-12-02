@@ -103,6 +103,7 @@ export function MapPackCatalogPanel(): React.JSX.Element {
   const [busyPackId, setBusyPackId] = useState<string | null>(null);
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState(false);
 
   const readyCount = useMemo(
     () => packCatalog.filter(entry => entry.installState === 'ready').length,
@@ -210,9 +211,9 @@ export function MapPackCatalogPanel(): React.JSX.Element {
       <View style={styles.headerRow}>
         <View style={styles.headerCopy}>
           <Text style={styles.eyebrow}>OFFLINE MAP PACKS</Text>
-          <Text style={styles.title}>Verified pack catalog</Text>
+          <Text style={styles.title}>Manage offline maps</Text>
           <Text style={styles.meta}>
-            {readyCount}/{packCatalog.length} verified · {persistenceLabel}
+            {readyCount} installed regions · {packCatalog.length - readyCount} available to install
           </Text>
         </View>
         <View
@@ -227,8 +228,7 @@ export function MapPackCatalogPanel(): React.JSX.Element {
       </View>
 
       <Text style={styles.explainer}>
-        Real packs become ready only after the exact manifest byte length and
-        SHA-256 match an app-private PMTiles or MBTiles artifact.
+        Australia is included. Import detailed regions before travelling. Installed maps work without internet. Choose the active map or automatic selection in Map & display.
       </Text>
 
       {mapPersistenceError ? (
@@ -244,19 +244,20 @@ export function MapPackCatalogPanel(): React.JSX.Element {
         <Text style={styles.packDetail}>Always retained. Overview roads only; install detailed regions for local navigation.</Text>
       </View>
       <Text style={styles.explainer}>Optional installed storage: {formatBytes(packCatalog.reduce((sum, entry) => sum + (entry.artifact?.bytes ?? 0), 0))}. Field-test regions use verified local file import; no permanent download host configured.</Text>
-      <TrustedMapPackProvisioner />
+      <TouchableOpacity accessibilityRole="button" style={{minHeight: 48, justifyContent: 'center'}} onPress={() => setAdvanced(v => !v)}><Text style={styles.packName}>{advanced ? 'Hide advanced map options' : 'Advanced map options'}</Text></TouchableOpacity>
+      {advanced && <><Text style={styles.packDetail}>Storage: {persistenceLabel}. Imports are checked against the approved byte length and SHA-256.</Text><TrustedMapPackProvisioner /></>}
 
       {packCatalog.length === 0 ? (
         <View style={styles.emptyBox}>
           <Text style={styles.emptyTitle}>No real pack manifests registered</Text>
           <Text style={styles.emptyText}>
             The demo coverage pack is intentionally excluded from this catalog.
-            Use ADD REVIEWED MAP PACK above to register a locally generated,
+            Use Advanced map options to register a locally generated,
             independently reviewed archive manifest. Built-in Australia is managed separately.
           </Text>
         </View>
       ) : (
-        packCatalog.map(entry => {
+        [...packCatalog].sort((a, b) => Number(b.installState === 'ready') - Number(a.installState === 'ready')).map(entry => {
           const manifest = entry.manifest;
           const progress = packProgressById[manifest.id];
           const nativeInstalling =
