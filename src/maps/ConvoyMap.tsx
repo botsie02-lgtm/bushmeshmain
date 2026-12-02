@@ -763,7 +763,8 @@ export function ConvoyMap({
         </>
       ) : null}
       <View testID="convoy-map-canvas"
-        importantForAccessibility={settingsPage ? 'no-hide-descendants' : 'auto'}
+        pointerEvents={settingsPage || applicationSettingsVisible ? 'none' : 'auto'}
+        importantForAccessibility={settingsPage || applicationSettingsVisible ? 'no-hide-descendants' : 'auto'}
         style={[styles.canvas, operationalControls ? styles.operationalCanvas : {height}]}
         onLayout={onLayout} {...panResponder.panHandlers}>
         {center ? (
@@ -904,7 +905,7 @@ export function ConvoyMap({
               ) : null}
             </ScrollView>
           ) : null}
-          <View testID="convoy-floating-controls" pointerEvents="box-none" style={styles.floatingControls} importantForAccessibility={settingsPage ? 'no-hide-descendants' : 'auto'}>
+          <View testID="convoy-floating-controls" pointerEvents={settingsPage || applicationSettingsVisible ? 'none' : 'box-none'} style={styles.floatingControls} importantForAccessibility={settingsPage || applicationSettingsVisible ? 'no-hide-descendants' : 'auto'}>
             <TouchableOpacity testID="convoy-control-left" accessibilityRole="button"
               accessibilityLabel="Map options" accessibilityState={{expanded: optionsOpen}}
               style={styles.floatingSideButton} onPress={() => {if (microphone?.active) microphone.onCancel(); setOptionsOpen(value => !value);}}>

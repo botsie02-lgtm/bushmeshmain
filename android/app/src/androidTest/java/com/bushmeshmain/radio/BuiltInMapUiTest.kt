@@ -156,10 +156,7 @@ class BuiltInMapUiTest {
       // Both the local and global voice categories have the same spoken
       // label. Wait for the actual incoming native row and accessibility
       // bounds, rather than tapping stale outgoing-screen coordinates.
-      fun openGlobalVoice() {
-        await("Close settings")
-        awaitGone("Close Convoy settings")
-        awaitGone("Back to Convoy settings")
+      fun tapStableNative(label: String, tag: String) {
         val limit = SystemClock.uptimeMillis() + 20_000
         var previous: Rect? = null
         var stable = 0
@@ -167,7 +164,7 @@ class BuiltInMapUiTest {
         while (SystemClock.uptimeMillis() < limit) {
           var nativeBounds: Rect? = null
           instrumentation.runOnMainSync {
-            val row = activity.window.decorView.findViewWithTag<View>("application-settings-category-speech")
+            val row = activity.window.decorView.findViewWithTag<View>(tag)
             if (row != null && row.isAttachedToWindow && row.isShown && row.isEnabled && row.width > 0 && row.height > 0) {
               val visibleRect = Rect()
               if (row.getGlobalVisibleRect(visibleRect) && !visibleRect.isEmpty) {
@@ -178,7 +175,7 @@ class BuiltInMapUiTest {
             }
           }
           val root = automation.rootInActiveWindow
-          val accessible = if (root?.packageName?.toString() == context.packageName) find(root, "Voice & audio", true) else null
+          val accessible = if (root?.packageName?.toString() == context.packageName) find(root, label, true) else null
           val current = nativeBounds
           if (current != null && accessible != null && current.contains(accessible.centerX(), accessible.centerY())) {
             stable = if (current == previous) stable + 1 else 1
@@ -187,7 +184,7 @@ class BuiltInMapUiTest {
           } else { stable = 0; previous = null }
           SystemClock.sleep(100)
         }
-        val bounds = checkNotNull(target) { "Global Voice & audio category did not become stable on the current settings surface" }
+        val bounds = checkNotNull(target) { "$label ($tag) did not become stable on the current surface" }
         val now = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
           val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
@@ -195,6 +192,12 @@ class BuiltInMapUiTest {
           event.recycle()
         }
         instrumentation.waitForIdleSync()
+      }
+      fun openGlobalVoice() {
+        await("Close settings")
+        awaitGone("Close Convoy settings")
+        awaitGone("Back to Convoy settings")
+        tapStableNative("Voice & audio", "application-settings-category-speech")
         await("Global incoming-message auto-read", scroll = true)
         await("Critical voice alerts", scroll = true)
         android.util.Log.i("BushMeshBuiltInMapTest", "UNIFIED_GLOBAL_VOICE_CATEGORY_OPENED")
@@ -234,7 +237,7 @@ class BuiltInMapUiTest {
       }
       val fontScale = context.resources.configuration.fontScale
       if (coldRestart) assertTrue("Enlarged font must apply to the running application", fontScale >= 1.29f)
-      tap("Map options")
+      tapStableNative("Map options", "convoy-control-left")
       // These two essential controls must be visible on opening, without scrolling.
       await("SAVE MAP CENTRE AS WAYPOINT", requireEnabled = true)
       await("WAYPOINTS & NAVIGATION")
@@ -258,7 +261,7 @@ class BuiltInMapUiTest {
       tap("Back to Convoy settings")
       tap("Close Convoy settings")
       awaitGone("Close Convoy settings")
-      tap("Map options")
+      tapStableNative("Map options", "convoy-control-left")
       tap("SAVE MAP CENTRE AS WAYPOINT")
       await("Saved waypoints", scroll = true)
       val created = if (coldRestart) "Waypoint 2" else "Waypoint 1"

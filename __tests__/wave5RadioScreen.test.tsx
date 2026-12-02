@@ -806,6 +806,12 @@ test('Radio Back while IME is visible preserves exact scope and draft, then clos
   await pressBack();
   expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
   visible.mockReturnValue(false);
+  // A new composer touch requests IME before either visibility source reports it.
+  await act(async () => {tree.root.findByType(RadioChatRoom).props.onKeyboardRequest(true);});
+  await pressBack();
+  expect(equalScope(tree.root.findByType(RadioChatRoom).props.scope, original)).toBe(true);
+  expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
+  // No second navigation Back is swallowed after the pending request is consumed.
   await pressBack();
   expect(tree.root.findAllByType(RadioChatRoom)).toHaveLength(0);
   await room('Private');

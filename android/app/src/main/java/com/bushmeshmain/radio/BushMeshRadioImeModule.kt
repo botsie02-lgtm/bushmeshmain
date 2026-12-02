@@ -52,6 +52,7 @@ class BushMeshRadioImeModule(private val context: ReactApplicationContext) :
           if (room != null && room.isAttachedToWindow && room.isShown && room.height > 0 && insets != null) {
             val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
             val visible = insets.isVisible(WindowInsets.Type.ime()) && ime > 0
+            watchedActivity?.observeRadioImeFrame(tag, session, visible)
             room.getLocationOnScreen(location)
             val keyboardTop = activity.windowManager.currentWindowMetrics.bounds.bottom - ime
             // The actual room bottom already excludes any safe area, tabs,

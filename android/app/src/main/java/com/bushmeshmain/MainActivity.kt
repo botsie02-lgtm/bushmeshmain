@@ -2,6 +2,8 @@ package com.bushmeshmain
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
@@ -28,8 +30,44 @@ class MainActivity : ReactActivity() {
   private data class RadioImeRoom(val owner: Any, val tag: Int, val session: Int)
   private var radioImeRoom: RadioImeRoom? = null
   private var radioImeBackDownTime: Long? = null
+  private var pendingRadioEditor: EditText? = null
+  private var pendingRadioImeUntil = 0L
+
+  // A fresh touch can request IME before Android publishes visible insets.
+  // Bound the pending request so a hardware keyboard or unavailable IME
+  // cannot indefinitely consume ordinary room navigation.
+  private fun clearPendingRadioIme() {
+    pendingRadioEditor = null
+    pendingRadioImeUntil = 0L
+  }
+
+  internal fun observeRadioImeFrame(tag: Int, session: Int, visible: Boolean) {
+    val watched = radioImeRoom ?: return
+    if (watched.tag == tag && watched.session == session && visible) clearPendingRadioIme()
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && event.actionMasked == MotionEvent.ACTION_DOWN) {
+      clearPendingRadioIme()
+      val room = radioImeRoom?.let { findViewById<View>(it.tag) }
+      val editor = room?.findViewWithTag<View>("radio-ime-input") as? EditText
+      if (voiceForegroundResumed && hasWindowFocus() && room?.isShown == true && editor != null &&
+        editor.isShown && editor.isEnabled && editor.isAttachedToWindow &&
+        editor.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == false) {
+        val location = IntArray(2)
+        editor.getLocationOnScreen(location)
+        if (event.rawX >= location[0] && event.rawX < location[0] + editor.width &&
+          event.rawY >= location[1] && event.rawY < location[1] + editor.height) {
+          pendingRadioEditor = editor
+          pendingRadioImeUntil = SystemClock.uptimeMillis() + 1500L
+        }
+      }
+    } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) clearPendingRadioIme()
+    return super.dispatchTouchEvent(event)
+  }
 
   internal fun watchRadioImeBack(owner: Any, tag: Int, session: Int) {
+    clearPendingRadioIme()
     radioImeRoom = RadioImeRoom(owner, tag, session)
   }
 
@@ -37,6 +75,7 @@ class MainActivity : ReactActivity() {
     val current = radioImeRoom
     if (current != null && current.owner === owner && current.tag == tag && current.session == session) {
       radioImeRoom = null
+      clearPendingRadioIme()
     }
   }
 
@@ -51,7 +90,10 @@ class MainActivity : ReactActivity() {
     while (ancestor != null && ancestor !== room) ancestor = ancestor.parent as? View
     if (ancestor !== room) return false
     val insets = editor.rootWindowInsets ?: return false
-    if (!insets.isVisible(WindowInsets.Type.ime())) return false
+    val visible = insets.isVisible(WindowInsets.Type.ime())
+    val pending = pendingRadioEditor === editor && SystemClock.uptimeMillis() <= pendingRadioImeUntil
+    if (!visible && !pending) return false
+    clearPendingRadioIme()
     val controller = editor.windowInsetsController
     if (controller != null) {
       controller.hide(WindowInsets.Type.ime())
@@ -59,8 +101,14 @@ class MainActivity : ReactActivity() {
       val manager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
       manager.hideSoftInputFromWindow(editor.windowToken, 0)
     }
+    if (pending && !visible) {
+      // Cancel a still-pending show as well as an already displayed keyboard.
+      val manager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+      manager.hideSoftInputFromWindow(editor.windowToken, 0)
+      editor.clearFocus()
+    }
     if (packageName == "com.bushmeshmain.radioredesign") {
-      Log.i("BushMeshRadioIme", "native back consumed tag=${watched.tag} session=${watched.session}")
+      Log.i("BushMeshRadioIme", "native back consumed tag=${watched.tag} session=${watched.session} visible=$visible pending=$pending")
     }
     return true
   }
@@ -95,12 +143,14 @@ class MainActivity : ReactActivity() {
   }
 
   override fun onPause() {
+    clearPendingRadioIme()
     voiceForegroundResumed = false
     voiceForegroundEpoch++
     super.onPause()
   }
 
   override fun onDestroy() {
+    clearPendingRadioIme()
     radioImeRoom = null
     radioImeBackDownTime = null
     voiceForegroundResumed = false
