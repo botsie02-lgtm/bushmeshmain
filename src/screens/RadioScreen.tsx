@@ -24,6 +24,7 @@ import {
 } from './radioMessenger/messengerModel';
 import {RadioInbox} from './radioMessenger/RadioInbox';
 import {RadioChatRoom} from './radioMessenger/RadioChatRoom';
+import {nativeOwnsRadioImeBack} from './radioMessenger/useRadioImeLayout';
 import type {RadioSpeechDestination} from '../speech/applicationVoice';
 import {RadioTechnicalDrawer} from './radioMessenger/RadioTechnicalDrawer';
 import {buildConversationExport} from '../radio/chatManagement/conversationExport';
@@ -483,20 +484,14 @@ function RadioMessenger({
     }
   };
   const roomKeyboardOpen = useRef(false);
-  const roomKeyboardRequestUntil = useRef(0);
   const reportRoomKeyboardVisibility = useCallback((visible: boolean) => {
     roomKeyboardOpen.current = visible;
-    if (visible) roomKeyboardRequestUntil.current = 0;
     onRoomKeyboardVisibilityChange?.(visible);
   }, [onRoomKeyboardVisibilityChange]);
-  const reportRoomKeyboardRequest = useCallback((requested: boolean) => {
-    roomKeyboardRequestUntil.current = requested && !roomKeyboardOpen.current && !Keyboard.isVisible() ? Date.now() + 1500 : 0;
-  }, []);
   // Native Android normally handles IME Back. During an inset transition
   // it may also reach RN; consume it without changing conversation identity.
   const roomBackVisible = useRef(roomVisible);
   roomBackVisible.current = roomVisible;
-  if (!roomVisible) roomKeyboardRequestUntil.current = 0;
   const closeRoom = () => {
     Keyboard.dismiss();
     setSearchRoom(false);
@@ -508,8 +503,10 @@ function RadioMessenger({
     if (!roomVisible || !selectedScope) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!roomBackVisible.current || !equalScope(selectedRef.current, selectedScope)) return false;
-      if (roomKeyboardOpen.current || Keyboard.isVisible() || roomKeyboardRequestUntil.current > Date.now()) {
-        roomKeyboardRequestUntil.current = 0;
+      // A modern Android Back reaching React has already passed the native
+      // pending-request owner and system IME dispatcher. Layout events may
+      // still be queued; never use them to consume a second Back.
+      if (!nativeOwnsRadioImeBack() && (roomKeyboardOpen.current || Keyboard.isVisible())) {
         Keyboard.dismiss();
         return true;
       }
@@ -814,7 +811,6 @@ function RadioMessenger({
           connected={connected && radioId === selectedScope.radioId}
           visible={roomVisible}
           onKeyboardVisibilityChange={reportRoomKeyboardVisibility}
-          onKeyboardRequest={reportRoomKeyboardRequest}
           firstUnreadId={unreadAnchor?.key === activeKey ? unreadAnchor?.id : undefined}
           onForwardMessage={management && liveScopes.length ? setForwardingMessage : undefined}
           quickMessages={localPreference?.quickMessages ?? globalTemplates}

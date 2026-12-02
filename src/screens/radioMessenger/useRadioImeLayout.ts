@@ -17,6 +17,12 @@ type NativeIme = {
 };
 const CLOSED = {visible: false, overlap: 0};
 
+/** On Android 13+ the native activity owns pending Back before system IME
+ * dispatch. React keyboard observations are geometry only, never a Back veto. */
+export function nativeOwnsRadioImeBack(): boolean {
+  return Platform.OS === 'android' && Number(Platform.Version) >= 33 && !!NativeModules.BushMeshRadioIme;
+}
+
 /** Bounded accessory area leaves the editable row outside its scroll region. */
 export function radioComposerKeyboardBudget(height: number, overlap: number) {
   const available = Math.max(0, height - overlap);
@@ -78,7 +84,7 @@ export function useRadioImeLayout(visible: boolean) {
 
   const reopenFocusedInput = useCallback((inputTag: number | null) => {
     const session = sessionRef.current;
-    if (visible && modern && native && tag !== null && session !== null && inputTag !== null) {
+    if (!nativeOwnsRadioImeBack() && visible && modern && native && tag !== null && session !== null && inputTag !== null) {
       native.reopenFocusedInput(tag, session, inputTag);
     }
   }, [visible, modern, native, tag]);

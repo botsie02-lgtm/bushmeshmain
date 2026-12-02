@@ -94,7 +94,7 @@ class BushMeshRadioImeModule(private val context: ReactApplicationContext) :
   @ReactMethod
   fun reopenFocusedInput(tag: Int, session: Int, inputTag: Int) {
     UiThreadUtil.runOnUiThread {
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || watchedTag != tag || watchedSession != session) return@runOnUiThread
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Build.VERSION.SDK_INT >= 33 || watchedTag != tag || watchedSession != session) return@runOnUiThread
       val activity = context.currentActivity ?: return@runOnUiThread
       val room = activity.findViewById<View>(tag) ?: return@runOnUiThread
       val input = room.findViewById<View>(inputTag) as? EditText ?: return@runOnUiThread

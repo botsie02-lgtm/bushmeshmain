@@ -4,6 +4,7 @@ import {AppState, BackHandler, FlatList, Keyboard, KeyboardAvoidingView, Modal, 
 import {RadioScreen} from '../src/screens/RadioScreen';
 import {RadioInbox} from '../src/screens/radioMessenger/RadioInbox';
 import {RadioChatRoom} from '../src/screens/radioMessenger/RadioChatRoom';
+import * as radioImeLayout from '../src/screens/radioMessenger/useRadioImeLayout';
 import {equalScope, type ScopedMessage} from '../src/screens/radioMessenger/messengerModel';
 import {ViewedConversationProvider} from '../src/app/activeContext/ViewedConversationContext';
 import {useBushMesh} from '../src/state/BushMeshContext';
@@ -772,7 +773,8 @@ test('multiline composer retains its draft across keyboard dismissal and room ch
   expect(send).not.toHaveBeenCalled();
 });
 
-test('Radio Back while IME is visible preserves exact scope and draft, then closed Back navigates', async () => {
+test('Legacy Radio Back while IME is visible preserves exact scope and draft, then closed Back navigates', async () => {
+  jest.spyOn(radioImeLayout, 'nativeOwnsRadioImeBack').mockReturnValue(false);
   const listeners: Array<() => boolean | null | undefined> = [];
   jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
     listeners.push(handler);
@@ -806,15 +808,34 @@ test('Radio Back while IME is visible preserves exact scope and draft, then clos
   await pressBack();
   expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
   visible.mockReturnValue(false);
-  // A new composer touch requests IME before either visibility source reports it.
-  await act(async () => {tree.root.findByType(RadioChatRoom).props.onKeyboardRequest(true);});
-  await pressBack();
-  expect(equalScope(tree.root.findByType(RadioChatRoom).props.scope, original)).toBe(true);
-  expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
-  // No second navigation Back is swallowed after the pending request is consumed.
   await pressBack();
   expect(tree.root.findAllByType(RadioChatRoom)).toHaveLength(0);
   await room('Private');
+  expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('Native-owned IME Back leaves React navigation authoritative despite delayed visible and focus observations', async () => {
+  jest.spyOn(radioImeLayout, 'nativeOwnsRadioImeBack').mockReturnValue(true);
+  const listeners: Array<() => boolean | null | undefined> = [];
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+    listeners.push(handler);
+    return {remove: () => {const index = listeners.indexOf(handler); if (index >= 0) listeners.splice(index, 1);}};
+  });
+  jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
+  await mount();
+  await room('Private');
+  await draft('first line\nsecond line');
+  const original = tree.root.findByType(RadioChatRoom).props.scope;
+  const staleRoom = tree.root.findByType(RadioChatRoom).props;
+  // Native consumed the keyboard Back, but the bridge still reports open.
+  await act(async () => {staleRoom.onKeyboardVisibilityChange(true);});
+  expect(equalScope(tree.root.findByType(RadioChatRoom).props.scope, original)).toBe(true);
+  expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
+  await act(async () => {expect([...listeners].reverse().some(handler => handler() === true)).toBe(true);});
+  expect(tree.root.findAllByType(RadioChatRoom)).toHaveLength(0);
+  await room('Private');
+  expect(equalScope(tree.root.findByType(RadioChatRoom).props.scope, original)).toBe(true);
   expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
   expect(send).not.toHaveBeenCalled();
 });

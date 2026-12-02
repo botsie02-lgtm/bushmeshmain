@@ -26,7 +26,6 @@ export type RadioChatRoomProps = {
   initialSearch?: boolean;
   visible?: boolean;
   onKeyboardVisibilityChange?: (visible: boolean) => void;
-  onKeyboardRequest?: (requested: boolean) => void;
   firstUnreadId?: string;
   quickMessages?: readonly string[];
   onSaveQuickMessages?: (values: string[]) => Promise<void>;
@@ -110,19 +109,15 @@ export function RadioChatRoom({
   scope, voiceDestination, onToggleAutoRead, autoRead, messages, connected, canSubmit, reason, draft, isSubmitting,
   notice, onDraft, onSend, onBack, onOpenSettings, onOpenApplicationSettings, onOpenMenu, pinned,
   onTogglePinned, personalisation, displayName, persistentPin, visible = true,
-  starredIds, pinnedIds, onMessagePreference, quickMessages, onSaveQuickMessages, observedCount = 0, onReviewObserved, initialSearch = false, firstUnreadId, onForwardMessage, onKeyboardVisibilityChange, onKeyboardRequest,
+  starredIds, pinnedIds, onMessagePreference, quickMessages, onSaveQuickMessages, observedCount = 0, onReviewObserved, initialSearch = false, firstUnreadId, onForwardMessage, onKeyboardVisibilityChange,
 }: RadioChatRoomProps): React.JSX.Element {
   const inputRef = useRef<TextInput>(null);
   const {viewRef, onLayout, keyboardOpen, overlap, accessoryMaxHeight, inputMaxHeight, reopenFocusedInput} = useRadioImeLayout(visible);
   useLayoutEffect(() => {onKeyboardVisibilityChange?.(keyboardOpen);}, [keyboardOpen, onKeyboardVisibilityChange]);
   useLayoutEffect(() => () => onKeyboardVisibilityChange?.(false), [onKeyboardVisibilityChange]);
   useLayoutEffect(() => {
-    if (!visible) {
-      onKeyboardRequest?.(false);
-      if (inputRef.current?.isFocused()) inputRef.current.blur();
-    }
-  }, [visible, onKeyboardRequest]);
-  useLayoutEffect(() => () => onKeyboardRequest?.(false), [onKeyboardRequest]);
+    if (!visible && inputRef.current?.isFocused()) inputRef.current.blur();
+  }, [visible]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const [replyId, setReplyId] = useState<string | null>(null);
@@ -338,11 +333,8 @@ export function RadioChatRoom({
             accessibilityLabel="Carrier message draft"
             onPressIn={() => {
               if (!visible || isSubmitting) return;
-              onKeyboardRequest?.(true);
               if (inputRef.current?.isFocused()) reopenFocusedInput(findNodeHandle(inputRef.current));
             }}
-            onFocus={() => {if (visible && !isSubmitting) onKeyboardRequest?.(true);}}
-            onBlur={() => onKeyboardRequest?.(false)}
             multiline
             placeholder={connected ? 'Message…' : 'Connect radio to send'}
             placeholderTextColor={colors.textSecondary}
