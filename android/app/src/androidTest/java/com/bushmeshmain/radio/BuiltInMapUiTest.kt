@@ -153,6 +153,52 @@ class BuiltInMapUiTest {
         }
         instrumentation.waitForIdleSync()
       }
+      // Both the local and global voice categories have the same spoken
+      // label. Wait for the actual incoming native row and accessibility
+      // bounds, rather than tapping stale outgoing-screen coordinates.
+      fun openGlobalVoice() {
+        await("Close settings")
+        awaitGone("Close Convoy settings")
+        awaitGone("Back to Convoy settings")
+        val limit = SystemClock.uptimeMillis() + 20_000
+        var previous: Rect? = null
+        var stable = 0
+        var target: Rect? = null
+        while (SystemClock.uptimeMillis() < limit) {
+          var nativeBounds: Rect? = null
+          instrumentation.runOnMainSync {
+            val row = activity.window.decorView.findViewWithTag<View>("application-settings-category-speech")
+            if (row != null && row.isAttachedToWindow && row.isShown && row.isEnabled && row.width > 0 && row.height > 0) {
+              val visibleRect = Rect()
+              if (row.getGlobalVisibleRect(visibleRect) && !visibleRect.isEmpty) {
+                val xy = IntArray(2)
+                row.getLocationOnScreen(xy)
+                nativeBounds = Rect(xy[0], xy[1], xy[0] + row.width, xy[1] + row.height)
+              }
+            }
+          }
+          val root = automation.rootInActiveWindow
+          val accessible = if (root?.packageName?.toString() == context.packageName) find(root, "Voice & audio", true) else null
+          val current = nativeBounds
+          if (current != null && accessible != null && current.contains(accessible.centerX(), accessible.centerY())) {
+            stable = if (current == previous) stable + 1 else 1
+            previous = current
+            if (stable >= 2) { target = accessible; break }
+          } else { stable = 0; previous = null }
+          SystemClock.sleep(100)
+        }
+        val bounds = checkNotNull(target) { "Global Voice & audio category did not become stable on the current settings surface" }
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+          val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+          instrumentation.sendPointerSync(event)
+          event.recycle()
+        }
+        instrumentation.waitForIdleSync()
+        await("Global incoming-message auto-read", scroll = true)
+        await("Critical voice alerts", scroll = true)
+        android.util.Log.i("BushMeshBuiltInMapTest", "UNIFIED_GLOBAL_VOICE_CATEGORY_OPENED")
+      }
       tap("Convoy settings")
       await("Map & display", scroll = true)
       await("Offline maps", scroll = true)
@@ -236,8 +282,7 @@ class BuiltInMapUiTest {
       await("Critical voice alerts", scroll = true)
       tap("Back to Convoy settings")
       tap("APPLICATION SETTINGS", scroll = true)
-      tap("Voice & audio", scroll = true)
-      await("Global incoming-message auto-read", scroll = true)
+      openGlobalVoice()
       tap("Close settings")
       awaitGone("Close settings")
       awaitGone("Back to Convoy settings")
@@ -245,13 +290,11 @@ class BuiltInMapUiTest {
       await("Recenter on GPS")
       tap("Device")
       tap("Application settings", scroll = true)
-      tap("Voice & audio", scroll = true)
-      await("Global incoming-message auto-read", scroll = true)
+      openGlobalVoice()
       tap("Close settings")
       tap("Radio")
       tap("Messaging settings")
-      tap("Voice & audio", scroll = true)
-      await("Global incoming-message auto-read", scroll = true)
+      openGlobalVoice()
       tap("Close settings")
       tap("Convoy")
       await("Convoy microphone")

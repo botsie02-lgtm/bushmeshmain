@@ -197,7 +197,8 @@ export function ConvoyMap({
   const [cameraMode, setCameraMode] = useState<ConvoyMapCameraMode>('follow-self');
   const [orientation, setOrientation] = useState<ConvoyMapOrientation>(operationalControls?.preferredOrientation ?? 'north-up');
   const [requestedPackId, setRequestedPackId] = useState<string | null>(operationalControls?.preferredMapId ?? null);
-  const settingsPage = operationalControls?.settingsPage ?? null;
+  const applicationSettingsVisible = operationalControls?.applicationSettingsVisible === true;
+  const settingsPage = applicationSettingsVisible ? null : operationalControls?.settingsPage ?? null;
   const onSettingsPageChange = operationalControls?.onSettingsPageChange;
   const microphone = operationalControls?.microphone;
   const [cameraNotice, setCameraNotice] = useState('');
@@ -213,14 +214,14 @@ export function ConvoyMap({
     if (operationalControls?.preferredMapId !== undefined) setRequestedPackId(operationalControls.preferredMapId);
   }, [operationalControls?.preferredMapId]);
   useEffect(() => {
-    if (!settingsPage && !optionsOpen) return;
+    if (applicationSettingsVisible || (!settingsPage && !optionsOpen)) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (settingsPage) onSettingsPageChange?.(settingsPage === 'hub' ? null : 'hub');
       else setOptionsOpen(false);
       return true;
     });
     return () => sub.remove();
-  }, [settingsPage, optionsOpen, onSettingsPageChange]);
+  }, [applicationSettingsVisible, settingsPage, optionsOpen, onSettingsPageChange]);
   const changeSettings = (page: ConvoySettingsPage | null) => {
     setOptionsOpen(false);
     onSettingsPageChange?.(page);

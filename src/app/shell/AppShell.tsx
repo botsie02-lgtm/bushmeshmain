@@ -599,7 +599,7 @@ export function AppShell(): React.JSX.Element {
           </View>
         </ScreenMountGate>
         </View>
-        {radioSettingsOpen && activeTab !== 'radio' ? <View style={styles.applicationSettingsOverlay} accessibilityViewIsModal>
+        {radioSettingsOpen && activeTab !== 'radio' ? <View testID="application-settings-overlay" collapsable={false} pointerEvents="auto" style={styles.applicationSettingsOverlay} accessibilityViewIsModal>
           <View style={styles.radioHeader}>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Back in settings" style={styles.radioHeaderButton} onPress={backRadioSettings}><Text style={styles.radioHeaderAction}>‹ Back</Text></TouchableOpacity>
             <View style={styles.radioHeaderCopy}><Text style={styles.radioHeaderTitle}>{RADIO_SETTINGS_LABELS[radioPage]}</Text></View>
