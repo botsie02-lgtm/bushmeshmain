@@ -370,6 +370,29 @@ describe('AppRadioConnectionService', () => {
       } finally {unsubscribe(); await service.dispose();}
     });
 
+    it('reuses verified session catalogue across consumers and invalidates on protected change', async () => {
+      const {service, radio, client, channels} = await chatHarness();
+      try {
+        jest.spyOn(chatPreferences.chatPreferenceStore, 'rememberConfigurations').mockImplementation(async (_radio, configs) => Object.fromEntries(configs.map(c => [c.id, {...chatPreferences.defaultChatPreferences, configuration: c, incarnation: 1, retired: false}])));
+        const chat = await service.provisionChat(radio, {name: 'Camp'});
+        const one = service.ensureChatConfigurations(radio);
+        const two = service.ensureChatConfigurations(radio);
+        expect(one).toBe(two);
+        expect(await one).toEqual([chat]);
+        const reads = client.readChannel.mock.calls.length;
+        expect(await service.ensureChatConfigurations(radio)).toEqual([chat]);
+        expect(client.readChannel.mock.calls.length).toBe(reads);
+        channels[chat.slot].secret = new Uint8Array(16).fill(9);
+        await expect(service.verifyChatConfiguration(chat)).rejects.toThrow('changed');
+        expect(service.getVerifiedChatCatalogue()).toBeNull();
+        const replacement = await service.ensureChatConfigurations(radio);
+        expect(replacement[0].id).not.toBe(chat.id);
+        await service.disconnect();
+        expect(service.getVerifiedChatCatalogue()).toBeNull();
+        await expect(service.ensureChatConfigurations(radio)).rejects.toThrow('changed');
+      } finally {await service.dispose();}
+    });
+
     it('creates and joins verified empty slots, without exposing PSKs in list results', async () => {
       const {service, radio, provenance, client} = await chatHarness();
       const created = await service.provisionChat(radio, {name: 'Created'});

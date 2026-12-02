@@ -53,14 +53,20 @@ export function useChatManagement() {
     }
   }, []);
 
-  const reload = useCallback(async (expected: string) => {
+  const reload = useCallback(async (expected: string, reuseVerified = false) => {
     setReady(false);
     const expectedEpoch = live.current.getChatSessionEpoch();
     const {sort: savedSort} = await chatPreferenceStore.loadState();
-    const next = await live.current.listChatConfigurations(expected);
+    const next = reuseVerified && live.current.ensureChatConfigurations
+      ? await live.current.ensureChatConfigurations(expected) : await live.current.listChatConfigurations(expected);
     if (live.current.getChatRadio() !== expected ||
         live.current.getChatSessionEpoch() !== expectedEpoch) throw new Error('Radio changed.');
-    const entries = await chatPreferenceStore.rememberConfigurations(expected, next);
+    // The service already persisted the exact protected catalogue before making
+    // it reusable. Never let a late screen overwrite a newer service observation.
+    const authoritative = live.current.getVerifiedChatCatalogue;
+    const verified = authoritative?.();
+    if (authoritative && (!verified || JSON.stringify(verified) !== JSON.stringify(next))) throw new Error('Verified catalogue changed or storage unavailable.');
+    const entries = authoritative ? await chatPreferenceStore.load() : await chatPreferenceStore.rememberConfigurations(expected, next);
     if (live.current.getChatRadio() !== expected || live.current.getChatSessionEpoch() !== expectedEpoch) throw new Error('Radio changed.');
     setPreferences(entries);
     setCatalogueStatus('ready');
@@ -71,11 +77,11 @@ export function useChatManagement() {
     setReady(true);
   }, []);
 
-  const refresh = useCallback(() => {
+  const refresh = useCallback((reuseVerified = false) => {
     if (refreshFlight.current) return refreshFlight.current;
     const expected = live.current.getChatRadio();
     if (!expected) return Promise.reject(new Error('Connect a radio and sync its identity first.'));
-    const flight = run(() => reload(expected)).finally(() => {refreshFlight.current = null;});
+    const flight = run(() => reload(expected, reuseVerified)).finally(() => {refreshFlight.current = null;});
     refreshFlight.current = flight;
     return flight;
   }, [reload, run]);
@@ -188,7 +194,9 @@ export function useChatManagement() {
     }
   });
 
-  const current = ready && radio === loadedRadio && loadedEpoch === sessionEpoch;
+  const verified = connection.getVerifiedChatCatalogue?.();
+  const current = ready && radio === loadedRadio && loadedEpoch === sessionEpoch &&
+    (!connection.getVerifiedChatCatalogue || (!!verified && JSON.stringify(verified) === JSON.stringify(configs)));
   return {
     radio, sessionEpoch, busy, error,
     capacity: radio && current

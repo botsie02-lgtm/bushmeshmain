@@ -40,6 +40,8 @@ type RadioConnectionContextValue = {
   getChatSessionEpoch: AppRadioConnectionService['getChatSessionEpoch'];
   isChatObservationCurrent: AppRadioConnectionService['isChatObservationCurrent'];
   listChatConfigurations: AppRadioConnectionService['listChatConfigurations'];
+  getVerifiedChatCatalogue?: AppRadioConnectionService['getVerifiedChatCatalogue'];
+  ensureChatConfigurations?: AppRadioConnectionService['ensureChatConfigurations'];
   provisionChat: AppRadioConnectionService['provisionChat'];
   verifyChatConfiguration: AppRadioConnectionService['verifyChatConfiguration'];
   sendVerifiedChat: AppRadioConnectionService['sendVerifiedChat'];
@@ -184,6 +186,8 @@ export function RadioConnectionProvider({
       getChatSessionEpoch: () => service.getChatSessionEpoch(),
       isChatObservationCurrent: (radio, epoch) => service.isChatObservationCurrent(radio, epoch),
       listChatConfigurations: radio => service.listChatConfigurations(radio),
+      getVerifiedChatCatalogue: () => service.getVerifiedChatCatalogue(),
+      ensureChatConfigurations: radio => service.ensureChatConfigurations(radio),
       provisionChat: (radio, input) => service.provisionChat(radio, input),
       verifyChatConfiguration: expected => service.verifyChatConfiguration(expected),
       sendVerifiedChat: (expected, text, beforeSubmit, finalGuard) => service.sendVerifiedChat(expected, text, beforeSubmit, finalGuard),

@@ -216,6 +216,28 @@ export class AppRadioConnectionService {
   private scanGeneration = 0;
   private chatOperationActive = false;
   private chatSessionEpoch = 0;
+  // Memory-only verified catalogue, owned by this radio service, never a tab.
+  private verifiedCatalogue: {radio: string; epoch: number; configs: ChatConfiguration[]} | null = null;
+  private catalogueFlight: {radio: string; epoch: number; promise: Promise<ChatConfiguration[]>} | null = null;
+
+  getVerifiedChatCatalogue(): ChatConfiguration[] | null {
+    const value = this.verifiedCatalogue;
+    return value && value.radio === this.getChatRadio() && value.epoch === this.chatSessionEpoch
+      ? value.configs.map(config => ({...config})) : null;
+  }
+
+  ensureChatConfigurations(radio: string): Promise<ChatConfiguration[]> {
+    if (this.getChatRadio() !== radio) return Promise.reject(new Error('Radio changed.'));
+    const current = this.getVerifiedChatCatalogue();
+    if (current) return Promise.resolve(current);
+    return this.listChatConfigurations(radio);
+  }
+
+  private invalidateChatCatalogue(): void {
+    this.verifiedCatalogue = null;
+    this.inboundBoundary.clear();
+    this.chatSessionEpoch += 1;
+  }
   private readonly inboundBoundary = new InboundConversationBoundary();
 
   private publishChannelObservation(message: import('../meshcore/meshcoreParsers').ParsedChannelMessage, source: 'js-gatt' | 'native-session', matched = false) {
@@ -264,10 +286,14 @@ export class AppRadioConnectionService {
       if (this.getChatRadio() !== radio || this.chatSessionEpoch !== epoch) return;
       this.inboundBoundary.install(radio, epoch, configs, entries);
       this.requireManagementSession().requestInboundDrain?.();
+      this.verifiedCatalogue = {radio, epoch, configs: configs.map(config => ({...config}))};
     } catch {
       // Missing protected catalogue or session is not a radio transport failure.
       // The queue remains operational, but received records stay unassociated.
-      if (this.getChatRadio() === radio && this.chatSessionEpoch === epoch) this.inboundBoundary.clear();
+      if (this.getChatRadio() === radio && this.chatSessionEpoch === epoch) {
+        this.verifiedCatalogue = null;
+        this.inboundBoundary.clear();
+      }
     }
   }
 
@@ -1183,8 +1209,15 @@ export class AppRadioConnectionService {
     };
   }
 
-  async listChatConfigurations(radio: string): Promise<ChatConfiguration[]> {
-    return this.withChatPort(radio, async (port, assertCurrent) => {
+  listChatConfigurations(radio: string): Promise<ChatConfiguration[]> {
+    const epoch = this.chatSessionEpoch;
+    const flight = this.catalogueFlight;
+    if (flight?.radio === radio && flight.epoch === epoch) return flight.promise;
+    if (this.getChatRadio() !== radio || this.chatOperationActive || this.snapshot.isWriting) {
+      return Promise.reject(new Error('Radio changed or is busy.'));
+    }
+    this.verifiedCatalogue = null;
+    const promise = this.withChatPort(radio, async (port, assertCurrent) => {
       const channels = await readAllMeshCoreChannels(port);
       const configs = await Promise.all(channels.filter(c => !c.empty)
         .map(c => this.chatConfiguration(radio, c)));
@@ -1193,7 +1226,9 @@ export class AppRadioConnectionService {
       await this.installInboundBinding(radio, this.chatSessionEpoch, configs);
       assertCurrent();
       return configs;
-    });
+    }).finally(() => {if (this.catalogueFlight?.promise === promise) this.catalogueFlight = null;});
+    this.catalogueFlight = {radio, epoch, promise};
+    return promise;
   }
 
   /** Same verified provisioning primitive as createPrivateChannel/joinPrivateChannel,
@@ -1201,9 +1236,11 @@ export class AppRadioConnectionService {
   async provisionChat(radio: string, input: {
     name: string; secretHex?: string; personalisation?: Partial<ChatPersonalisation>;
   }): Promise<ChatConfiguration> {
-    this.inboundBoundary.clear();
+    if (this.chatOperationActive || this.snapshot.isWriting || this.getChatRadio() !== radio) throw new Error('Radio changed or is busy.');
     const name = validateChatName(input.name);
     if (input.secretHex !== undefined) validateChatInvite({name, secretHex: input.secretHex});
+    // Invalidate before any protected mutation; no cached binding survives a write.
+    this.invalidateChatCatalogue();
     // Do not modify firmware if protected preferences cannot be loaded.
     return this.withChatPort(radio, async (port, assertCurrent) => {
       try {
@@ -1288,6 +1325,8 @@ export class AppRadioConnectionService {
   ): Promise<MeshCoreChannelInfo> {
     const current = await port.readChannel(expected.slot);
     if (current.empty || (await this.chatConfiguration(expected.radio, current)).id !== expected.id) {
+      this.invalidateChatCatalogue();
+      this.patch({});
       throw new Error('Channel configuration changed. Refresh chats before retrying.');
     }
     return current;
@@ -1371,7 +1410,8 @@ export class AppRadioConnectionService {
   }
 
   async leaveChat(expected: ChatConfiguration, onPhase?: (phase: 'removing' | 'verifying' | 'removed') => void): Promise<void> {
-    this.inboundBoundary.clear();
+    if (this.chatOperationActive || this.snapshot.isWriting || this.getChatRadio() !== expected.radio) throw new Error('Radio changed or is busy.');
+    this.invalidateChatCatalogue();
     return this.withChatPort(expected.radio, async (port, assertCurrent) => {
       await this.requireChatConfiguration(port, expected);
       let attemptedClear = false;
@@ -1412,6 +1452,7 @@ export class AppRadioConnectionService {
 
   async refreshChannels(): Promise<BushMeshChannel[]> {
     if (this.chatOperationActive) throw new Error('Chat management is in progress.');
+    this.invalidateChatCatalogue();
     this.patch({isWriting: true});
     try {
       const channels = await readAllMeshCoreChannels(this.requireProvisioningPort());

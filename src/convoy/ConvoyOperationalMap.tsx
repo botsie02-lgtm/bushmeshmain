@@ -35,7 +35,7 @@ const submissionPrefix = Date.now().toString(36) + '-' + Math.random().toString(
 
 function Choice({label, detail, selected, onPress, disabled = false}: {label: string; detail?: string; selected?: boolean; onPress: () => void; disabled?: boolean}) {
   return <TouchableOpacity accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected, disabled}}
-    disabled={disabled} onPress={onPress} style={[styles.choice, selected && styles.selected]}>
+    disabled={disabled} onPress={onPress} style={[styles.choice, selected && styles.selected, disabled && {opacity: 0.45}]}>
     <Text style={styles.label}>{label}</Text>{detail ? <Text style={styles.detail}>{detail}</Text> : null}
   </TouchableOpacity>;
 }
@@ -120,7 +120,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
     const key = JSON.stringify([radioId, epoch]);
     if (attempted.current === key) return;
     attempted.current = key;
-    refresh().catch(() => undefined);
+    refresh(true).catch(() => undefined);
   }, [radioId, epoch, busy, radioBusy, refresh, prefs.microphone, page, loaded]);
 
   const binding = prefs.microphone;
@@ -272,12 +272,17 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
     return () => clearTimeout(timer);
   }, [dictation.state.phase, dictation.state.detail]);
   const alias = chat ? management.preferences[chat.id]?.displayName : null;
+  const readiness = !binding ? 'No destination selected' :
+    !radioId ? (history.connectionStatus === 'Connected' ? 'Connected · checking radio identity' : history.connectionStatus === 'Connecting' ? 'Reconnecting to radio' : 'Radio disconnected') :
+    radioId !== binding.radioId ? 'Connected · different radio' :
+    chat ? 'Connected · ready' : management.ready ? 'Connected · selected conversation unavailable' :
+    management.error ? 'Connected · conversation verification failed' : 'Connected · validating conversation';
   const label = !binding ? 'Choose microphone chat' :
     (alias && alias !== binding.channelName ? alias + ' · ' + binding.channelName : binding.channelName) +
-      ' · Ch ' + binding.channelIndex + (!chat ? ' · unavailable' : '');
+      ' · Ch ' + binding.channelIndex;
   const detail = audioDetail || (dictation.state.detail && brief ? dictation.state.detail :
     !loadDone ? 'Loading settings…' : !loaded ? 'Protected settings unavailable' :
-    binding && !chat ? 'Connect / refresh or select a chat' : '');
+    readiness);
   const microphone = {
     label, detail: quickBusy ? 'Submitting quick message…' : detail, phase: quickBusy ? 'submitting' : dictation.state.phase, level: dictation.state.level, active: dictation.active || quickBusy,
     needsDestination: !binding || !chat,
@@ -326,6 +331,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
   const radioPanel = <View style={styles.panel}>
     <Text style={styles.label}>Microphone destination</Text>
     <Text style={styles.label}>{label}</Text>
+    <Text accessibilityLiveRegion="polite" style={styles.detail}>{readiness}</Text>
     <Choice label="Refresh verified conversations" disabled={!radioId || busy || radioBusy} onPress={() => {refresh().catch(() => undefined);}} />
     {!!error && <Text accessibilityLiveRegion="polite" style={styles.detail}>{error}</Text>}
     <Text style={styles.detail}>Tap to listen offline. Silence or a second tap submits final recognised speech. Cancel before submission.</Text>
@@ -337,7 +343,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
       return next ? [<Choice key={candidate.id} label={management.preferences[candidate.id]?.displayName || candidate.name}
         detail={'Channel ' + candidate.slot + ' · ' + candidate.name} selected={bindingMatches(binding, next)}
         disabled={!loaded || saving || busy || radioBusy} onPress={() => select(candidate)} />] : [];
-    }) : <Text style={styles.detail}>Verified catalogue not ready. Refresh after connecting.</Text>}
+    }) : <Text style={styles.detail}>{radioId ? 'Conversations are checked automatically. If verification fails, use Refresh verified conversations.' : 'Saved selection is retained. Reconnect the original radio.'}</Text>}
     <Text style={styles.label}>Incoming message display</Text>
     <Text style={styles.detail}>Only newly received messages locally associated with the selected microphone chat. Sender identity is unverified; all messages remain in Radio history.</Text>
     {OVERLAY_DURATIONS_MS.map(value => <Choice key={value} label={(value / 1000) + ' seconds'} selected={duration === value} disabled={!loaded || saving} onPress={() => {persist({messageOverlayDurationMs: value}).catch(() => undefined);}} />)}

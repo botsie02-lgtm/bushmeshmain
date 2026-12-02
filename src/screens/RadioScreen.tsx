@@ -89,7 +89,7 @@ function ManagedRadioScreen(props: RadioScreenProps): React.JSX.Element {
     const key = JSON.stringify([radio, sessionEpoch]);
     if (busy || radioBusy || attempted.current === key) return;
     attempted.current = key;
-    refresh().catch(() => undefined);
+    refresh(true).catch(() => undefined);
   }, [radio, sessionEpoch, radioBusy, busy, refresh]);
   return <RadioMessenger {...props} management={management} />;
 }

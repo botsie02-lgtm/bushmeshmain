@@ -128,7 +128,7 @@ test('new incarnation during a recording cancels rather than silently rebinding 
   await act(async () => {resolve(result);});
   expect(mockTransmit).not.toHaveBeenCalled();
   expect(mockHistory.addDurableChannelMessage).not.toHaveBeenCalled();
-  expect(body()).toContain('unavailable');
+  expect(body()).toContain('selected conversation unavailable');
 });
 
 test('scoped incoming overlay dismisses once, ignores the other conversation and does not replay during capture', async () => {
