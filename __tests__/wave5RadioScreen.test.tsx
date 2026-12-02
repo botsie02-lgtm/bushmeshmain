@@ -1,6 +1,6 @@
 import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
-import {AppState, FlatList, Keyboard, KeyboardAvoidingView, Modal, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, TouchableOpacity} from 'react-native';
+import {AppState, BackHandler, FlatList, Keyboard, KeyboardAvoidingView, Modal, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, TouchableOpacity} from 'react-native';
 import {RadioScreen} from '../src/screens/RadioScreen';
 import {RadioInbox} from '../src/screens/radioMessenger/RadioInbox';
 import {RadioChatRoom} from '../src/screens/radioMessenger/RadioChatRoom';
@@ -769,6 +769,47 @@ test('multiline composer retains its draft across keyboard dismissal and room ch
   await room('Private');
   expect(tree.root.findAll(node => node.props.accessibilityLabel === 'Carrier message draft' &&
     typeof node.props.onChangeText === 'function')[0].props.value).toBe('first line\nsecond line');
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('Radio Back while IME is visible preserves exact scope and draft, then closed Back navigates', async () => {
+  const listeners: Array<() => boolean | null | undefined> = [];
+  jest.spyOn(BackHandler, 'addEventListener').mockImplementation((_event, handler) => {
+    listeners.push(handler);
+    return {remove: () => {
+      const index = listeners.indexOf(handler);
+      if (index >= 0) listeners.splice(index, 1);
+    }};
+  });
+  const visible = jest.spyOn(Keyboard, 'isVisible').mockReturnValue(false);
+  const dismiss = jest.spyOn(Keyboard, 'dismiss');
+  const forwarded = jest.fn();
+  await mount({onRoomKeyboardVisibilityChange: forwarded});
+  await room('Private');
+  await draft('first line\nsecond line');
+  const original = tree.root.findByType(RadioChatRoom).props.scope;
+  const pressBack = async () => {
+    let handled = false;
+    await act(async () => {handled = [...listeners].reverse().some(handler => handler() === true);});
+    expect(handled).toBe(true);
+  };
+  // Native insets may report visibility before RN's Keyboard singleton.
+  await act(async () => {tree.root.findByType(RadioChatRoom).props.onKeyboardVisibilityChange(true);});
+  await pressBack();
+  expect(dismiss).toHaveBeenCalled();
+  expect(equalScope(tree.root.findByType(RadioChatRoom).props.scope, original)).toBe(true);
+  expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
+  expect(forwarded).toHaveBeenCalledWith(true);
+  // The Android Keyboard singleton is an independent fallback.
+  await act(async () => {tree.root.findByType(RadioChatRoom).props.onKeyboardVisibilityChange(false);});
+  visible.mockReturnValue(true);
+  await pressBack();
+  expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
+  visible.mockReturnValue(false);
+  await pressBack();
+  expect(tree.root.findAllByType(RadioChatRoom)).toHaveLength(0);
+  await room('Private');
+  expect(tree.root.findByType(RadioChatRoom).props.draft).toBe('first line\nsecond line');
   expect(send).not.toHaveBeenCalled();
 });
 

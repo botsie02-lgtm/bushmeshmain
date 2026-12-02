@@ -1,6 +1,7 @@
 package com.bushmeshmain.radio
 
 import android.os.Build
+import com.bushmeshmain.MainActivity
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
 import android.content.Context
@@ -21,6 +22,8 @@ class BushMeshRadioImeModule(private val context: ReactApplicationContext) :
   ReactContextBaseJavaModule(context) {
   override fun getName() = "BushMeshRadioIme"
 
+  private val backOwner = Any()
+  private var watchedActivity: MainActivity? = null
   private var watchedTag: Int? = null
   private var watchedSession: Int? = null
   private val diagnostic get() = context.packageName == "com.bushmeshmain.radioredesign"
@@ -37,6 +40,8 @@ class BushMeshRadioImeModule(private val context: ReactApplicationContext) :
       val decor = activity.window.decorView
       watchedTag = tag
       watchedSession = session
+      watchedActivity = activity as? MainActivity
+      watchedActivity?.watchRadioImeBack(backOwner, tag, session)
       trace("watch tag=$tag session=$session activity=${System.identityHashCode(activity)}")
       var previous: String? = null
       val location = IntArray(2)
@@ -120,6 +125,10 @@ class BushMeshRadioImeModule(private val context: ReactApplicationContext) :
     val callback = listener
     if (current != null && current.isAlive && callback != null) current.removeOnPreDrawListener(callback)
     if (watchedTag != null) trace("unwatch tag=$watchedTag session=$watchedSession")
+    val tag = watchedTag
+    val session = watchedSession
+    if (tag != null && session != null) watchedActivity?.unwatchRadioImeBack(backOwner, tag, session)
+    watchedActivity = null
     watchedTag = null
     watchedSession = null
     observer = null

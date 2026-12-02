@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Alert, AppState, BackHandler, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {ChatManagementDialog, type ChatManagementSelection} from '../radio/chatManagement/ChatManagementDialog';
 import {useChatManagement, type ChatManagementController} from '../radio/chatManagement/useChatManagement';
@@ -482,6 +482,15 @@ function RadioMessenger({
       if (mostRecent) onConversationRead(scope, mostRecent.message.id);
     }
   };
+  const roomKeyboardOpen = useRef(false);
+  const reportRoomKeyboardVisibility = useCallback((visible: boolean) => {
+    roomKeyboardOpen.current = visible;
+    onRoomKeyboardVisibilityChange?.(visible);
+  }, [onRoomKeyboardVisibilityChange]);
+  // Native Android normally handles IME Back. During an inset transition
+  // it may also reach RN; consume it without changing conversation identity.
+  const roomBackVisible = useRef(roomVisible);
+  roomBackVisible.current = roomVisible;
   const closeRoom = () => {
     Keyboard.dismiss();
     setSearchRoom(false);
@@ -490,15 +499,21 @@ function RadioMessenger({
     setViewedConversation(null);
   };
   useEffect(() => {
-    if (!tabVisible || settingsVisible || managementSelection || !selectedScope) return;
+    if (!roomVisible || !selectedScope) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!roomBackVisible.current || !equalScope(selectedRef.current, selectedScope)) return false;
+      if (roomKeyboardOpen.current || Keyboard.isVisible()) {
+        Keyboard.dismiss();
+        return true;
+      }
+      setSearchRoom(false);
       setSelectedScope(null);
       lastNavigation.current = null;
       setViewedConversation(null);
       return true;
     });
     return () => subscription.remove();
-  }, [tabVisible, settingsVisible, managementSelection, selectedScope, setViewedConversation]);
+  }, [roomVisible, selectedScope, setViewedConversation]);
   const openChatManagement = (scope: RadioConversationScope) => {
     const live = chatFor(scope);
     const prefs = preferencesFor(scope);
@@ -791,7 +806,7 @@ function RadioMessenger({
           autoRead={localPreference?.autoRead!==false}
           connected={connected && radioId === selectedScope.radioId}
           visible={roomVisible}
-          onKeyboardVisibilityChange={onRoomKeyboardVisibilityChange}
+          onKeyboardVisibilityChange={reportRoomKeyboardVisibility}
           firstUnreadId={unreadAnchor?.key === activeKey ? unreadAnchor?.id : undefined}
           onForwardMessage={management && liveScopes.length ? setForwardingMessage : undefined}
           quickMessages={localPreference?.quickMessages ?? globalTemplates}

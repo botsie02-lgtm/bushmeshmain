@@ -196,8 +196,9 @@ for round in 1 2 3; do
   grep -Fq 'phase=radio-selection RADIO_TAB_SELECTED' "$transitions" || round_result=1
   grep -Fq 'phase=catalogue-hydration CATALOGUE_READY' "$transitions" || round_result=1
   grep -Fq 'UNIFIED_CONVERSATION_SETTINGS_DRAFT_RETAINED' "$transitions" || round_result=1
+  grep -Fq 'UNIFIED_SETTINGS_BACK_NAVIGATION_VERIFIED' "$transitions" || round_result=1
   grep -Fq 'phase=alpha-multiline DRAFT_EXACT expected="" observed="" focused=true' "$transitions" || round_result=1
-  for screenshot in keyboard-closed.png keyboard-multiline.png keyboard-reopen-1.png keyboard-reopen-2.png keyboard-reopen-3.png keyboard-quick-message.png keyboard-final.png; do
+  for screenshot in keyboard-closed.png keyboard-multiline.png keyboard-settings-return.png keyboard-reopen-1.png keyboard-reopen-2.png keyboard-reopen-3.png keyboard-quick-message.png keyboard-final.png; do
     destination="$out/keyboard-run-$round-${screenshot#keyboard-}"
     if ! adb pull "/sdcard/Android/data/$pkg/files/$screenshot" "$destination" || [ ! -s "$destination" ]; then
       printf 'Missing keyboard screenshot in round %s: %s\n' "$round" "$screenshot" >&2

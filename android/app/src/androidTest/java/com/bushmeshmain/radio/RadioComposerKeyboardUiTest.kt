@@ -370,6 +370,7 @@ class RadioComposerKeyboardUiTest {
       instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
       awaitClosedGeometry(closedSend)
       phase = "alpha-settings-return"
+      val settingsRoomIdentity = checkNotNull(nativeGeometry().room).identity
       tap(inputLabel)
       awaitDraft("Draft intact before settings", alphaDraft)
       tap("Voice and application settings")
@@ -381,8 +382,15 @@ class RadioComposerKeyboardUiTest {
       awaitDraft("Settings must preserve exact conversation draft", alphaDraft)
       instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
       awaitClosedGeometry(closedSend)
+      assertEquals("IME Back must retain the original room", settingsRoomIdentity, nativeGeometry().room?.identity)
+      assertEquals("IME Back must retain the exact multiline draft", alphaDraft, draftState().text)
+      screenshot("keyboard-settings-return.png")
       trace("UNIFIED_CONVERSATION_SETTINGS_DRAFT_RETAINED")
-      tap("Back to chats")
+      // A distinct Back with the IME fully closed must still leave the room.
+      instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+      await("Conversation inbox")
+      await("Open chat Keyboard Bravo")
+      trace("UNIFIED_SETTINGS_BACK_NAVIGATION_VERIFIED")
       tap("Open chat Keyboard Bravo")
       phase = "bravo-closed"
       val bravoSend = await(sendLabel)

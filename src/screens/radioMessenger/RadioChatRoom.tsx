@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   Alert, BackHandler, findNodeHandle, FlatList, Keyboard, KeyboardAvoidingView, Modal, Pressable, ScrollView, NativeScrollEvent, NativeSyntheticEvent,
   Platform, StyleSheet, Text, TextInput, TouchableOpacity, View,
@@ -113,8 +113,11 @@ export function RadioChatRoom({
 }: RadioChatRoomProps): React.JSX.Element {
   const inputRef = useRef<TextInput>(null);
   const {viewRef, onLayout, keyboardOpen, overlap, accessoryMaxHeight, inputMaxHeight, reopenFocusedInput} = useRadioImeLayout(visible);
-  useEffect(() => {onKeyboardVisibilityChange?.(keyboardOpen);}, [keyboardOpen, onKeyboardVisibilityChange]);
-  useEffect(() => () => onKeyboardVisibilityChange?.(false), [onKeyboardVisibilityChange]);
+  useLayoutEffect(() => {onKeyboardVisibilityChange?.(keyboardOpen);}, [keyboardOpen, onKeyboardVisibilityChange]);
+  useLayoutEffect(() => () => onKeyboardVisibilityChange?.(false), [onKeyboardVisibilityChange]);
+  useLayoutEffect(() => {
+    if (!visible && inputRef.current?.isFocused()) inputRef.current.blur();
+  }, [visible]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const [replyId, setReplyId] = useState<string | null>(null);
@@ -184,7 +187,7 @@ export function RadioChatRoom({
               : 'Offline · read-only'}
           </Text>
         </View>
-        {onOpenApplicationSettings && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Voice and application settings" style={styles.more} onPress={() => {Keyboard.dismiss(); setMenuOpen(false); onOpenApplicationSettings();}}><Text style={styles.moreText}>⚙</Text></TouchableOpacity>}
+        {onOpenApplicationSettings && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Voice and application settings" style={styles.more} onPress={() => {inputRef.current?.blur(); Keyboard.dismiss(); setMenuOpen(false); onOpenApplicationSettings();}}><Text style={styles.moreText}>⚙</Text></TouchableOpacity>}
         <TouchableOpacity accessibilityRole="button"
           accessibilityLabel="Chat room options"
           accessibilityState={{expanded: menuOpen}}
@@ -195,7 +198,7 @@ export function RadioChatRoom({
       </View>
       {menuOpen ? (
         <View style={styles.menu}>
-          {onOpenApplicationSettings ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Application settings" style={styles.menuButton} onPress={() => {setMenuOpen(false); onOpenApplicationSettings();}}><Text style={styles.menuText}>Application settings · Voice & audio</Text></TouchableOpacity> : null}
+          {onOpenApplicationSettings ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Application settings" style={styles.menuButton} onPress={() => {inputRef.current?.blur(); Keyboard.dismiss(); setMenuOpen(false); onOpenApplicationSettings();}}><Text style={styles.menuText}>Application settings · Voice & audio</Text></TouchableOpacity> : null}
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="Chat settings"
             onPress={() => {
               setMenuOpen(false);
@@ -334,7 +337,7 @@ export function RadioChatRoom({
             placeholderTextColor={colors.textSecondary}
             value={draft}
             onChangeText={onDraft}
-            editable={!isSubmitting}
+            editable={visible && !isSubmitting}
             maxLength={512}
             style={[styles.input, keyboardOpen && {maxHeight: inputMaxHeight}]}
             submitBehavior="newline"
