@@ -162,39 +162,45 @@ function createSharedNavigation() {
   // execution entry point consumes a current proposal and invokes its injected
   // local operation synchronously. It returns a status, never a bearer intent.
   class ProposalState {
+    #records;
+    #scope;
+    #stable;
+    #consent;
+    #generation;
+    #highWater;
     constructor(port) {
-      this.records = new Map(); this.scope = null; this.stable = null; this.consent = 0; this.generation = 0;
-      this.highWater = 0;
+      this.#records = new Map(); this.#scope = null; this.#stable = null; this.#consent = 0; this.#generation = 0;
+      this.#highWater = 0;
       if (port && typeof port.nowMs==='function' && typeof port.isScopeCurrent==='function' &&
           typeof port.executeLocal==='function') localPorts.set(this,{nowMs:port.nowMs.bind(port),
         isScopeCurrent:port.isScopeCurrent.bind(port),executeLocal:port.executeLocal.bind(port)});
     }
     observeTime(nowMs) {
-      if (!int(nowMs,1,Number.MAX_SAFE_INTEGER) || nowMs<this.highWater) return false;
-      this.highWater=nowMs; return true;
+      if (!int(nowMs,1,Number.MAX_SAFE_INTEGER) || nowMs<this.#highWater) return false;
+      this.#highWater=nowMs; return true;
     }
     bind(scope, consentAtMs) {
       const key = scopeKey(scope), stable = scopeKey(scope,false);
       if (!this.observeTime(consentAtMs)) throw Error('Invalid or rolled back consent clock');
-      if (stable !== this.stable) this.records.clear();
-      else for (const r of this.records.values()) r.visible = false;
-      this.scope = key; this.stable = stable; this.consent = consentAtMs; this.generation++;
+      if (stable !== this.#stable) this.#records.clear();
+      else for (const r of this.#records.values()) r.visible = false;
+      this.#scope = key; this.#stable = stable; this.#consent = consentAtMs; this.#generation++;
     }
-    disconnect() { this.scope = null; this.generation++; for (const r of this.records.values()) r.visible = false; }
+    disconnect() { this.#scope = null; this.#generation++; for (const r of this.#records.values()) r.visible = false; }
     prune(now) {
-      for (const [id,r] of this.records) if (now >= r.retainUntil) this.records.delete(id);
+      for (const [id,r] of this.#records) if (now >= r.retainUntil) this.#records.delete(id);
     }
     ingest(input, nowMs) {
       if (!this.observeTime(nowMs)) return 'expired';
-      if (!this.scope || !input || input.provenance?.kind !== 'unverified-private-channel' ||
-          !int(input.provenance.receivedAtMs,this.consent,nowMs)) return 'wrong-scope';
-      try { if (scopeKey(input.scope) !== this.scope) return 'wrong-scope'; } catch { return 'wrong-scope'; }
+      if (!this.#scope || !input || input.provenance?.kind !== 'unverified-private-channel' ||
+          !int(input.provenance.receivedAtMs,this.#consent,nowMs)) return 'wrong-scope';
+      try { if (scopeKey(input.scope) !== this.#scope) return 'wrong-scope'; } catch { return 'wrong-scope'; }
       let e, canonical;
       try { e = cloneEvent(input.event); canonical = encodeText(e); } catch { return 'invalid'; }
-      if (!fresh(e, nowMs) || e.issuedAtSeconds*1000 < this.consent - (FUTURE+1)*1000) return 'expired';
+      if (!fresh(e, nowMs) || e.issuedAtSeconds*1000 < this.#consent - (FUTURE+1)*1000) return 'expired';
       if (e.kind === 'state-request') return 'request-only';
       this.prune(nowMs);
-      const old = this.records.get(e.planId);
+      const old = this.#records.get(e.planId);
       // Unknown snapshots cannot revive forgotten or post-restart state.
       if (e.kind === 'state-snapshot' && !old) return 'unknown-recovery';
       if (old) {
@@ -213,7 +219,8 @@ function createSharedNavigation() {
                 (nowMs >= old.expiryCeiling || expiry(e) > old.expiryCeiling)) return 'expired';
             if (!old.visible && !old.consumed && e.kind === 'state-snapshot' && !old.conflict) {
               old.event = e; old.canonical = canonical; old.visible = true;
-              old.generation = this.generation;
+              old.expiryCeiling=Math.min(old.expiryCeiling,expiry(e));
+              old.generation = this.#generation;
               old.receivedAtMs = input.provenance.receivedAtMs;
               old.retainUntil = Math.max(old.retainUntil, (e.issuedAtSeconds + MAX_AGE + FUTURE)*1000);
               return 'recovered';
@@ -222,10 +229,10 @@ function createSharedNavigation() {
           }
           old.conflict = true; return 'conflict';
         }
-      } else if (this.records.size >= 32) return 'capacity';
+      } else if (this.#records.size >= 32) return 'capacity';
       // A plan ID is not sender identity. Never modify an accepted route.
-      this.records.set(e.planId, {event:e, canonical, conflict:false, visible:true, consumed:false,
-        expiryCeiling:expiry(e), generation:this.generation,
+      this.#records.set(e.planId, {event:e, canonical, conflict:false, visible:true, consumed:false,
+        expiryCeiling:expiry(e), generation:this.#generation,
         retainUntil: Math.max(old?.retainUntil ?? 0, (e.issuedAtSeconds + MAX_AGE + FUTURE)*1000),
         receivedAtMs:input.provenance.receivedAtMs});
       return e.kind === 'cancel' ? 'withdrawn' : 'proposal';
@@ -233,19 +240,19 @@ function createSharedNavigation() {
     proposals(nowMs) {
       if (!this.observeTime(nowMs)) return [];
       this.prune(nowMs);
-      if (!this.scope) return [];
-      return Array.from(this.records.values()).filter(r => r.visible && fresh(r.event,nowMs) && r.event.kind !== 'cancel')
+      if (!this.#scope) return [];
+      return Array.from(this.#records.values()).filter(r => r.visible && fresh(r.event,nowMs) && r.event.kind !== 'cancel')
         .map(r => ({event:cloneEvent(r.event), conflict:r.conflict, scopeGeneration:r.generation,
           provenance:{kind:'unverified-private-channel', receivedAtMs:r.receivedAtMs}}));
     }
     accept(scope,planId,revision,scopeGeneration) {
       const port=localPorts.get(this);
-      if (!port || !matchesScope(scope,this.scope)) return 'rejected';
+      if (!port || !matchesScope(scope,this.#scope)) return 'rejected';
       try {
-        const r=this.records.get(planId);
-        const valid = now => this.observeTime(now) && matchesScope(scope,this.scope) &&
-          r && this.records.get(planId)===r && r.visible && !r.consumed && !r.conflict &&
-          r.generation===scopeGeneration && scopeGeneration===this.generation &&
+        const r=this.#records.get(planId);
+        const valid = now => this.observeTime(now) && matchesScope(scope,this.#scope) &&
+          r && this.#records.get(planId)===r && r.visible && !r.consumed && !r.conflict &&
+          r.generation===scopeGeneration && scopeGeneration===this.#generation &&
           r.event.revision===revision && r.event.kind!=='cancel' &&
           now<r.expiryCeiling && fresh(r.event,now);
         if (!valid(port.nowMs()) || port.isScopeCurrent(scope)!==true) return 'rejected';
@@ -269,91 +276,101 @@ function createSharedNavigation() {
   // Explicit recovery response preparation, restricted to the local publisher's plan.
   // No automatic network sends, no forwarding of received proposals, no lifetime extension.
   class LocalRecovery {
+    #scope;
+    #stable;
+    #local;
+    #episode;
     constructor(episodeToken) {
-      this.scope=null; this.stable=null; this.local=null;
-      this.episode=episodes.get(episodeToken);
+      this.#scope=null; this.#stable=null; this.#local=null;
+      this.#episode=episodes.get(episodeToken);
     }
     bind(scope) {
       const stable = scopeKey(scope,false);
-      if (stable !== this.stable) this.local = null;
-      this.stable = stable; this.scope = scopeKey(scope);
+      if (stable !== this.#stable) this.#local = null;
+      this.#stable = stable; this.#scope = scopeKey(scope);
       // Binding does not create a recovery episode or replenish its budget.
     }
-    disconnect() { this.scope = null; }
+    disconnect() { this.#scope = null; }
     recordLocal(scope,event,nowMs) {
-      if (!matchesScope(scope, this.scope)) return false;
+      if (!matchesScope(scope, this.#scope) ||
+          (this.#episode && !observeEpisode(this.#episode,nowMs))) return false;
       let e;
       try { e = cloneEvent(event); } catch { return false; }
       if (!e || !['propose','replace','cancel'].includes(e.kind) || !fresh(e,nowMs)) return false;
-      if (this.local && this.local.planId === e.planId &&
-          (this.local.revision >= e.revision || this.local.kind === 'cancel')) return false;
-      this.local = e; return true;
+      if (this.#local && this.#local.planId === e.planId &&
+          (this.#local.revision >= e.revision || this.#local.kind === 'cancel')) return false;
+      this.#local = e; return true;
     }
     prepareResponse(scope,request,nowMs,explicitConsent) {
-      if (!observeEpisode(this.episode,nowMs) || !matchesScope(scope,this.scope) ||
-          explicitConsent!==true || !this.local || !fresh(this.local,nowMs)) return null;
+      if (!observeEpisode(this.#episode,nowMs) || !matchesScope(scope,this.#scope) ||
+          explicitConsent!==true || !this.#local || !fresh(this.#local,nowMs)) return null;
       let req;
       try { req = cloneEvent(request); } catch { return null; }
-      if (!req || req.kind !== 'state-request' || !fresh(req,nowMs) || req.planId !== this.local.planId ||
-          req.revision > this.local.revision) return null;
+      if (!req || req.kind !== 'state-request' || !fresh(req,nowMs) || req.planId !== this.#local.planId ||
+          req.revision > this.#local.revision) return null;
       const key = encodeText(req);
-      if (this.episode.requests.has(key)) return null;
+      if (this.#episode.requests.has(key)) return null;
       const issuedAtSeconds = Math.floor(nowMs/1000);
-      const validitySeconds = this.local.issuedAtSeconds + this.local.validitySeconds - issuedAtSeconds;
+      const validitySeconds = this.#local.issuedAtSeconds + this.#local.validitySeconds - issuedAtSeconds;
       if (validitySeconds < 1 || validitySeconds > MAX_AGE) return null;
-      const response = cloneEvent({...this.local,
-        kind:this.local.kind === 'cancel' ? 'cancel' : 'state-snapshot',issuedAtSeconds,validitySeconds});
-      if (!reserve(this.episode,'response',nowMs)) return null;
-      this.episode.requests.add(key);
-      prepared.set(response,{episode:this.episode,scope:this.scope});
+      const response = cloneEvent({...this.#local,
+        kind:this.#local.kind === 'cancel' ? 'cancel' : 'state-snapshot',issuedAtSeconds,validitySeconds});
+      if (!reserve(this.#episode,'response',nowMs)) return null;
+      this.#episode.requests.add(key);
+      prepared.set(response,{episode:this.#episode,scope:this.#scope,canonical:encodeText(response)});
       return response;
     }
   }
   // Simulator only; caller supplies final readiness checks. No production transport object.
   class AdmissionSimulator {
+    #pending;
+    #scope;
+    #trace;
+    #episode;
     constructor(episodeToken) {
-      this.pending=new Map(); this.scope=null; this.trace=[]; this.episode=episodes.get(episodeToken);
+      this.#pending=new Map(); this.#scope=null; this.#trace=[]; this.#episode=episodes.get(episodeToken);
     }
-    bind(scope) { this.scope=scopeKey(scope); this.pending.clear(); }
-    disconnect() { this.scope = null; this.pending.clear(); }
+    bind(scope) { this.#scope=scopeKey(scope); this.#pending.clear(); }
+    disconnect() { this.#scope = null; this.#pending.clear(); }
     enqueue(scope,event,nowMs) {
-      if (!matchesScope(scope, this.scope)) return 'wrong-scope';
+      if (!matchesScope(scope, this.#scope)) return 'wrong-scope';
       let text,e;
       try { text = encodeText(event); e = decodeText(text); } catch { return 'invalid'; }
       if (!e || !fresh(e,nowMs)) return 'expired';
-      for (const [k,r] of this.pending) if (!fresh(r.event,nowMs)) this.pending.delete(k);
+      for (const [k,r] of this.#pending) if (!fresh(r.event,nowMs)) this.#pending.delete(k);
       const response=prepared.get(event);
       const kind=e.kind==='state-request'?'request':response?'response':null;
       if (e.kind==='state-snapshot' && !response) return 'recovery-bounded';
-      if (kind && (!observeEpisode(this.episode,nowMs) ||
-          (response && (response.episode!==this.episode || response.scope!==this.scope)))) return 'recovery-bounded';
+      if (kind && (!observeEpisode(this.#episode,nowMs) ||
+          (response && (response.episode!==this.#episode || response.scope!==this.#scope || response.canonical!==text)))) return 'recovery-bounded';
       const key=e.kind==='state-request'?'request':e.planId;
-      const old = this.pending.get(key);
+      const old = this.#pending.get(key);
       if (old && (old.event.revision >= e.revision || old.event.kind === 'cancel')) return 'obsolete';
-      if (!old && this.pending.size >= 8) return 'capacity';
-      if (kind==='request' && !reserve(this.episode,'request',nowMs)) return 'recovery-bounded';
+      if (!old && this.#pending.size >= 8) return 'capacity';
+      if (kind==='request' && !reserve(this.#episode,'request',nowMs)) return 'recovery-bounded';
       if (response) prepared.delete(event);
-      this.pending.set(key,{event:e,text,kind});
+      this.#pending.set(key,{event:e,text,kind});
       return 'queued';
     }
     tick(scope, nowMs, initial, final) {
-      if (!matchesScope(scope, this.scope)) return 'wrong-scope';
-      for (const [k,r] of this.pending) if (!fresh(r.event,nowMs)) this.pending.delete(k);
-      if (!this.pending.size) return 'idle';
+      if (!matchesScope(scope, this.#scope)) return 'wrong-scope';
+      if (this.#episode && !observeEpisode(this.#episode,nowMs)) return 'deferred';
+      for (const [k,r] of this.#pending) if (!fresh(r.event,nowMs)) this.#pending.delete(k);
+      if (!this.#pending.size) return 'idle';
       const eligible = g => g && g.ordinaryIdle === true && g.inboxEmpty === true && g.credentialVerified === true &&
         g.consentCurrent === true && g.commandQueueIdle === true && g.scopeCurrent === true;
       if (!eligible(initial) || !eligible(final)) return 'deferred';
-      const [key,r] = this.pending.entries().next().value;
+      const [key,r] = this.#pending.entries().next().value;
       if (r.kind) {
-        if (!observeEpisode(this.episode,nowMs) || nowMs-this.episode[r.kind].sent<30000) return 'deferred';
-        this.episode[r.kind].sent=nowMs;
+        if (!observeEpisode(this.#episode,nowMs) || nowMs-this.#episode[r.kind].sent<30000) return 'deferred';
+        this.#episode[r.kind].sent=nowMs;
       }
-      this.pending.delete(key);
-      this.trace.push({textBytes:r.text.length, commandBytes:r.text.length+7});
-      if (this.trace.length > 128) this.trace.shift();
+      this.#pending.delete(key);
+      this.#trace.push({textBytes:r.text.length, commandBytes:r.text.length+7});
+      if (this.#trace.length > 128) this.#trace.shift();
       return 'submitted-delivery-unknown';
     }
-    snapshot() { return {pending:this.pending.size, recoveryCount:this.episode?.request.count ?? 0, trace:this.trace.map(t=>({...t}))}; }
+    snapshot() { return {pending:this.#pending.size, recoveryCount:this.#episode?.request.count ?? 0, trace:this.#trace.map(t=>({...t}))}; }
   }
   function waypointCoordinate(p) {
     // Same bounds as the canonical Web Mercator waypoint store.

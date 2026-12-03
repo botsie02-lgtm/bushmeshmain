@@ -162,6 +162,55 @@ function runTests(api, test) {
     equal(graphCompatibilityHint('0'.repeat(16)+'a'.repeat(48)),null);
     equal(graphCompatibilityHint(null),null);
   });
+
+  test('shorter recovery validity cannot later be restored; forgotten snapshots stay blocked',()=>{
+    const s=state();s.ingest(incoming({...event,validitySeconds:120}),now);
+    const b={...scope,epoch:2};s.disconnect();s.bind(b,now+30000);
+    const short={...event,kind:'state-snapshot',issuedAtSeconds:now/1000+30,validitySeconds:15};
+    equal(s.ingest(incoming(short,b,now+30000),now+30000),'recovered');
+    const c={...scope,epoch:3};s.disconnect();s.bind(c,now+40000);
+    equal(s.ingest(incoming({...short,issuedAtSeconds:now/1000+40,validitySeconds:80},c,now+40000),now+40000),'expired');
+    equal(s.ingest(incoming({...short,issuedAtSeconds:now/1000+46,validitySeconds:1},c,now+46000),now+46000),'expired');
+    equal(s.ingest(incoming({...short,issuedAtSeconds:now/1000+4000,validitySeconds:60},c,now+4000000),now+4000000),'unknown-recovery');
+  });
+  test('prepared recovery responses cannot be changed, copied, consumed twice or sent in a burst',()=>{
+    const episode=createSimulationRecoveryEpisode(), p=new LocalRecovery(episode), s=new AdmissionSimulator(episode);
+    p.bind(scope);s.bind(scope);equal(p.recordLocal(scope,event,now),true);
+    const req=t=>({...control('state-request',1),issuedAtSeconds:t/1000});
+    const response=p.prepareResponse(scope,req(now),now,true);
+    equal(s.enqueue(scope,{...response},now),'recovery-bounded');
+    response.validitySeconds++;
+    equal(s.enqueue(scope,response,now),'recovery-bounded');response.validitySeconds--;
+    equal(s.enqueue(scope,response,now),'queued');
+    equal(s.tick(scope,now+30000,ready,ready),'submitted-delivery-unknown');
+    equal(s.enqueue(scope,response,now+30000),'recovery-bounded');
+    const response2=p.prepareResponse(scope,req(now+30000),now+30000,true);
+    equal(s.enqueue(scope,response2,now+30000),'queued');
+    equal(s.tick(scope,now+30001,ready,ready),'deferred');
+    equal(s.tick(scope,now+60000,ready,ready),'submitted-delivery-unknown');
+  });
+  test('restarted adapters without a recovery grant remain closed across repeated restarts',()=>{
+    const req=control('state-request',1);
+    for(let i=0;i<100;i++){
+      const s=new AdmissionSimulator(),p=new LocalRecovery();
+      const next={...scope,epoch:i+1};s.bind(next);p.bind(next);
+      equal(s.enqueue(next,req,now+i),'recovery-bounded');
+      equal(p.recordLocal(next,event,now+i),true);
+      equal(p.prepareResponse(next,req,now+i,true),null);
+      equal(s.snapshot().trace,[]);
+    }
+  });
+  test('proposal projections cannot mutate records; stale clock and reentrant invalidation prevent dispatch',()=>{
+    const s=state();s.ingest(incoming(),now);
+    const p=s.proposals(now)[0];p.event.destination.latitude=2;
+    equal(s.proposals(now)[0].event.destination.latitude,event.destination.latitude);
+    equal(s.records,undefined);
+    equal(accept(s,event.planId,1,p.scopeGeneration,now-1),'rejected');
+    let checks=0,called=0;
+    const t=new ProposalState({nowMs:()=>now,isScopeCurrent:()=>{if(++checks===2)t.disconnect();return true;},executeLocal:()=>called++});
+    t.bind(scope,now);t.ingest(incoming(),now);
+    equal(t.accept(scope,event.planId,1,t.proposals(now)[0].scopeGeneration),'rejected');equal(called,0);
+  });
 }
 module.exports = runTests;
 if (require.main === module) runTests(require('./runtime'), require('node:test').test);
