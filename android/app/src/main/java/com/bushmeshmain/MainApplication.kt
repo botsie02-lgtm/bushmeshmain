@@ -17,7 +17,9 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           add(BushMeshRadioServicePackage())
           if (packageName.endsWith(".vectorfeasibility")) {
-            add(com.bushmeshmain.vector.VectorFixturePackage())
+            // The diagnostic implementation is not compiled into normal application builds.
+            val type=Class.forName("com.bushmeshmain.vector.VectorFixturePackage")
+            add(type.getDeclaredConstructor().newInstance() as com.facebook.react.ReactPackage)
           }
         },
     )
@@ -26,7 +28,8 @@ class MainApplication : Application(), ReactApplication {
   override fun onCreate() {
     super.onCreate()
     if (packageName.endsWith(".vectorfeasibility")) {
-      com.bushmeshmain.vector.VectorSdkBootstrap.initialise(this)
+      Class.forName("com.bushmeshmain.vector.VectorSdkBootstrap")
+        .getMethod("initialise",android.content.Context::class.java).invoke(null,this)
     }
     loadReactNative(this)
   }

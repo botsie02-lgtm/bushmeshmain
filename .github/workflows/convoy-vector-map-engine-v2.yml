@@ -74,8 +74,8 @@ jobs:
           make -C /tmp/tippecanoe -j2
           python -m pip install osmium==4.1.1 shapely==2.1.1 Pillow==11.3.0
           python -m pip freeze > evidence/fixture-python-dependencies.txt
-          python tools/maps/vector_feasibility/build_fixture.py accepted-source/high-country.osm.pbf android/app/src/main/assets/vector-feasibility /tmp/vector-scratch /tmp/tippecanoe/tippecanoe | tee evidence/fixture-generation.log
-          cp android/app/src/main/assets/vector-feasibility/{manifest.json,provenance.json} evidence/
+          python tools/maps/vector_feasibility/build_fixture.py accepted-source/high-country.osm.pbf android/app/build/generated/vector-feasibility-assets/vector-feasibility /tmp/vector-scratch /tmp/tippecanoe/tippecanoe | tee evidence/fixture-generation.log
+          cp android/app/build/generated/vector-feasibility-assets/vector-feasibility/{manifest.json,provenance.json} evidence/
           cp accepted-source/OSM-SOURCE.txt evidence/
           echo '052af46c30144dce3abfcb4473c2a47240765afe1af9ce42808ab75b1b74b7ad  accepted-raster/australia.mbtiles' | sha256sum -c
           mkdir -p android/app/src/main/assets/bushmesh-maps
@@ -94,7 +94,7 @@ jobs:
           path: worker2-source
       - name: Stage original Worker 2 components without repackaging the manifest
         run: |
-          python tools/maps/vector_feasibility/stage_worker2.py worker2-source android/app/src/main/assets/vector-worker2 | tee evidence/worker2-verification.txt
+          python tools/maps/vector_feasibility/stage_worker2.py worker2-source android/app/build/generated/vector-feasibility-assets/vector-worker2 | tee evidence/worker2-verification.txt
           cp worker2-source/manifest.json evidence/worker2-manifest.json
       - name: Attach constructor-level native resource observer to pinned wrapper
         run: |
@@ -110,6 +110,7 @@ jobs:
           sparse-checkout: |
             android/app/src/main/java/com/bushmeshmain/regional/RegionalPackageStore.kt
             android/app/src/main/java/com/bushmeshmain/regional/RegionalVectorInspection.kt
+            android/app/src/main/java/com/bushmeshmain/regional/RegionalDestinationSearch.kt
       - name: Stage exact canonical sources for feasibility-only compilation
         run: |
           set -euo pipefail
@@ -119,7 +120,8 @@ jobs:
           mkdir -p "$to"
           test "$(git hash-object "$from/RegionalPackageStore.kt")" = 97685b6be9632ecf762d159221c2b5fbc46ef12b
           test "$(git hash-object "$from/RegionalVectorInspection.kt")" = bc16a5b5922997bc1ffab7d49e1ae4e83eef422e
-          cp "$from/"*.kt "$to/"
+          test "$(git hash-object "$from/RegionalDestinationSearch.kt")" = 8e9dc57233aa1745416035e21360c07167e58259
+          cp "$from/"{RegionalPackageStore,RegionalVectorInspection,RegionalDestinationSearch}.kt "$to/"
           sha256sum "$to/"*.kt | tee evidence/worker2-canonical-sources.sha256
       - name: Actual Android debug and release compile
         working-directory: android
@@ -164,8 +166,8 @@ jobs:
         with:
           name: vector-feasibility-regional-fixture-${{ github.sha }}
           path: |
-            android/app/src/main/assets/vector-feasibility/
-            android/app/src/main/assets/vector-worker2/
+            android/app/build/generated/vector-feasibility-assets/vector-feasibility/
+            android/app/build/generated/vector-feasibility-assets/vector-worker2/
           if-no-files-found: error
           retention-days: 30
   instrument:

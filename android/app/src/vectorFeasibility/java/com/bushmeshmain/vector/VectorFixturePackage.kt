@@ -31,7 +31,7 @@ internal object VectorSdkBootstrap {
     @Volatile var guardInstalled = false
       private set
 
-    @Synchronized fun initialise(context: android.content.Context) {
+    @JvmStatic @Synchronized fun initialise(context: android.content.Context) {
       // SDK context must exist before HttpRequestImpl static initialisation.
       check(context.packageName.endsWith(".vectorfeasibility"))
       check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())

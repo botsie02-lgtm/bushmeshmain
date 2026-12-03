@@ -60,6 +60,8 @@ android {
     namespace "com.bushmeshmain"
     if (project.hasProperty("vectorFeasibility")) {
         sourceSets.main.java.srcDirs += [file("src/vectorFeasibility/java"), file("$buildDir/generated/vector-worker2/java")]
+        sourceSets.main.assets.srcDir("$buildDir/generated/vector-feasibility-assets")
+        sourceSets.androidTest.java.srcDir("src/vectorFeasibilityAndroidTest/java")
     }
     if (project.hasProperty("radioRedesignFieldTest") || project.hasProperty("vectorFeasibility")) {
         testBuildType "release"
