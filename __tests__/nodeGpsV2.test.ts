@@ -2,7 +2,7 @@ import {androidPositionObservation, selectPositionV2} from '../src/location/Posi
 import {cachedNodeObservation, matchesLocalGpsReply, nodeGpsCommand, parseGpsDiag,
   parseGpsSettings, parseSelfGpsTelemetry} from '../src/meshcore/meshcoreGpsDiagnostics';
 import {Buffer} from 'buffer';
-import {compareCachedNodeWithPhone, correlateNodeGpsReports,
+import {compareCachedNodeWithPhone, correlateNodeGpsReports, serializeNodeGpsReports,
   type NodeGpsDiagnosticReport} from '../src/device/gps/nodeGpsDiagnostics';
 
 const prefix = '010203040506';
@@ -107,4 +107,21 @@ test('coarse phone comparison reports disagreement without treating cached node 
   expect(compareCachedNodeWithPhone(far, android, 1100, 300)).toMatchObject({separation: 'over-100m', comparisonIsLiveConflict: false});
   expect(compareCachedNodeWithPhone(far, android, 7000, 6200).separation).toBe('unknown');
   expect(compareCachedNodeWithPhone(far, null, 1100, 300).separation).toBe('unknown');
+});
+
+test('export allowlist strips unexpected top-level and nested sensitive fields and cannot activate navigation', () => {
+  const fixture = report('gps-diag', 100);
+  const injected = {...fixture, model: '0123456789abcdef', privateKey: 'DO_NOT_EXPORT',
+    latitude: -37.5, longitude: 145.1, rawBytes: [1, 2, 3], navigationEligible: true,
+    diagnostic: {...fixture.diagnostic!, rawCli: 'SECRET', address: 'SECRET'},
+    phoneComparison: {separation: 'under-25m', phoneFixAgeMs: 10,
+      comparisonIsLiveConflict: true, latitude: 42}} as unknown as NodeGpsDiagnosticReport;
+  const json = serializeNodeGpsReports([injected]);
+  expect(json).not.toMatch(/DO_NOT_EXPORT|SECRET|latitude|longitude|rawBytes|privateKey|0123456789abcdef/);
+  expect(JSON.parse(json).reports[0]).toMatchObject({
+    model: null, coordinateValidity: 'unknown', coordinateAcquiredAtMs: null,
+    coordinateFixAgeUpperBoundMs: null, navigationEligible: false,
+    phoneComparison: {comparisonIsLiveConflict: false},
+  });
+  expect(JSON.parse(serializeNodeGpsReports(Array(30).fill(fixture))).reports).toHaveLength(24);
 });

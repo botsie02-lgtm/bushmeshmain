@@ -48,19 +48,30 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+// Worker 4 diagnostic builds must never share the installed production or
+// approved radio field-test application's identity.
+def nodeGpsDiagnostic = project.hasProperty("nodeGpsDiagnostic")
+if (nodeGpsDiagnostic && project.hasProperty("radioRedesignFieldTest")) {
+    throw new GradleException("Diagnostic and radio field-test identities are mutually exclusive.")
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.bushmeshmain"
-    if (project.hasProperty("radioRedesignFieldTest")) {
+    if (nodeGpsDiagnostic || project.hasProperty("radioRedesignFieldTest")) {
         testBuildType "release"
     }
     defaultConfig {
         applicationId "com.bushmeshmain"
         manifestPlaceholders = [bushMeshAppLabel: "@string/app_name"]
-        if (project.hasProperty("radioRedesignFieldTest")) {
+        if (nodeGpsDiagnostic) {
+            applicationIdSuffix ".nodegpsdiagnostic"
+            resValue "string", "node_gps_diagnostic_label", "BushMesh GPS Diagnostics"
+            manifestPlaceholders = [bushMeshAppLabel: "@string/node_gps_diagnostic_label"]
+        } else if (project.hasProperty("radioRedesignFieldTest")) {
             applicationIdSuffix ".radioredesign"
             resValue "string", "field_test_label", "BushMesh Radio Test"
             manifestPlaceholders = [bushMeshAppLabel: "@string/field_test_label"]

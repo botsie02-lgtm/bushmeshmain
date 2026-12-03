@@ -1,0 +1,165 @@
+package com.bushmeshmain.radio
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.provider.Settings
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.platform.app.InstrumentationRegistry
+import com.bushmeshmain.MainActivity
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+/** Executes the real bundled React UI and native MediaStore export.
+ * No injected hardware responses and no fake GPS acquisition. */
+class NodeGpsDiagnosticUiTest {
+  private val inst = InstrumentationRegistry.getInstrumentation()
+  private val context = inst.targetContext
+  private val automation = inst.uiAutomation
+  private val pkg = "com.bushmeshmain.nodegpsdiagnostic"
+
+  private fun find(node: AccessibilityNodeInfo?, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+    if (node == null || !node.isVisibleToUser) return null
+    if (predicate(node)) return node
+    for (i in 0 until node.childCount) find(node.getChild(i), predicate)?.let { return it }
+    return null
+  }
+  private fun label(root: AccessibilityNodeInfo?, text: String): AccessibilityNodeInfo? =
+    find(root) { it.text?.toString() == text || it.contentDescription?.toString() == text }
+  private fun root(): AccessibilityNodeInfo? = automation.rootInActiveWindow?.takeIf {
+    it.packageName?.toString() == pkg
+  }
+  private fun shot(name: String) {
+    val image = checkNotNull(automation.takeScreenshot())
+    try {
+      File(checkNotNull(context.getExternalFilesDir(null)), name).outputStream().use {
+        assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+      }
+    } finally { image.recycle() }
+  }
+  private fun await(text: String, scroll: Boolean = false): AccessibilityNodeInfo {
+    val deadline = SystemClock.uptimeMillis() + 25_000
+    var direction = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+    var reversed = false
+    while (SystemClock.uptimeMillis() < deadline) {
+      val r = root()
+      label(r, text)?.let { return it }
+      if (scroll) {
+        val container = find(r) { it.isScrollable &&
+          (it.viewIdResourceName?.substringAfterLast('/') == "device-gps-settings-scroll" ||
+            it.className?.toString() == "android.widget.ScrollView") }
+        if (container != null && !container.performAction(direction) && !reversed) {
+          direction = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD; reversed = true
+        }
+      }
+      SystemClock.sleep(300)
+    }
+    shot("node-gps-failure.png")
+    error("Missing real visible control: $text")
+  }
+  private fun tap(text: String, scroll: Boolean = false) {
+    val node = await(text, scroll)
+    assertTrue("Control disabled: $text", node.isEnabled)
+    val rect = Rect()
+    node.getBoundsInScreen(rect)
+    assertFalse("Empty control bounds", rect.isEmpty)
+    val now = SystemClock.uptimeMillis()
+    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+      val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, rect.exactCenterX(), rect.exactCenterY(), 0)
+      inst.sendPointerSync(event); event.recycle()
+    }
+    inst.waitForIdleSync()
+  }
+  private fun idleRadioAndGps() {
+    assertFalse(BushMeshRadioServiceState.radioRequested)
+    assertFalse(BushMeshRadioServiceState.locationRequested)
+    assertNull(MeshCoreNativeBleRuntime.get(context).status().deviceAddress)
+    assertFalse(BushMeshRadioService.hasPersistedNativeTarget(context))
+    assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION))
+    assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT))
+  }
+  @Test fun realSettingsDisabledGatesAndRedactedExportOffline() {
+    assertEquals(pkg, context.packageName)
+    assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0))
+    assertEquals("BushMesh GPS Diagnostics", context.applicationInfo.loadLabel(context.packageManager).toString())
+    val activity = inst.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    try {
+      tap("Device")
+      tap("GPS and location")
+      tap("GPS preferences")
+      await("Phone GPS & preferences")
+      await("Local GPS off", true)
+      idleRadioAndGps()
+      tap("Advanced GPS settings", true)
+      await("Vehicle node GPS — diagnostics only", true)
+      await("Node navigation: Disabled", true)
+      await("Automatic node preference: Disabled", true)
+      await("Node position sharing: Disabled", true)
+      shot("node-gps-disabled-gates.png")
+      assertFalse("Export must be disabled before a report", await("Export redacted report", true).isEnabled)
+      tap("Read GPS settings", true)
+      await("Last probe: unavailable", true)
+      tap("Read local GPS telemetry", true)
+      await("2 / 24 redacted reports. A coordinate change is not proof of a fresh fix. Receiver diagnostics are separate from cached coordinates.", true)
+      tap("Read receiver diagnostics", true)
+      await("3 / 24 redacted reports. A coordinate change is not proof of a fresh fix. Receiver diagnostics are separate from cached coordinates.", true)
+      idleRadioAndGps()
+      tap("Export redacted report", true)
+      await("Redacted diagnostic report exported.", true)
+      val resolver = context.contentResolver
+      val uri = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+      val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+        MediaStore.MediaColumns.OWNER_PACKAGE_NAME, MediaStore.MediaColumns.IS_PENDING)
+      val exported = resolver.query(uri, columns,
+        MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ?", arrayOf("bushmesh-node-gps-diagnostics%.json"),
+        MediaStore.MediaColumns._ID + " DESC")!!.use { cursor ->
+        assertTrue("Native export not found", cursor.moveToFirst())
+        assertEquals(pkg, cursor.getString(2))
+        assertEquals(0, cursor.getInt(3))
+        android.content.ContentUris.withAppendedId(uri, cursor.getLong(0))
+      }
+      val content = resolver.openInputStream(exported)!!.bufferedReader().use { it.readText() }
+      val json = JSONObject(content)
+      assertEquals("bushmesh-node-gps-diagnostic-series-v1", json.getString("schema"))
+      val reports = json.getJSONArray("reports")
+      assertEquals(3, reports.length())
+      assertEquals(0, json.getJSONArray("correlations").length())
+      for (i in 0 until reports.length()) {
+        val report = reports.getJSONObject(i)
+        assertEquals(listOf("settings", "self-telemetry", "gps-diag")[i], report.getString("probe"))
+        assertEquals("unavailable", report.getString("outcome"))
+        assertFalse(report.getBoolean("navigationEligible"))
+        assertEquals("unknown", report.getString("coordinateValidity"))
+        assertTrue(report.isNull("coordinateAcquiredAtMs"))
+        assertTrue(report.isNull("coordinateFixAgeUpperBoundMs"))
+        assertTrue(report.isNull("receivedAtMs"))
+        for (key in listOf("latitude", "longitude", "publicKey", "blePin", "rawBytes", "rawCli", "address", "privateKey", "channelKey"))
+          assertFalse("Sensitive export field: $key", report.has(key))
+      }
+      File(checkNotNull(context.getExternalFilesDir(null)), "node-gps-redacted-export.json").writeText(content)
+      shot("node-gps-export.png")
+      tap("Clear report list", true)
+      await("Local report list cleared.", true)
+      assertFalse(await("Export redacted report", true).isEnabled)
+      tap("Back to Device")
+      tap("GPS and location")
+      tap("GPS preferences")
+      await("Local GPS off", true)
+      idleRadioAndGps()
+      tap("Radio")
+      await("Messaging settings", true)
+      tap("Device")
+      idleRadioAndGps()
+      android.util.Log.i("BushMeshNodeGpsTest", "NODE_GPS_OFFLINE_UI_EXPORT_GATES_VERIFIED reports=3 hardware=none")
+    } finally {
+      inst.runOnMainSync { activity.finish() }
+    }
+  }
+}

@@ -174,7 +174,7 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
     ? fix.latitude.toFixed(5) + ', ' + fix.longitude.toFixed(5)
     : 'No recorded position';
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+    <ScrollView testID="device-gps-settings-scroll" style={styles.scroll} contentContainerStyle={styles.content}>
       <View style={styles.hero}>
         <Text style={styles.eyebrow}>DEVICE / LOCATION</Text>
         <Text style={styles.title}>Phone GPS & preferences</Text>
@@ -196,6 +196,7 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
       </Section>
       <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setAdvanced(v => !v)}><Text style={styles.buttonText}>{advanced ? 'Hide advanced GPS settings' : 'Advanced GPS settings'}</Text></TouchableOpacity>
       {advanced && <>
+      {showDiagnostics && <NodeGpsDiagnosticsPanel />}
       <Section title="Permission & availability">
         <GpsRow label="Precise GPS permission"
           value={readiness?.precisePermission ?? 'Checking…'}
@@ -357,7 +358,6 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
         ) : null}
       </Section>
       <GpsFieldDiagnosticsPanel />
-      <NodeGpsDiagnosticsPanel />
       </>}
       </>}
       {readiness?.error ? <Text style={styles.warning}>{readiness.error}</Text> : null}

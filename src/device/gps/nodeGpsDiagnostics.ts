@@ -137,3 +137,38 @@ export function correlateNodeGpsReports(reports: readonly NodeGpsDiagnosticRepor
   });
   return result;
 }
+
+/** Export a fresh allowlisted object, never serialize a transport or arbitrary
+ * object graph. Unknown properties, nested identifiers and raw frames cannot
+ * escape even if a future diagnostic adapter supplies extra fields. */
+export function serializeNodeGpsReports(input: readonly NodeGpsDiagnosticReport[]): string {
+  const metadata = (s: string | null): string | null =>
+    typeof s === 'string' && /^[A-Za-z0-9 ._+()/-]{1,80}$/.test(s) &&
+    !/[a-f0-9]{12,}/i.test(s) && !/\d{6,}/.test(s) ? s : null;
+  const reports: NodeGpsDiagnosticReport[] = input.slice(-24).map(r => ({
+    schema: 'bushmesh-node-gps-diagnostic-v1', probe: r.probe, generation: r.generation,
+    model: metadata(r.model), firmwareRelease: metadata(r.firmwareRelease),
+    firmwareBuild: metadata(r.firmwareBuild), companionProtocolVersion: r.companionProtocolVersion,
+    requestedAtMs: r.requestedAtMs, receivedAtMs: r.receivedAtMs,
+    requestMonotonicMs: r.requestMonotonicMs, receivedMonotonicMs: r.receivedMonotonicMs,
+    elapsedMs: r.elapsedMs, outcome: r.outcome, responseBytes: r.responseBytes,
+    gpsEnabled: r.gpsEnabled, coordinatesPresent: r.coordinatesPresent,
+    coordinatesChanged: r.coordinatesChanged,
+    diagnostic: r.diagnostic === null ? null : {
+      requested: r.diagnostic.requested, enabled: r.diagnostic.enabled, fixValid: r.diagnostic.fixValid,
+      fixAgeMs: r.diagnostic.fixAgeMs, satellites: r.diagnostic.satellites,
+      uartAgeMs: r.diagnostic.uartAgeMs, nmeaAgeMs: r.diagnostic.nmeaAgeMs,
+      uartBytes: r.diagnostic.uartBytes, checksumOk: r.diagnostic.checksumOk,
+      checksumBad: r.diagnostic.checksumBad, beginCount: r.diagnostic.beginCount,
+      stopCount: r.diagnostic.stopCount,
+    },
+    phoneComparison: r.phoneComparison === null ? null : {
+      separation: r.phoneComparison.separation, phoneFixAgeMs: r.phoneComparison.phoneFixAgeMs,
+      comparisonIsLiveConflict: false,
+    },
+    coordinateValidity: 'unknown', coordinateAcquiredAtMs: null,
+    coordinateFixAgeUpperBoundMs: null, navigationEligible: false,
+  }));
+  return JSON.stringify({schema: 'bushmesh-node-gps-diagnostic-series-v1',
+    reports, correlations: correlateNodeGpsReports(reports)}, null, 2);
+}

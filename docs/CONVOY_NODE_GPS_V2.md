@@ -15,3 +15,6 @@ Stock firmware queries cached GPS coordinates when GPS is active; validity and a
 
 ## Qualification
 Run nodeGpsV2.test.ts and existing application suite, TypeScript and lint. Build only using accepted existing map/source verification workflow. Source-only checks do not substitute for physical hardware acceptance.
+
+## Diagnostic package safety
+Build only with `-PnodeGpsDiagnostic` for the separate application ID `com.bushmeshmain.nodegpsdiagnostic` and label BushMesh GPS Diagnostics. Never install the earlier unsuffixed APK. The existing production and radio field-test apps keep their data; Android permissions, local radio target and settings are independent. Stop Background Radio in the existing app and force-stop both other BushMesh packages before connecting in diagnostics. Select the existing node normally; do not recreate/modify channels or firmware. On return stop diagnostic Radio, force-stop only the diagnostic package, reopen the existing field-test app and reconnect normally. No uninstall or data clear. Cross-package exclusivity is an operator/installation requirement, not an Android-wide application lock.

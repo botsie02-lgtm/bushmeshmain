@@ -33,18 +33,15 @@ jobs:
         run: npm ci
 
       - name: Wave 4 pre-activation security and ownership guard
-        if: github.ref == 'refs/heads/integration/bushmesh-wave4-staging' || github.ref == 'refs/heads/integration/bushmesh-wave5-staging'
         run: python3 tools/integration/wave4_security_gate.py
 
       - name: Wave 5 explicit channel-only and excluded security guard
-        if: github.ref == 'refs/heads/integration/bushmesh-wave5-staging'
         run: python3 tools/integration/wave5_security_gate.py
 
       - name: Unit tests
         run: npm test -- --runInBand
 
       - name: Wave 4 critical regression suites
-        if: github.ref == 'refs/heads/integration/bushmesh-wave4-staging' || github.ref == 'refs/heads/integration/bushmesh-wave5-staging'
         run: |
           npx jest --runInBand \
             __tests__/radioSessionNativeLifecycleAuthority.test.tsx \
@@ -81,6 +78,7 @@ jobs:
 
   android-debug:
     if: github.ref == 'refs/heads/feature/convoy-node-gps-v2'
+    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -163,11 +161,11 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug -PnodeGpsDiagnostic --no-daemon
 
       - name: Native JVM fixtures (raster; future security providers must add tests)
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest -PnodeGpsDiagnostic --no-daemon
 
       - name: Record debug APK SHA-256
         working-directory: android/app/build/outputs/apk/debug
@@ -190,11 +188,7 @@ jobs:
       - name: Assemble self-contained release validation APK (not field approval)
         working-directory: android
         run: |
-          if [[ "$GITHUB_REF" == 'refs/heads/integration/bushmesh-convoy-complete-v1' || "$GITHUB_REF" == 'refs/heads/feature/unified-application-settings-v1' ]]; then
-            ./gradlew :app:assembleRelease -PradioRedesignFieldTest --no-daemon
-          else
-            ./gradlew assembleRelease --no-daemon
-          fi
+          ./gradlew :app:assembleRelease :app:assembleReleaseAndroidTest -PnodeGpsDiagnostic --no-daemon
 
       - name: Verify VIEW PACK is embedded in standalone APK bytecode
         run: |
@@ -240,22 +234,140 @@ jobs:
           print("GENERAL_CI_ACCEPTED_BUNDLED_AUSTRALIA_VERIFIED")
           PY
 
+      - name: Download original diagnostic APK for independent identity inspection (never install)
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47001637952
+          name: bushmesh-node-gps-diagnostic-3a15ccd9b721f98c6a56712561d1e04397c2ae2b
+          path: original-diagnostic
+      - name: Verify actual original and isolated APK identity and signatures
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          dir=android/app/build/outputs/apk/release
+          echo 'da7ac86d12798614e8dd42b75e4ecf16c332ab0864c09fa5231de14c8303e084  original-diagnostic/app-release.apk' | sha256sum -c -
+          "$tools/aapt" dump badging original-diagnostic/app-release.apk | tee "$dir/ORIGINAL-APK-BADGING.txt"
+          "$tools/apksigner" verify --verbose --print-certs original-diagnostic/app-release.apk | tee "$dir/ORIGINAL-APK-SIGNATURE.txt"
+          grep -F "package: name='com.bushmeshmain'" "$dir/ORIGINAL-APK-BADGING.txt"
+          grep -F "launchable-activity: name='com.bushmeshmain.MainActivity'" "$dir/ORIGINAL-APK-BADGING.txt"
+          "$tools/aapt" dump badging "$dir/app-release.apk" | tee "$dir/APK-BADGING.txt"
+          "$tools/apksigner" verify --verbose --print-certs "$dir/app-release.apk" | tee "$dir/APK-SIGNATURE.txt"
+          grep -F "package: name='com.bushmeshmain.nodegpsdiagnostic'" "$dir/APK-BADGING.txt"
+          grep -F "application-label:'BushMesh GPS Diagnostics'" "$dir/APK-BADGING.txt"
+          grep -F "launchable-activity: name='com.bushmeshmain.MainActivity'" "$dir/APK-BADGING.txt"
+          keytool -exportcert -keystore android/app/debug.keystore -storepass android -alias androiddebugkey -file /tmp/node-gps-cert.der
+          python3 - <<'PY'
+          import hashlib, re
+          from pathlib import Path
+          root = Path("android/app/build/outputs/apk/release")
+          expected = hashlib.sha256(Path("/tmp/node-gps-cert.der").read_bytes()).hexdigest()
+          for report in ["ORIGINAL-APK-SIGNATURE.txt", "APK-SIGNATURE.txt"]:
+              found = []
+              for line in (root / report).read_text().splitlines():
+                  if "certificate SHA-256 digest:" in line and "source stamp" not in line.lower():
+                      digest = re.sub(r"[:\s]", "", line.split("digest:",1)[1]).lower()
+                      assert re.fullmatch(r"[0-9a-f]{64}", digest), line
+                      found.append(digest)
+              assert found and all(x == expected for x in found), (report, found, expected)
+              print(f"VERIFIED_APK_SIGNER {report} sha256={expected}")
+          (root / "SIGNER-SHA256.txt").write_text(expected + "\n")
+          PY
+          test_apk=$(find android/app/build/outputs/apk/androidTest -name '*.apk' -type f -print -quit)
+          test -n "$test_apk"
+          cp "$test_apk" "$dir/runtime-tests.apk"
+          "$tools/aapt" dump badging "$dir/runtime-tests.apk" | tee "$dir/TEST-APK-BADGING.txt"
+          grep -F "targetPackage='com.bushmeshmain.nodegpsdiagnostic'" "$dir/TEST-APK-BADGING.txt"
+          (cd "$dir" && sha256sum runtime-tests.apk > INSTRUMENTATION-SHA256.txt)
+
       - name: Record standalone APK SHA-256 and build provenance
         run: |
           cd android/app/build/outputs/apk/release
           sha256sum app-release.apk | tee SHA256SUMS
-          printf 'commit=%s\nrun=%s\nvariant=release-debug-key-signed\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD_PROVENANCE.txt
+          printf 'commit=%s\nrun=%s\nvariant=release-debug-key-signed\npackage=com.bushmeshmain.nodegpsdiagnostic\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD_PROVENANCE.txt
           cp "$GITHUB_WORKSPACE/generated-maps/ACCEPTED-MAP-SOURCE.txt" .
           cat BUILD_PROVENANCE.txt
 
-      - name: Publish standalone diagnostic APK (not production or physical approval)
+      - name: Upload exact unqualified build inputs (not approved for installation)
         uses: actions/upload-artifact@v4
         with:
-          name: bushmesh-node-gps-diagnostic-${{ github.sha }}
+          name: unqualified-node-gps-input-${{ github.sha }}
           path: |
             android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/release/runtime-tests.apk
             android/app/build/outputs/apk/release/SHA256SUMS
+            android/app/build/outputs/apk/release/INSTRUMENTATION-SHA256.txt
             android/app/build/outputs/apk/release/BUILD_PROVENANCE.txt
             android/app/build/outputs/apk/release/ACCEPTED-MAP-SOURCE.txt
+            android/app/build/outputs/apk/release/*BADGING.txt
+            android/app/build/outputs/apk/release/*SIGNATURE.txt
+            android/app/build/outputs/apk/release/SIGNER-SHA256.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  android-runtime:
+    needs: android-debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unqualified-node-gps-input-${{ github.sha }}
+          path: diagnostic
+      - name: Verify exact APKs before instrumentation
+        run: |
+          set -eu
+          grep -Fx "commit=$GITHUB_SHA" diagnostic/BUILD_PROVENANCE.txt
+          (cd diagnostic && sha256sum -c SHA256SUMS && sha256sum -c INSTRUMENTATION-SHA256.txt)
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 16 genuine diagnostic UI and protected Radio instrumentation
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash tools/radio/verify_node_gps_diagnostic.sh diagnostic evidence
+      - name: Upload runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-gps-runtime-evidence-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [validate, android-debug, android-runtime]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unqualified-node-gps-input-${{ github.sha }}
+          path: diagnostic
+      - name: Verify and publish only instrumented diagnostic APK
+        run: |
+          set -eu
+          grep -Fx "commit=$GITHUB_SHA" diagnostic/BUILD_PROVENANCE.txt
+          grep -Fx "package=com.bushmeshmain.nodegpsdiagnostic" diagnostic/BUILD_PROVENANCE.txt
+          (cd diagnostic && sha256sum -c SHA256SUMS && sha256sum -c INSTRUMENTATION-SHA256.txt)
+          rm diagnostic/runtime-tests.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bushmesh-node-gps-isolated-diagnostic-${{ github.sha }}
+          path: diagnostic/
           if-no-files-found: error
           retention-days: 14
