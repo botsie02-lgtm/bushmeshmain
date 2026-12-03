@@ -66,6 +66,9 @@ class NodeGpsDiagnosticUiTest {
   }
   private fun tap(text: String, scroll: Boolean = false) {
     val node = await(text, scroll)
+    tapNode(node, text)
+  }
+  private fun tapNode(node: AccessibilityNodeInfo, text: String) {
     assertTrue("Control disabled: $text", node.isEnabled)
     val rect = Rect()
     node.getBoundsInScreen(rect)
@@ -159,6 +162,70 @@ class NodeGpsDiagnosticUiTest {
       idleRadioAndGps()
       android.util.Log.i("BushMeshNodeGpsTest", "NODE_GPS_OFFLINE_UI_EXPORT_GATES_VERIFIED reports=3 hardware=none")
     } finally {
+      inst.runOnMainSync { activity.finish() }
+    }
+  }
+
+  private fun awaitPhoneSwitch(checked: Boolean): AccessibilityNodeInfo {
+    val deadline = SystemClock.uptimeMillis() + 20_000
+    while (SystemClock.uptimeMillis() < deadline) {
+      val node = find(root()) { it.isCheckable &&
+        (it.contentDescription?.toString() == "Use phone GPS" || it.text?.toString() == "Use phone GPS") }
+      if (node != null && node.isEnabled && node.isChecked == checked) return node
+      SystemClock.sleep(200)
+    }
+    shot("node-gps-failure.png")
+    error("Phone GPS switch not in expected state: $checked")
+  }
+  private fun awaitNativeLocationRequest(requested: Boolean) {
+    val deadline = SystemClock.uptimeMillis() + 20_000
+    while (SystemClock.uptimeMillis() < deadline) {
+      if (BushMeshRadioServiceState.locationRequested == requested) {
+        assertFalse("Phone GPS must not request Radio", BushMeshRadioServiceState.radioRequested)
+        assertNull(MeshCoreNativeBleRuntime.get(context).status().deviceAddress)
+        return
+      }
+      SystemClock.sleep(200)
+    }
+    error("Native location request did not become $requested")
+  }
+  /** Actual settings preference persistence and existing Android GPS lifecycle,
+   * using explicit emulator-only permission grants and no injected GNSS fix. */
+  @Test fun phoneGpsPreferencesAndExplicitStartStop() {
+    assertEquals(pkg, context.packageName)
+    assertEquals(PackageManager.PERMISSION_GRANTED, context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION))
+    assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0))
+    val activity = inst.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    try {
+      tap("Device")
+      tap("GPS and location")
+      tap("GPS preferences")
+      await("Phone GPS & preferences")
+      awaitPhoneSwitch(false)
+      awaitNativeLocationRequest(false)
+      tapNode(awaitPhoneSwitch(false), "Use phone GPS")
+      awaitPhoneSwitch(true)
+      awaitNativeLocationRequest(true)
+      shot("node-gps-phone-active.png")
+      tapNode(awaitPhoneSwitch(true), "Use phone GPS")
+      awaitPhoneSwitch(false)
+      awaitNativeLocationRequest(false)
+      tap("Advanced GPS settings", true)
+      tap("Balanced", true)
+      await("5 s", true)
+      awaitNativeLocationRequest(false)
+      tap("Back to Device")
+      tap("GPS and location")
+      tap("GPS preferences")
+      tap("Advanced GPS settings", true)
+      await("5 s", true)
+      tap("Responsive", true)
+      await("1 s", true)
+      awaitNativeLocationRequest(false)
+      android.util.Log.i("BushMeshNodeGpsTest", "NODE_GPS_PHONE_SETTINGS_AND_NATIVE_START_STOP_VERIFIED")
+    } finally {
+      // Fail closed if an assertion fails after explicit GPS start.
+      BushMeshRadioService.dispatch(context, BushMeshRadioService.ACTION_RELEASE_LOCATION) {}
       inst.runOnMainSync { activity.finish() }
     }
   }

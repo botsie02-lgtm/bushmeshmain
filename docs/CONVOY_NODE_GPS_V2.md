@@ -21,3 +21,5 @@ Build only with `-PnodeGpsDiagnostic` for the separate application ID `com.bushm
 
 ## Integration guard reconciliation
 The unchanged Wave 5 static guard failed in workflow 47009153697 (job 143922182650) because the accepted baseline already delegates the consent UI to useOperationalFieldTracking. The wrapper, hook and old guard blob hashes match the original authorised baseline; no tracking behaviour was changed. The guard now follows the actual delegated implementation, retaining the legacy path and checking explicit consent, foreground, scope, provider, freshness, stop/dispose, and no verified telemetry activation. This shared guard change requires central integration review; it is not a bypass or security proof.
+
+Runtime qualification also exercises the real phone GPS switch, explicit native start/stop, existing GPS preference save/reopen, denied/granted native lifecycle, protected channel/invitation windows and existing synthetic 6,000-point encrypted trip storage test. These use the isolated Android 16 CI emulator; no physical GNSS or node is represented by these tests.
