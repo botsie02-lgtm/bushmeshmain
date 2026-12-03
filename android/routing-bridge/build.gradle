@@ -37,6 +37,9 @@ android {
     buildTypes { release { signingConfig signingConfigs.research; minifyEnabled false } }
     testBuildType 'release'
     sourceSets.main.java.srcDirs += ['../routing-feasibility/src/main/java', '../routing-feasibility/build/compat-source/wrapper', '../routing-feasibility/build/compat-source/models', '../routing-feasibility/build/compat-source/config']
+    // Read-only pinned Worker 2.1 snapshot staged by qualification CI; never
+    // included by the operational :app project mapping.
+    sourceSets.main.java.srcDirs += ['../../retained-regional-source/android/app/src/main/java/com/bushmeshmain/regional']
     sourceSets.main.resources.srcDirs += ['../routing-feasibility/build/compat-source/resources']
     sourceSets.main.jniLibs.srcDirs += ['../routing-feasibility/build/compat-source/jniLibs']
     compileOptions {
@@ -57,19 +60,29 @@ dependencies {
     androidTestImplementation 'androidx.test:runner:1.7.0'
     androidTestImplementation 'junit:junit:4.13.2'
 }
+// The legacy resolvedConfiguration API ambiguously selects an artifact from
+// Android project dependencies. Select external modules only, with the normal
+// Gradle runtime attributes; project inputs are covered by npm lock and APK.
 tasks.register('routingFingerprints') {
     doLast {
-        def artifacts = configurations.releaseRuntimeClasspath.resolvedConfiguration.resolvedArtifacts
-        artifacts.sort { it.moduleVersion.id.toString() }.each { a ->
+        def runtime = configurations.releaseRuntimeClasspath
+        def artifacts = runtime.incoming.artifactView {
+            componentFilter { id -> id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
+        }.artifacts.artifacts
+        def ids = artifacts.collect { it.id.componentIdentifier }
+        artifacts.sort { it.id.componentIdentifier.displayName }.each { a ->
             def md = java.security.MessageDigest.getInstance('SHA-256')
             a.file.withInputStream { stream ->
                 byte[] buffer = new byte[65536]
                 int n
                 while ((n = stream.read(buffer)) != -1) md.update(buffer,0,n)
             }
-            println("ROUTING_DEPENDENCY ${a.moduleVersion.id} ${a.file.name} ${md.digest().encodeHex()}")
+            println("ROUTING_DEPENDENCY ${a.id.componentIdentifier.displayName} ${a.file.name} ${md.digest().encodeHex()}")
         }
-        assert !artifacts.any { it.moduleVersion.id.group == 'io.github.rallista' }
-        assert artifacts.any { it.moduleVersion.id.toString() == 'org.jetbrains.kotlin:kotlin-stdlib:2.1.20' }
+        assert !ids.any { it.group == 'io.github.rallista' }
+        assert ids.any { it.group == 'org.jetbrains.kotlin' && it.module == 'kotlin-stdlib' && it.version == '2.1.20' }
+        runtime.incoming.resolutionResult.allComponents.findAll {
+            it.id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier
+        }.each { println("AUTOLINK_PROJECT ${it.id.displayName}") }
     }
 }

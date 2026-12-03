@@ -11,13 +11,14 @@ adb install -r "$(find android/routing-bridge/build/outputs/apk/androidTest/rele
 adb shell am force-stop com.bushmeshmain.routingbridge
 adb logcat -c
 set +e
-adb shell am instrument -w -r com.bushmeshmain.routingbridge.test/androidx.test.runner.AndroidJUnitRunner | tee routing-evidence/bridge-instrumentation.txt
+adb shell am instrument -w -r -e routingManifestSha "$(cut -d" " -f1 routing-evidence/regional-routing-manifest.sha256)" com.bushmeshmain.routingbridge.test/androidx.test.runner.AndroidJUnitRunner | tee routing-evidence/bridge-instrumentation.txt
 rc=${PIPESTATUS[0]}
 set -e
 adb logcat -d > routing-evidence/bridge-logcat.txt
 adb shell dumpsys meminfo com.bushmeshmain.routingbridge > routing-evidence/bridge-meminfo.txt
 test "$rc" -eq 0
-grep -F 'OK (1 test)' routing-evidence/bridge-instrumentation.txt
+grep -F 'OK (2 tests)' routing-evidence/bridge-instrumentation.txt
+grep -F 'CANONICAL_ROUTING_LEASE_PROOF' routing-evidence/bridge-logcat.txt | tee routing-evidence/canonical-routing-lease.txt
 python3 - <<'PY'
 import json,pathlib,statistics,math
 p=pathlib.Path("routing-evidence")

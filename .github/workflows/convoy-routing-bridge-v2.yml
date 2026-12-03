@@ -64,6 +64,20 @@ jobs:
           run-id: 47011859021
           name: routing-native-symbols-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
           path: retained-routing-symbols
+      - uses: actions/checkout@v4
+        with:
+          ref: 320c7b9016c5e7b42032da4004e0fc4cc6d5cf27
+          path: retained-regional-source
+          sparse-checkout: |
+            android/app/src/main/java/com/bushmeshmain/regional
+            tools/maps/v2/stage-routing-proof.py
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47001999432
+          name: high-country-search-feasibility-91fd27a27774b91235a834a81c23aaf15c7c5b14
+          path: retained-regional-search
       - name: Stage graph and build isolated release APK
         run: |
           (cd routing-output && sha256sum -c SHA256SUMS)
@@ -72,10 +86,19 @@ jobs:
           mkdir -p android/routing-bridge/src/main/assets/routing
           cp routing-output/{graph.tar,config.json,manifest.json} android/routing-bridge/src/main/assets/routing/
           cp routing-evidence/{VALHALLA-COPYING,VALHALLA-MOBILE-LICENSE.md,VALHALLA-MODELS-LICENSE.md,OSM-LICENCES.txt} android/routing-bridge/src/main/assets/routing/
+          test "$(git -C retained-regional-source rev-parse HEAD)" = 320c7b9016c5e7b42032da4004e0fc4cc6d5cf27
+          python3 retained-regional-source/tools/maps/v2/stage-routing-proof.py routing-output retained-regional-search/manifest.json android/routing-bridge/src/androidTest/assets/regional-routing
+          sha256sum android/routing-bridge/src/androidTest/assets/regional-routing/manifest.json | tee routing-evidence/regional-routing-manifest.sha256
+          sha256sum package-lock.json retained-regional-source/android/app/src/main/java/com/bushmeshmain/regional/*.kt retained-regional-source/tools/maps/v2/stage-routing-proof.py > routing-evidence/autolink-source-fingerprints.txt
           cd android
           set -o pipefail
           mkdir -p ../routing-evidence
           bash ./gradlew :app:routingFingerprints :app:assembleDebug :app:assembleRelease :app:assembleReleaseAndroidTest -ProutingBridgeProof --no-daemon 2>&1 | tee ../routing-evidence/compatible-build.txt
+      - name: Retain generated autolinking and resolved dependency evidence
+        run: |
+          cp android/build/generated/autolinking/autolinking.json routing-evidence/
+          cp android/routing-bridge/build/generated/autolinking/src/main/java/com/facebook/react/{PackageList,ReactNativeApplicationEntryPoint}.java routing-evidence/
+          (cd android && bash ./gradlew :app:dependencies --configuration releaseRuntimeClasspath -ProutingBridgeProof --no-daemon) > routing-evidence/release-runtime-dependencies.txt
       - name: Verify APK ABI and alignment
         run: |
           set -eo pipefail
