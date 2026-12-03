@@ -8,7 +8,7 @@ permissions:
   actions: read
 concurrency:
   group: bushmesh-vector-feasibility-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -25,14 +25,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Resolve pinned dependencies and retain actual provisional lock
+      - name: Install exact checked-in dependency lock and retain graph
         run: |
           set -euo pipefail
           mkdir -p evidence
           git rev-parse HEAD | tee evidence/SOURCE_SHA.txt
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          echo 'c3ade23bfd682236727d43c3ff018da134a6c9ea3d980a12eb818e9b40dd3ee6  package-lock.json' | sha256sum -c
           cp package-lock.json evidence/
           npm ci
+          git diff --exit-code -- package-lock.json
           npm ls --all --json > evidence/npm-dependency-graph.json
           npm ls @maplibre/maplibre-react-native @types/geojson
           node -e 'if(require("./node_modules/@maplibre/maplibre-react-native/package.json").version!=="11.5.1") process.exit(1)'
