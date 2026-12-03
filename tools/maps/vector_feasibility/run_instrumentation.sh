@@ -5,11 +5,13 @@ mkdir -p "$out"
 # Record actual emulator/device graphics identity; do not infer it from the launch flag.
 adb shell dumpsys SurfaceFlinger > "$out/surfaceflinger.txt"
 adb shell getprop > "$out/device-properties.txt"
-"$ANDROID_HOME/emulator/emulator" -version > "$out/emulator-version.txt" 2>&1
+"$ANDROID_HOME/emulator/emulator" -version > "$out/emulator-version.txt" 2>&1 || printf "\nVersion probe failed; consult emulator action startup log for exact version.\n" >> "$out/emulator-version.txt"
+cp /tmp/vector-mesa-host.txt "$out/host-graphics.txt"
 grep -iE "GLES|Vulkan|ANGLE|llvmpipe|lavapipe|SwiftShader" "$out/surfaceflinger.txt" > "$out/graphics-identity.txt" || true
 cat "$out/graphics-identity.txt"
 # Do not accept silent fallback to the already failing SwiftShader implementation.
-grep -iE "llvmpipe|lavapipe|Mesa" "$out/graphics-identity.txt"
+grep -iE "^GLES:.*(llvmpipe|lavapipe|Mesa)" "$out/graphics-identity.txt"
+! grep -iE "^GLES:.*SwiftShader" "$out/graphics-identity.txt"
 pkg=com.bushmeshmain.vectorfeasibility
 apk=$(find build-input -name app-release.apk -print -quit)
 testapk=$(find build-input -name app-release-androidTest.apk -print -quit)

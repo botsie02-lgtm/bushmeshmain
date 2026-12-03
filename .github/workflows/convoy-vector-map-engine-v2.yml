@@ -188,15 +188,23 @@ jobs:
       - name: Install independent Mesa software graphics backend
         run: |
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri
-      - name: Android 16 offline, online and 50-cycle instrumentation (Mesa lavapipe)
+          sudo apt-get install -y libpulse0 xvfb mesa-utils libgl1-mesa-dri libegl-mesa0 libglx-mesa0
+          Xvfb :99 -screen 0 1280x1024x24 +extension GLX -nolisten tcp > /tmp/vector-xvfb.log 2>&1 &
+          for i in $(seq 1 20); do DISPLAY=:99 xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
+          DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe glxinfo -B | tee /tmp/vector-mesa-host.txt
+          grep -i 'OpenGL renderer string:.*llvmpipe' /tmp/vector-mesa-host.txt
+      - name: Android 16 offline, online and 50-cycle instrumentation (Mesa llvmpipe GL)
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          DISPLAY: ':99'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
         with:
           api-level: 36
           target: google_apis
           arch: x86_64
           emulator-boot-timeout: 600
-          emulator-options: -no-window -gpu lavapipe -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu host -feature -Vulkan -noaudio -no-boot-anim -no-snapshot
           script: bash tools/maps/vector_feasibility/run_instrumentation.sh
       - uses: actions/upload-artifact@v4
         if: always()

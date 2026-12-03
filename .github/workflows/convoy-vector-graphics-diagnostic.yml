@@ -34,15 +34,37 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           sudo apt-get update
-          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri
+          sudo apt-get install -y libpulse0 xvfb mesa-utils libgl1-mesa-dri libegl-mesa0 libglx-mesa0
+          Xvfb :99 -screen 0 1280x1024x24 +extension GLX -nolisten tcp > /tmp/vector-xvfb.log 2>&1 &
+          for i in $(seq 1 20); do DISPLAY=:99 xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
+          DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe glxinfo -B | tee /tmp/vector-mesa-host.txt
+          grep -i 'OpenGL renderer string:.*llvmpipe' /tmp/vector-mesa-host.txt
+      - name: Correct historical script graphics probes only
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("tools/maps/vector_feasibility/run_instrumentation.sh")
+          s = p.read_text()
+          old = '"$ANDROID_HOME/emulator/emulator" -version > "$out/emulator-version.txt" 2>&1'
+          assert s.count(old) == 1
+          s = s.replace(old, old + ' || printf "\\nVersion probe failed; consult emulator action startup log.\\n" >> "$out/emulator-version.txt"\ncp /tmp/vector-mesa-host.txt "$out/host-graphics.txt"')
+          old = 'grep -iE "llvmpipe|lavapipe|Mesa" "$out/graphics-identity.txt"'
+          assert s.count(old) == 1
+          s = s.replace(old, 'grep -iE "^GLES:.*(llvmpipe|lavapipe|Mesa)" "$out/graphics-identity.txt"\n! grep -iE "^GLES:.*SwiftShader" "$out/graphics-identity.txt"')
+          p.write_text(s)
+          PY
       - name: Run original strict native test on independent graphics backend
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          DISPLAY: ':99'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
         with:
           api-level: 36
           target: google_apis
           arch: x86_64
           emulator-boot-timeout: 600
-          emulator-options: -no-window -gpu lavapipe -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu host -feature -Vulkan -noaudio -no-boot-anim -no-snapshot
           script: bash tools/maps/vector_feasibility/run_instrumentation.sh
       - uses: actions/upload-artifact@v4
         if: always()
