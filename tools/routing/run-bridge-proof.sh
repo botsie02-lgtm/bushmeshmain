@@ -28,11 +28,18 @@ assert len(matches)==1,matches
 value=json.loads(matches[0])
 assert value["legs"]==2 and value["geometry"]>5
 assert len(value["timings"])==30
-assert all(value[key] for key in ["cancellation","leaseReacquired","outsideRejected","strictSnapRejected"])
+assert all(value[key] for key in ["admission","cancellation","staleResultRejected","corruptionRejected","leaseReacquired","outsideRejected","strictSnapRejected"])
+assert value["leasesAcquired"]==value["leasesReleased"] and value["leasesAcquired"]>=4
+assert len(value["nativeMeasurements"])==30
+assert all(m["pssKb"]>0 and m["nativeMs"]>=0 for m in value["nativeMeasurements"])
+assert all(math.isfinite(t) and t>=0 for t in value["timings"])
 assert value["graph"]=="4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e"
 v=sorted(value["timings"])
 value["medianMs"]=statistics.median(v)
 value["p95Ms"]=v[math.ceil(len(v)*.95)-1]
+value["minMs"]=v[0]
+value["maxMs"]=v[-1]
+value["maxNativePssKb"]=max(m["pssKb"] for m in value["nativeMeasurements"])
 (p/"bridge-proof.json").write_text(json.dumps(value,indent=2))
 print(value)
 PY

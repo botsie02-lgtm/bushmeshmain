@@ -5,10 +5,14 @@ apply plugin: 'com.facebook.react'
 react {
     root = file('../..')
     entryFile = file('../../tools/routing/bridgeProofEntry.js')
+    // Match the root CLI metadata and generated PackageList with real dependencies.
+    autolinkLibrariesWithApp()
 }
 
 android {
-    namespace 'com.bushmeshmain.routingfeasibility'
+    // Namespace must match the root React Native CLI project metadata. The
+    // applicationId remains independent and never replaces operational BushMesh.
+    namespace 'com.bushmeshmain'
     buildFeatures { buildConfig true }
     compileSdk rootProject.ext.compileSdkVersion
     ndkVersion rootProject.ext.ndkVersion
