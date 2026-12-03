@@ -108,6 +108,11 @@ class VectorFeasibilityUiTest {
         error("Missing enabled control "+label)
       }
       fun ready(previous:String=""):String=await("vector-status"){it.startsWith("VECTOR_READY")&&it!=previous}
+      fun requireOverviewEvidence(status:String){
+        fun count(key:String)=Regex("$key=([0-9]+)").find(status)?.groupValues?.get(1)?.toInt()?:0
+        assertTrue("Tippecanoe overview actual roads, labels, sprite, vehicles and route required: "+status,
+          count("roads")>0&&count("labels")>0&&count("sprites")>0&&count("vehicles")>=3&&count("routes")>0)
+      }
       fun noRemote(){await("vector-counters"){it.startsWith("Remote attempts: 0 ·")}}
       fun camera():List<Double>{
         val line=await("vector-camera"){it.startsWith("Camera:")}
@@ -143,12 +148,16 @@ class VectorFeasibilityUiTest {
         i.runOnMainSync{v.getMapAsync{nativeMap=it;latch.countDown()}}
         assertTrue("Actual SDK map required",latch.await(5,TimeUnit.SECONDS))
         val map=checkNotNull(nativeMap)
-        val rect=Rect()
-        i.runOnMainSync{assertTrue(v.getGlobalVisibleRect(rect))}
+        // Read the actual native TextureView surface, not the full-window screenshot.
+        // The previous screenshot comparison could capture a pre-commit display frame.
         fun image():Bitmap{
-          val full=checkNotNull(i.uiAutomation.takeScreenshot())
-          try{return Bitmap.createBitmap(full,rect.left,rect.top,rect.width(),rect.height())}
-          finally{full.recycle()}
+          var b:Bitmap?=null
+          i.runOnMainSync{
+            val texture=checkNotNull(VectorNativeObserver.texture(v))
+            assertTrue("Actual TextureView must be available",texture.isAvailable&&texture.width>0&&texture.height>0)
+            b=texture.bitmap
+          }
+          return checkNotNull(b){"TextureView returned no rendered pixels"}
         }
         fun nextFrame(action:()->Unit){
           var before=0
@@ -160,7 +169,6 @@ class VectorFeasibilityUiTest {
             if(!done)SystemClock.sleep(100)
           }
           assertTrue("Expected full native frame after layer visibility change",done)
-          SystemClock.sleep(350)
         }
         fun saveImage(kind:String,state:String,b:Bitmap){
           File(output,"$name-$kind-$state.png").outputStream().use{assertTrue(b.compress(Bitmap.CompressFormat.PNG,100,it))}
@@ -176,11 +184,38 @@ class VectorFeasibilityUiTest {
           }
           return count
         }
+        fun stableImage():Bitmap{
+          val deadline=SystemClock.uptimeMillis()+8000
+          var previous=image()
+          while(SystemClock.uptimeMillis()<deadline){
+            SystemClock.sleep(180)
+            val current=image()
+            val changed=diff(previous,current)
+            previous.recycle()
+            if(changed<=5){
+              // Reject a blank/uninitialised surface even if it is stable.
+              val colors=mutableSetOf<Int>()
+              for(y in 0 until current.height step 4)for(x in 0 until current.width step 4)colors.add(current.getPixel(x,y))
+              if(colors.size>=12)return current
+            }
+            previous=current
+          }
+          previous.recycle()
+          error("Actual TextureView pixels did not stabilize")
+        }
         val planetiler=text("vector-status").contains("pack=openmaptiles")
         val labelIds=if(planetiler)listOf("places","road-names","poi-names") else listOf("road-label","place-label")
         val spriteIds=if(planetiler)listOf("camp-icons") else listOf("place-sprite")
+        i.runOnMainSync{
+          val atlas=checkNotNull(checkNotNull(map.style).getImage(if(planetiler)"camp" else "place")){"Native style lacks decoded local sprite"}
+          assertTrue("Decoded native sprite must have nontransparent pixels",(0 until atlas.height).any{y->(0 until atlas.width).any{x->android.graphics.Color.alpha(atlas.getPixel(x,y))>0}})
+          atlas.recycle()
+          val bounds=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+          assertTrue("Native geographic label features required",map.queryRenderedFeatures(bounds,*labelIds.toTypedArray()).isNotEmpty())
+          assertTrue("Native geographic sprite features required",map.queryRenderedFeatures(bounds,*spriteIds.toTypedArray()).isNotEmpty())
+        }
         for((kind,ids) in listOf("labels" to labelIds,"sprites" to spriteIds)){
-          val original=image()
+          val original=stableImage()
           saveImage(kind,"visible",original)
           val visibility=mutableMapOf<String,String>()
           try{
@@ -192,18 +227,19 @@ class VectorFeasibilityUiTest {
                 layer.setProperties(PropertyFactory.visibility(Property.NONE))
               }
             }
-            val hidden=image()
+            val hidden=stableImage()
             saveImage(kind,"hidden",hidden)
             val changed=try{diff(original,hidden)}finally{hidden.recycle()}
             nextFrame{
               val style=checkNotNull(map.style)
               visibility.forEach{(id,value)->checkNotNull(style.getLayer(id)).setProperties(PropertyFactory.visibility(value))}
             }
-            val restored=image()
+            val restored=stableImage()
             saveImage(kind,"restored",restored)
             val restoredDiff=try{diff(original,restored)}finally{restored.recycle()}
             assertTrue("Actual "+kind+" pixels absent in instance "+e.instance+": changed="+changed,changed>=20)
             assertTrue("Layer restoration failed: restored="+restoredDiff+" changed="+changed,restoredDiff<changed)
+            i.runOnMainSync{visibility.forEach{(id,value)->assertEquals(value,checkNotNull(map.style).getLayer(id)!!.visibility.value?:Property.VISIBLE)}}
             Log.i("BushMeshVectorTest","VISIBLE_SYMBOL_PROOF "+name+" instance="+e.instance+" kind="+kind+" changed="+changed+" restoredDiff="+restoredDiff)
           }finally{original.recycle()}
         }
@@ -217,10 +253,11 @@ class VectorFeasibilityUiTest {
         await("vector-camera"){line->line.contains("-37.05300,146.08800")&&line.contains("zoom=13.00")}
       }
       var first=ready()
+      requireOverviewEvidence(first)
       noRemote()
       // Recreate with monitor installed so resource callbacks cannot be missed
       // during synchronous initial activity startup. This is an extra cycle.
-      tap("Cycle renderer");first=ready(first);verifyLocalResources()
+      tap("Cycle renderer");first=ready(first);requireOverviewEvidence(first);verifyLocalResources()
       screenshot(if(online)"vector-overview-online" else "vector-overview-offline")
       detail();verifyVisibleSymbols("tippecanoe")
       screenshot(if(online)"vector-online" else "vector-offline")
@@ -306,6 +343,7 @@ class VectorFeasibilityUiTest {
       for(cycle in 1..50){
         tap("Cycle renderer")
         first=ready(first)
+        requireOverviewEvidence(first)
         noRemote()
         val instance=verifyLocalResources().second.instance
         assertTrue("Lifecycle requires new native MapView instance",instance>lastInstance)
@@ -329,9 +367,12 @@ class VectorFeasibilityUiTest {
         assertTrue("Fallback requires genuinely loaded raster tile",actual)
         i.runOnMainSync{assertEquals("Raster fallback must release native map",0,VectorNativeObserver.liveCount())}
       }
-      detail()
+      val beforePackageSwitch=camera()
       tap("Planetiler");first=ready(first)
       assertTrue(first.contains("pack=openmaptiles"))
+      val afterPackageSwitch=camera()
+      assertTrue("Package switch must retain overview camera",kotlin.math.abs(beforePackageSwitch[0]-afterPackageSwitch[0])<0.0002 && kotlin.math.abs(beforePackageSwitch[1]-afterPackageSwitch[1])<0.0002 && kotlin.math.abs(beforePackageSwitch[2]-afterPackageSwitch[2])<0.05)
+      detail()
       verifyVisibleSymbols("planetiler-offline");noRemote();screenshot("planetiler-offline");Log.i("BushMeshVectorTest",first)
       tap("Day/night");first=ready(first);verifyVisibleSymbols("planetiler-night");screenshot("planetiler-night")
       tap("Day/night");first=ready(first)
