@@ -203,6 +203,16 @@ class VectorFeasibilityUiTest {
           previous.recycle()
           error("Actual TextureView pixels did not stabilize")
         }
+        // Independent SDK snapshot (renderer readback), alongside the actual displayed texture.
+        fun snapshot(kind:String,state:String):Bitmap{
+          val latch=CountDownLatch(1)
+          var result:Bitmap?=null
+          i.runOnMainSync{map.snapshot{result=it;latch.countDown()}}
+          assertTrue("Native SDK snapshot must complete",latch.await(5,TimeUnit.SECONDS))
+          val b=checkNotNull(result)
+          saveImage(kind,"sdk-"+state,b)
+          return b
+        }
         val planetiler=text("vector-status").contains("pack=openmaptiles")
         val labelIds=if(planetiler)listOf("places","road-names","poi-names") else listOf("road-label","place-label")
         val spriteIds=if(planetiler)listOf("camp-icons") else listOf("place-sprite")
@@ -214,9 +224,12 @@ class VectorFeasibilityUiTest {
           assertTrue("Native geographic label features required",map.queryRenderedFeatures(bounds,*labelIds.toTypedArray()).isNotEmpty())
           assertTrue("Native geographic sprite features required",map.queryRenderedFeatures(bounds,*spriteIds.toTypedArray()).isNotEmpty())
         }
-        for((kind,ids) in listOf("labels" to labelIds,"sprites" to spriteIds)){
+        // A genuine road layer is the positive capture/visibility control, not a synthetic symbol.
+        val roadIds=if(planetiler)listOf("roads","major-roads","tracks") else listOf("roads")
+        for((kind,ids) in listOf("roads-control" to roadIds,"labels" to labelIds,"sprites" to spriteIds)){
           val original=stableImage()
           saveImage(kind,"visible",original)
+          val sdkOriginal=snapshot(kind,"visible")
           val visibility=mutableMapOf<String,String>()
           try{
             nextFrame{
@@ -227,8 +240,17 @@ class VectorFeasibilityUiTest {
                 layer.setProperties(PropertyFactory.visibility(Property.NONE))
               }
             }
+            i.runOnMainSync{
+              val style=checkNotNull(map.style)
+              for(id in ids)assertEquals(Property.NONE,checkNotNull(style.getLayer(id)).visibility.value)
+              val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+              assertTrue("Hidden native layers must not return rendered features",map.queryRenderedFeatures(rect,*ids.toTypedArray()).isEmpty())
+              Log.i("BushMeshVectorTest","LAYER_HIDDEN instance="+e.instance+" kind="+kind+" fullFrames="+e.fullFrames)
+            }
             val hidden=stableImage()
             saveImage(kind,"hidden",hidden)
+            val sdkHidden=snapshot(kind,"hidden")
+            val sdkChanged=try{diff(sdkOriginal,sdkHidden)}finally{sdkHidden.recycle()}
             val changed=try{diff(original,hidden)}finally{hidden.recycle()}
             nextFrame{
               val style=checkNotNull(map.style)
@@ -236,12 +258,17 @@ class VectorFeasibilityUiTest {
             }
             val restored=stableImage()
             saveImage(kind,"restored",restored)
+            val sdkRestored=snapshot(kind,"restored")
+            val sdkRestoredDiff=try{diff(sdkOriginal,sdkRestored)}finally{sdkRestored.recycle()}
             val restoredDiff=try{diff(original,restored)}finally{restored.recycle()}
+            Log.i("BushMeshVectorTest","PIXEL_COMPARISON "+name+" instance="+e.instance+" kind="+kind+" textureChanged="+changed+" textureRestored="+restoredDiff+" sdkChanged="+sdkChanged+" sdkRestored="+sdkRestoredDiff)
             assertTrue("Actual "+kind+" pixels absent in instance "+e.instance+": changed="+changed,changed>=20)
+            assertTrue("Independent SDK "+kind+" pixels absent: changed="+sdkChanged,sdkChanged>=20)
+            assertTrue("Independent SDK layer restoration failed",sdkRestoredDiff<sdkChanged)
             assertTrue("Layer restoration failed: restored="+restoredDiff+" changed="+changed,restoredDiff<changed)
             i.runOnMainSync{visibility.forEach{(id,value)->assertEquals(value,checkNotNull(map.style).getLayer(id)!!.visibility.value?:Property.VISIBLE)}}
             Log.i("BushMeshVectorTest","VISIBLE_SYMBOL_PROOF "+name+" instance="+e.instance+" kind="+kind+" changed="+changed+" restoredDiff="+restoredDiff)
-          }finally{original.recycle()}
+          }finally{original.recycle();sdkOriginal.recycle()}
         }
       }
       fun detail(){

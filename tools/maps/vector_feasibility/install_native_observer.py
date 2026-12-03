@@ -9,6 +9,7 @@ assert json.loads((p/"package.json").read_text())["version"]=="11.5.1"
 f=p/"android/src/main/java/org/maplibre/reactnative/components/mapview/MLRNMapView.kt"
 s=f.read_text()
 before=hashlib.sha256(s.encode()).hexdigest()
+assert before=="53e644028f7fa92f40f79cf3bb6f41c81485a9c8f71a5c0e9e96354b27537eb2",before
 hook='''        if (context.packageName.endsWith(".vectorfeasibility")) {
             Class.forName("com.bushmeshmain.vector.VectorNativeObserver")
                 .getMethod("attach", MapView::class.java).invoke(null, this)
@@ -31,5 +32,6 @@ for old,new in [
 ]:
     assert s.count(old)==1,old
     s=s.replace(old,new)
+assert hashlib.sha256(s.encode()).hexdigest()=="245439ba8e96d9dd786d6e8158b14a2477114612fa5cf39aae7dfa652bbc53d5"
 f.write_text(s)
 print("MAPLIBRE_OBSERVER_PATCH version=11.5.1 before="+before+" after="+hashlib.sha256(s.encode()).hexdigest())
