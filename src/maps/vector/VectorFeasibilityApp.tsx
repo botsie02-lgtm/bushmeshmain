@@ -147,4 +147,4 @@ export default function VectorFeasibilityApp(){return <SafeAreaProvider><Harness
 const styles=StyleSheet.create({root:{flex:1,backgroundColor:'#eef2f2'},title:{fontSize:16,fontWeight:'bold'},
   status:{fontSize:13,color:'#174b38'},map:{flex:1,overflow:'hidden'},
   row:{flexDirection:'row',justifyContent:'space-evenly'},
-  blocker:{...StyleSheet.absoluteFillObject,backgroundColor:'#e1e7e8',alignItems:'center',justifyContent:'center'}});
+  blocker:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:'#e1e7e8',alignItems:'center',justifyContent:'center'}});
