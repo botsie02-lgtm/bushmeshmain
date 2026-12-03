@@ -1,7 +1,7 @@
 import {Buffer} from 'buffer';
 import {cachedNodeObservation, parseGpsDiag, parseGpsSettings, parseSelfGpsTelemetry,
   type NodeGpsProbe} from '../meshcore/meshcoreGpsDiagnostics';
-import type {NodeGpsDiagnosticReport} from '../device/gps/nodeGpsDiagnostics';
+import {compareCachedNodeWithPhone, type NodeGpsDiagnosticReport} from '../device/gps/nodeGpsDiagnostics';
 import type {PositionObservationV2} from '../location/positionSourceContracts';
 import {
   ChatConfiguration, ChatPersonalisation, chatPreferenceStore, configurationId,
@@ -1365,7 +1365,8 @@ export class AppRadioConnectionService {
   /** One explicit local diagnostic. No RF poll, no configuration write, no
    * raw response in UI state. Native session only until JS-GATT privacy and
    * framing are separately qualified. */
-  async readNodeGpsDiagnostic(probe: NodeGpsProbe): Promise<NodeGpsDiagnosticReport> {
+  async readNodeGpsDiagnostic(probe: NodeGpsProbe,
+    readPhone?: () => PositionObservationV2 | null): Promise<NodeGpsDiagnosticReport> {
     const session = this.nativeSession;
     const radio = this.getChatRadio();
     const epoch = this.chatSessionEpoch;
@@ -1384,9 +1385,10 @@ export class AppRadioConnectionService {
       schema: 'bushmesh-node-gps-diagnostic-v1', probe, generation: epoch,
       model: clean(info?.model), firmwareRelease: clean(info?.version),
       firmwareBuild: clean(info?.firmwareBuild), companionProtocolVersion: info?.firmwareVersion ?? null,
-      requestedAtMs, receivedAtMs: null, elapsedMs: 0, outcome: 'unavailable',
+      requestedAtMs, receivedAtMs: null, requestMonotonicMs: started,
+      receivedMonotonicMs: null, elapsedMs: 0, outcome: 'unavailable',
       responseBytes: null, gpsEnabled: null, coordinatesPresent: null, coordinatesChanged: null,
-      diagnostic: null, coordinateValidity: 'unknown', coordinateAcquiredAtMs: null,
+      diagnostic: null, phoneComparison: null, coordinateValidity: 'unknown', coordinateAcquiredAtMs: null,
       coordinateFixAgeUpperBoundMs: null, navigationEligible: false,
     };
     if (!session || !current()) {this.previousNodeGps = null; return result;}
@@ -1399,7 +1401,7 @@ export class AppRadioConnectionService {
       const bytes = await session.readNodeGpsDiagnostic(probe, prefix, current);
       if (!current()) {this.previousNodeGps = null; return result;}
       const receivedAtMs = Date.now(), mono = performance.now();
-      const observed: NodeGpsDiagnosticReport = {...result, receivedAtMs,
+      const observed: NodeGpsDiagnosticReport = {...result, receivedAtMs, receivedMonotonicMs: mono,
         elapsedMs: Math.max(0, mono - started), outcome: 'observed', responseBytes: bytes.length};
       if (probe === 'settings') return {...observed, gpsEnabled: parseGpsSettings(bytes)};
       if (probe === 'gps-diag') return {...observed, diagnostic: parseGpsDiag(bytes)};
@@ -1411,7 +1413,9 @@ export class AppRadioConnectionService {
         ? old.observation.latitude !== observation.latitude || old.observation.longitude !== observation.longitude
         : null;
       this.previousNodeGps = {session, generation: epoch, observation};
-      return {...observed, coordinatesPresent: true, coordinatesChanged: changed};
+      // A coarse comparison is diagnostic only. No position leaves this service.
+      return {...observed, coordinatesPresent: true, coordinatesChanged: changed,
+        phoneComparison: compareCachedNodeWithPhone(observation, readPhone?.() ?? null, receivedAtMs, mono)};
     } catch {
       this.previousNodeGps = null;
       return {...result, elapsedMs: Math.max(0, performance.now() - started), outcome: 'rejected'};

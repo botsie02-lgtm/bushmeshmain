@@ -84,3 +84,31 @@ test('guard change while in flight suppresses result; no automatic retry', async
     expect(writes.filter(w => w[0] === 0x27)).toHaveLength(1);
   } finally {await session.stop();}
 });
+
+test('timed-out GPS request is quarantined, late duplicate frame is not logged or retried', async () => {
+  const {session, writes, emit, onFrame} = harness();
+  await session.start();
+  try {
+    const result = session.readNodeGpsDiagnostic('self-telemetry', prefix, () => true);
+    const rejected = expect(result).rejects.toThrow(/timed out/);
+    await untilWritten(writes, 0x27);
+    await rejected;
+    emit(gps); emit(gps);
+    await expect(session.readNodeGpsDiagnostic('self-telemetry', prefix, () => true)).rejects.toThrow();
+    expect(writes.filter(w => w[0] === 0x27)).toHaveLength(1);
+    expect(onFrame.mock.calls.some(([f]) => f.packetType === 0x8b)).toBe(false);
+  } finally {await session.stop();}
+}, 7000);
+test('busy ordinary command prevents diagnostic admission', async () => {
+  const {session, writes, emit} = harness();
+  await session.start();
+  try {
+    const pending = session.getDeviceTime();
+    const result = expect(pending).resolves.toBe(1);
+    await untilWritten(writes, 0x05);
+    await expect(session.readNodeGpsDiagnostic('self-telemetry', prefix, () => true)).rejects.toThrow(/deferred/);
+    expect(writes.some(w => w[0] === 0x27)).toBe(false);
+    emit([0x09, 1, 0, 0, 0]);
+    await result;
+  } finally {await session.stop();}
+});

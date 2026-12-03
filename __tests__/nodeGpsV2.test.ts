@@ -2,6 +2,8 @@ import {androidPositionObservation, selectPositionV2} from '../src/location/Posi
 import {cachedNodeObservation, matchesLocalGpsReply, nodeGpsCommand, parseGpsDiag,
   parseGpsSettings, parseSelfGpsTelemetry} from '../src/meshcore/meshcoreGpsDiagnostics';
 import {Buffer} from 'buffer';
+import {compareCachedNodeWithPhone, correlateNodeGpsReports,
+  type NodeGpsDiagnosticReport} from '../src/device/gps/nodeGpsDiagnostics';
 
 const prefix = '010203040506';
 const frame = [0x8b, 0, 1, 2, 3, 4, 5, 6, 1, 0x74, 1, 0, 1, 0x88,
@@ -68,4 +70,41 @@ test('no node or fabricated native provenance can enter selected live position',
   }
   expect(androidPositionObservation({latitude: -37, longitude: 145, timestampMs: 1000},
     7, 1000, 200).acquiredAtMs).toBeNull();
+});
+
+function report(probe: NodeGpsDiagnosticReport['probe'], start: number,
+  changes: Partial<NodeGpsDiagnosticReport> = {}): NodeGpsDiagnosticReport {
+  return {schema: 'bushmesh-node-gps-diagnostic-v1', probe, generation: 7, model: 'fixture',
+    firmwareRelease: 'fixture', firmwareBuild: 'fixture', companionProtocolVersion: 14,
+    requestedAtMs: start + 1000, receivedAtMs: start + 1010, requestMonotonicMs: start,
+    receivedMonotonicMs: start + 10, elapsedMs: 10, outcome: 'observed', responseBytes: 19,
+    gpsEnabled: null, coordinatesPresent: probe === 'self-telemetry' ? true : null,
+    coordinatesChanged: null, diagnostic: probe === 'gps-diag' ?
+      parseGpsDiag(text(0x1d, 'req:1 en:1 sat:7 fix:1 fa:40 ub:100 ok:10 bc:1 sc:0')) : null,
+    phoneComparison: null, coordinateValidity: 'unknown', coordinateAcquiredAtMs: null,
+    coordinateFixAgeUpperBoundMs: null, navigationEligible: false, ...changes};
+}
+test('bracketed receiver status is not contemporaneous coordinate proof', () => {
+  const before = report('gps-diag', 100);
+  const telemetry = report('self-telemetry', 200);
+  const after = report('gps-diag', 300);
+  expect(correlateNodeGpsReports([before, telemetry, after])[0]).toMatchObject({
+    status: 'bracketed-status-only', beforeReceiverFixAgeMs: 40, afterReceiverFixAgeMs: 40,
+    coordinateValidity: 'unknown', coordinateFixAgeUpperBoundMs: null, navigationEligible: false});
+  expect(correlateNodeGpsReports([before, telemetry, {...after, generation: 8}])[0].status).toBe('insufficient-evidence');
+  expect(correlateNodeGpsReports([before, telemetry, report('gps-diag', 20000)])[0].status).toBe('insufficient-evidence');
+  expect(correlateNodeGpsReports([before, telemetry, {...after,
+    diagnostic: {...after.diagnostic!, uartBytes: 0}}])[0].status).toBe('receiver-discontinuity');
+  expect(correlateNodeGpsReports([before, telemetry, {...after,
+    diagnostic: {...after.diagnostic!, fixValid: false, fixAgeMs: 8000}}])[0].status).toBe('receiver-invalid-or-stale');
+  expect(correlateNodeGpsReports([before, telemetry, {...after,
+    diagnostic: {...after.diagnostic!, fixAgeMs: null}}])[0].status).toBe('receiver-age-unknown');
+});
+test('coarse phone comparison reports disagreement without treating cached node as live', () => {
+  const near = cachedNodeObservation({latitude: -37, longitude: 145, altitudeMeters: 0}, 7, 1000, 200);
+  const far = {...near, latitude: -38};
+  expect(compareCachedNodeWithPhone(near, android, 1100, 300)).toMatchObject({separation: 'under-25m', comparisonIsLiveConflict: false});
+  expect(compareCachedNodeWithPhone(far, android, 1100, 300)).toMatchObject({separation: 'over-100m', comparisonIsLiveConflict: false});
+  expect(compareCachedNodeWithPhone(far, android, 7000, 6200).separation).toBe('unknown');
+  expect(compareCachedNodeWithPhone(far, null, 1100, 300).separation).toBe('unknown');
 });
