@@ -347,33 +347,75 @@ class VectorFeasibilityUiTest {
       val after=camera()
       assertTrue("Pan camera did not change",kotlin.math.abs(after[1]-before[1])>0.00001)
       tap("Reset camera");SystemClock.sleep(700)
+      // Read the real SDK camera as well as the renderer's JS camera event.
+      // Never set the native camera to manufacture a successful gesture.
+      fun nativeCamera():org.maplibre.android.camera.CameraPosition {
+        val latch=CountDownLatch(1)
+        var result:org.maplibre.android.camera.CameraPosition?=null
+        i.runOnMainSync{
+          val active=VectorNativeObserver.active()
+          assertEquals("Gesture requires one actual renderer",1,active.size)
+          active.single().first.getMapAsync{map->result=map.cameraPosition;latch.countDown()}
+        }
+        assertTrue("Native camera readback must complete",latch.await(5,TimeUnit.SECONDS))
+        return checkNotNull(result)
+      }
       fun twoFinger(scale:Double,rotation:Double){
         val r=bounds("vector-map-host");val cx=r.exactCenterX();val cy=r.exactCenterY()
         val start=SystemClock.uptimeMillis()
-        fun send(action:Int,count:Int,fraction:Double){
+        var previousTime=start
+        var previousSpan=90.0
+        fun send(action:Int,count:Int,fraction:Double,sync:Boolean){
           val pp=Array(count){j->MotionEvent.PointerProperties().apply{id=j;toolType=MotionEvent.TOOL_TYPE_FINGER}}
           val pc=Array(count){j->MotionEvent.PointerCoords().apply{
             val angle=rotation*fraction
             val radius=45.0*(1+(scale-1)*fraction)
             val sign=if(j==0)-1 else 1
             x=cx+(sign*radius*cos(angle)).toFloat();y=cy+(sign*radius*sin(angle)).toFloat()
-            pressure=1f;size=0.1f
+            pressure=1f;size=0.1f;touchMajor=8f;touchMinor=8f
+            assertTrue("Touch must be inside the actual map",r.contains(x.toInt(),y.toInt()))
           }}
-          val e=MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,count,pp,pc,0,0,1f,1f,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0)
-          i.sendPointerSync(e);e.recycle()
+          val now=SystemClock.uptimeMillis()
+          val e=MotionEvent.obtain(start,now,action,count,pp,pc,0,0,1f,1f,0,0,android.view.InputDevice.SOURCE_TOUCHSCREEN,0)
+          try{assertTrue("Real multitouch input injection must succeed",i.uiAutomation.injectInputEvent(e,sync))}
+          finally{e.recycle()}
+          if(count==2){
+            val span=90.0*(1+(scale-1)*fraction)
+            Log.i("BushMeshVectorTest","GESTURE_INPUT action="+action+" pointers="+count+" span="+span+
+              " intervalMs="+(now-previousTime)+" spanDelta="+kotlin.math.abs(span-previousSpan)+" angle="+rotation*fraction)
+            previousSpan=span
+          }
+          previousTime=now
         }
-        send(MotionEvent.ACTION_DOWN,1,0.0)
-        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),2,0.0)
-        for(j in 1..20){send(MotionEvent.ACTION_MOVE,2,j/20.0);SystemClock.sleep(25)}
-        send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),2,1.0)
-        send(MotionEvent.ACTION_UP,1,1.0)
+        send(MotionEvent.ACTION_DOWN,1,0.0,true)
+        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),2,0.0,true)
+        // Native 13.6.1 requires minimum scale speed 0.6 dp/ms. The old
+        // 20-step, 25 ms sequence moved 5.4 px/step (0.216 px/ms) and
+        // could never start scale on the mdpi emulator. Six real moves
+        // at 12 ms spacing exercise a normal pinch above that threshold.
+        // Asynchronous move injection avoids renderer dispatch delays
+        // artificially stretching input timing on software graphics.
+        for(j in 1..6){SystemClock.sleep(12);send(MotionEvent.ACTION_MOVE,2,j/6.0,false)}
+        send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),2,1.0,true)
+        send(MotionEvent.ACTION_UP,1,1.0,true)
       }
-      val zoom=camera()[2];twoFinger(2.2,0.0);SystemClock.sleep(900)
-      assertTrue("Pinch zoom did not change",camera()[2]>zoom+0.3)
+      val zoom=camera()[2];val nativeZoomBefore=nativeCamera().zoom
+      twoFinger(2.2,0.0);SystemClock.sleep(900)
+      val zoomAfter=camera()[2];val nativeZoomAfter=nativeCamera().zoom
+      Log.i("BushMeshVectorTest","GESTURE_ZOOM nativeBefore="+nativeZoomBefore+" nativeAfter="+nativeZoomAfter+" jsBefore="+zoom+" jsAfter="+zoomAfter)
+      assertTrue("Pinch zoom did not change native camera",nativeZoomAfter>nativeZoomBefore+0.3)
+      assertTrue("Pinch zoom did not change",zoomAfter>zoom+0.3)
+      assertTrue("Pinch camera event disagrees with native camera",kotlin.math.abs((zoomAfter-zoom)-(nativeZoomAfter-nativeZoomBefore))<0.05)
       tap("Reset camera");SystemClock.sleep(700)
-      val rotation=camera()[3];twoFinger(1.0,0.7);SystemClock.sleep(900)
-      val bearingDelta=kotlin.math.abs(camera()[3]-rotation)
+      val rotation=camera()[3];val nativeBearingBefore=nativeCamera().bearing
+      twoFinger(1.0,0.7);SystemClock.sleep(900)
+      val rotationAfter=camera()[3];val nativeBearingAfter=nativeCamera().bearing
+      val bearingDelta=kotlin.math.abs(rotationAfter-rotation)
+      val nativeBearingDelta=kotlin.math.abs(nativeBearingAfter-nativeBearingBefore)
+      Log.i("BushMeshVectorTest","GESTURE_ROTATE nativeBefore="+nativeBearingBefore+" nativeAfter="+nativeBearingAfter+" jsBefore="+rotation+" jsAfter="+rotationAfter)
+      assertTrue("Rotation did not change native bearing",minOf(nativeBearingDelta,360-nativeBearingDelta)>10.0)
       assertTrue("Rotation did not change bearing",minOf(bearingDelta,360-bearingDelta)>10.0)
+      assertTrue("Rotation camera event disagrees with native camera",kotlin.math.abs(minOf(bearingDelta,360-bearingDelta)-minOf(nativeBearingDelta,360-nativeBearingDelta))<0.1)
       tap("Reset camera");SystemClock.sleep(800)
       detail()
       tap("Day/night");first=ready(first);verifyVisibleSymbols("tippecanoe-night");screenshot("vector-night")
