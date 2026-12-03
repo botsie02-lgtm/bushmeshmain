@@ -130,6 +130,7 @@ export function RouteSessionProvider({
   const previewSourceRef=useRef<EligibleNavigationFix|null>(null);
   const deviationRef=useRef(emptyDeviation);
   const retryAtRef=useRef(0);
+  const tripAvoidancesRef=useRef<BushMeshRouteAvoidance[]>([]);
   const progressRef = useRef<BushMeshRouteProgress | null>(null);
   const engineRef = useRef<BushMeshOfflineRouteEngine | null>(null);
   const generationRef = useRef(0);
@@ -308,6 +309,7 @@ export function RouteSessionProvider({
           setErrorMessage('Canonical position expired, changed or moved during route calculation.');
           return null;
         }
+        tripAvoidancesRef.current=[...request.avoid];
         previewSourceRef.current=after;
         previewIdRef.current=plan.id;
         setActivePlan(plan);
@@ -434,7 +436,7 @@ export function RouteSessionProvider({
         setProgress(null);
         const request={start:{latitude:latestFix.latitude,longitude:latestFix.longitude},
           destination:{...itinerary.destination},via:remainingRef.current.map(p=>({...p})),
-          profile:activePlan.profile,avoid:[...avoidances]};
+          profile:activePlan.profile,avoid:[...tripAvoidancesRef.current]};
         void (async()=>{
           try{
             validateRouteRequest(request);
@@ -480,9 +482,9 @@ export function RouteSessionProvider({
     update();
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
-  }, [activePlan, navigating, navigationEligibility, getFix, routeIndex, itinerary, avoidances]);
+  }, [activePlan, navigating, navigationEligibility, getFix, routeIndex, itinerary]);
 
-  const speechCue=navigationSpeechCue(activePlan,progress,navigating&&status==='ready',generationRef.current);
+  const speechCue=useMemo(()=>navigationSpeechCue(activePlan,progress,navigating&&status==='ready',generationRef.current),[activePlan,progress,navigating,status]);
   const value = useMemo<RouteSessionContextValue>(
     () => ({
       status,

@@ -23,7 +23,7 @@ async function run(){
   try{await native.route(JSON.stringify({...request,researchComparison:true}));}catch(e){rejected=e.code==='INVALID_REQUEST';}
   assert(rejected,'research option rejected');
   const timings=[];
-  for(let i=0;i<30;i++){const t=performance.now();const p=await engine.route(request);assert(p.geometry.length>5,'empty route');timings.push(performance.now()-t);}
+  for(let i=0;i<30;i++){const t=global.performance.now();const p=await engine.route(request);assert(p.geometry.length>5,'empty route');timings.push(global.performance.now()-t);}
   return {distanceMeters:plan.distanceMeters,legs:plan.legs.length,geometry:plan.geometry.length,graph:plan.graphSha256,timings};
 }
 function Proof(){

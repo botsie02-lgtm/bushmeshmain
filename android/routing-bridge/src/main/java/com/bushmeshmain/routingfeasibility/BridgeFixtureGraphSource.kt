@@ -15,7 +15,10 @@ internal class BridgeFixtureGraphSource(private val context:Context):RoutingGrap
         val root=File(context.filesDir,"bridge-lease-"+UUID.randomUUID())
         try {
             check(root.mkdir())
-            val manifest=context.assets.open("routing/manifest.json").bufferedReader().use { JSONObject(it.readText()) }
+            val bytes=context.assets.open("routing/manifest.json").use { it.readBytes() }
+            val sha=java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            require(sha=="f0072c6fc44b2d2c8c8f97aaa0f23f20b3f74ae8fd602ee3b5747f58d3f0bfbc") { "GRAPH_CORRUPT" }
+            val manifest=JSONObject(bytes.toString(Charsets.UTF_8))
             val graph=File(root,"graph.tar")
             val config=File(root,"config.json")
             for(file in listOf(graph,config)) {

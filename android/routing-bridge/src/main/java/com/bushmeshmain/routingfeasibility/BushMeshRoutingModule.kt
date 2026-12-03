@@ -23,7 +23,8 @@ internal class BushMeshRoutingModule(context:ReactApplicationContext, source:Rou
         val code=when {
             error is CancellationException -> "CANCELLED"
             message in setOf("BUSY","CLOSED","GRAPH_MISSING","GRAPH_CORRUPT","GRAPH_INCOMPATIBLE","OUTSIDE_COVERAGE","ENDPOINT_DISPLACEMENT","INVALID_LOCATIONS","UNSUPPORTED_PROFILE","UNSUPPORTED_AVOIDANCE","INVALID_REQUEST") -> message
-            error is com.valhalla.valhalla.ValhallaException.Internal -> "NO_ROUTE"
+            error is org.json.JSONException -> "INVALID_REQUEST"
+            error is com.valhalla.valhalla.ValhallaException.Internal && listOf(170,171,442).any { message.contains("code=$it,") } -> "NO_ROUTE"
             else -> "INTERNAL_ERROR"
         }
         promise.reject(code,message)
