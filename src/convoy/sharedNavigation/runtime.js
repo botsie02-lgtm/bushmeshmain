@@ -1,0 +1,238 @@
+'use strict';
+// Isolated BMNAV V1 prototype: no live radio or route activation.
+function createSharedNavigation() {
+  const PREFIX = 'BMN1:';
+  const TEXT_MAX = 110;
+  const BINARY_MAX = 163;
+  const MAX_AGE = 3600;
+  const FUTURE = 5;
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const kinds = ['propose', 'replace', 'cancel', 'state-request', 'state-snapshot', 'waypoint-propose'];
+  const dataKinds = new Set(['propose', 'replace', 'state-snapshot', 'waypoint-propose']);
+  const int = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+  const hex = (a) => Array.from(a, x => x.toString(16).padStart(2, '0')).join('');
+  function unhex(s, n) {
+    if (typeof s !== 'string' || s.length !== n * 2 || !/^[0-9a-f]+$/.test(s)) throw Error('Invalid identifier');
+    return Uint8Array.from(s.match(/../g), x => parseInt(x, 16));
+  }
+  function newPlanId(crypto) {
+    const bytes = crypto.randomBytes(12);
+    if (!(bytes instanceof Uint8Array) || bytes.length !== 12 || bytes.every(x => x === 0)) throw Error('Secure random unavailable');
+    return hex(bytes);
+  }
+  function base64(a) {
+    let out = '', bits = 0, v = 0;
+    for (const b of a) {
+      v = (v << 8) | b; bits += 8;
+      while (bits >= 6) { bits -= 6; out += alphabet[(v >>> bits) & 63]; }
+    }
+    if (bits) out += alphabet[(v << (6 - bits)) & 63];
+    return out;
+  }
+  function unbase64(s) {
+    if (!/^[A-Za-z0-9_-]+$/.test(s) || s.length % 4 === 1) throw Error('Invalid base64url');
+    const a = []; let bits = 0, v = 0;
+    for (const c of s) {
+      v = (v << 6) | alphabet.indexOf(c); bits += 6;
+      if (bits >= 8) { bits -= 8; a.push((v >>> bits) & 255); }
+    }
+    const bytes = Uint8Array.from(a);
+    if (base64(bytes) !== s) throw Error('Noncanonical base64url');
+    return bytes;
+  }
+  function point(p) {
+    if (!p || !Number.isFinite(p.latitude) || Math.abs(p.latitude) > 90 ||
+        !Number.isFinite(p.longitude) || Math.abs(p.longitude) > 180) throw Error('Invalid coordinate');
+    return [Math.round(p.latitude * 100000), Math.round(p.longitude * 100000)];
+  }
+  function encode(event) {
+    if (!event || event.version !== 1 || !kinds.includes(event.kind) ||
+        !int(event.revision, 1, 0xffffffff) || !int(event.issuedAtSeconds, 1, 0xffffffff) ||
+        !int(event.validitySeconds, 1, MAX_AGE)) throw Error('Invalid event');
+    const id = unhex(event.planId, 12);
+    if (id.every(x => x === 0)) throw Error('Zero plan identifier');
+    const data = dataKinds.has(event.kind);
+    if (event.kind === 'propose' && event.revision !== 1) throw Error('Initial revision must be 1');
+    if (event.kind === 'replace' && event.revision < 2) throw Error('Replacement revision must advance');
+    let coords = [], fp = new Uint8Array(8), profile = 0, avoid = 0;
+    if (data) {
+      if (!Array.isArray(event.stops) || event.stops.length > 3 ||
+          (event.kind === 'waypoint-propose' && event.stops.length !== 0) ||
+          !int(event.profile, 0, 3) || !int(event.avoidanceMask, 0, 31)) throw Error('Invalid plan');
+      coords = [point(event.destination), ...event.stops.map(point)];
+      if (event.datasetFingerprint !== null) {
+        fp = unhex(event.datasetFingerprint, 8);
+        if (fp.every(x => x === 0)) throw Error('Reserved fingerprint');
+      }
+      profile = event.profile; avoid = event.avoidanceMask;
+    } else if (['destination', 'stops', 'datasetFingerprint', 'profile', 'avoidanceMask'].some(k => k in event)) {
+      throw Error('Unexpected plan fields');
+    }
+    const bytes = new Uint8Array(36 + 8 * coords.length);
+    const d = new DataView(bytes.buffer);
+    bytes[0] = 1; bytes[1] = kinds.indexOf(event.kind); bytes.set(id, 2);
+    d.setUint32(14, event.revision); d.setUint32(18, event.issuedAtSeconds);
+    d.setUint16(22, event.validitySeconds); bytes.set(fp, 24);
+    bytes[32] = profile; d.setUint16(33, avoid); bytes[35] = coords.length;
+    coords.forEach(([lat, lon], i) => { d.setInt32(36 + 8*i, lat); d.setInt32(40 + 8*i, lon); });
+    return bytes;
+  }
+  function decode(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.length < 36 || bytes.length > 68) return null;
+    try {
+      const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const count = bytes[35], kind = kinds[bytes[1]];
+      if (bytes[0] !== 1 || !kind || count > 4 || bytes.length !== 36 + count*8 ||
+          dataKinds.has(kind) !== (count > 0)) return null;
+      const event = {version: 1, kind, planId: hex(bytes.slice(2, 14)), revision: d.getUint32(14),
+        issuedAtSeconds: d.getUint32(18), validitySeconds: d.getUint16(22)};
+      if (count) {
+        const coords = Array.from({length: count}, (_, i) => ({
+          latitude: d.getInt32(36+8*i)/100000, longitude: d.getInt32(40+8*i)/100000,
+        }));
+        const fingerprint = hex(bytes.slice(24, 32));
+        Object.assign(event, {destination: coords[0], stops: coords.slice(1),
+          datasetFingerprint: fingerprint === '0000000000000000' ? null : fingerprint,
+          profile: bytes[32], avoidanceMask: d.getUint16(33)});
+      }
+      if (hex(encode(event)) !== hex(bytes)) return null;
+      return event;
+    } catch { return null; }
+  }
+  function encodeText(event) {
+    const text = PREFIX + base64(encode(event));
+    if (text.length > TEXT_MAX) throw Error('Text ceiling exceeded');
+    return text;
+  }
+  function decodeText(text) {
+    if (typeof text !== 'string' || text.length > TEXT_MAX || !text.startsWith(PREFIX)) return null;
+    try { return decode(unbase64(text.slice(PREFIX.length))); } catch { return null; }
+  }
+  function fresh(event, nowMs) {
+    return int(nowMs, 1, Number.MAX_SAFE_INTEGER) &&
+      event.issuedAtSeconds*1000 <= nowMs + FUTURE*1000 &&
+      nowMs < (event.issuedAtSeconds + event.validitySeconds)*1000;
+  }
+  function scopeKey(scope, epoch = true) {
+    if (!scope || scope.config?.privateChannel !== true ||
+        !['radio','id','name'].every(k => typeof scope.config[k] === 'string' && scope.config[k].length > 0 && scope.config[k].length <= 256) ||
+        !int(scope.config.slot,0,255) || !['incarnation','revision','epoch'].every(k => int(scope[k],0,Number.MAX_SAFE_INTEGER))) throw Error('Invalid private scope');
+    return JSON.stringify([scope.config.radio, scope.config.id, scope.config.name, scope.config.slot,
+      scope.incarnation, scope.revision, ...(epoch ? [scope.epoch] : [])]);
+  }
+  function cloneEvent(event) { return decode(encode(event)); }
+  function compatibility(remote, local) {
+    if (!local) return 'missing-dataset';
+    if (!remote) return 'unknown';
+    return remote === local ? 'matching-hint' : 'different-dataset';
+  }
+  // No radio, route or storage side effects. Explicit acceptance returns a detached intent.
+  class ProposalState {
+    constructor() { this.records = new Map(); this.scope = null; this.stable = null; this.consent = 0; this.generation = 0; }
+    bind(scope, consentAtMs) {
+      const key = scopeKey(scope), stable = scopeKey(scope,false);
+      if (!int(consentAtMs,1,Number.MAX_SAFE_INTEGER)) throw Error('Invalid consent');
+      if (stable !== this.stable) this.records.clear();
+      else for (const r of this.records.values()) r.visible = false;
+      this.scope = key; this.stable = stable; this.consent = consentAtMs; this.generation++;
+    }
+    disconnect() { this.scope = null; this.generation++; for (const r of this.records.values()) r.visible = false; }
+    prune(now) {
+      for (const [id,r] of this.records) if (now >= r.retainUntil) this.records.delete(id);
+    }
+    ingest(input, nowMs) {
+      if (!this.scope || !input || input.provenance?.kind !== 'unverified-private-channel' ||
+          !int(input.provenance.receivedAtMs,this.consent,nowMs)) return 'wrong-scope';
+      try { if (scopeKey(input.scope) !== this.scope) return 'wrong-scope'; } catch { return 'wrong-scope'; }
+      let e, canonical;
+      try { e = cloneEvent(input.event); canonical = encodeText(e); } catch { return 'invalid'; }
+      if (!fresh(e, nowMs) || e.issuedAtSeconds*1000 < this.consent - (FUTURE+1)*1000) return 'expired';
+      if (e.kind === 'state-request') return 'request-only';
+      this.prune(nowMs);
+      const old = this.records.get(e.planId);
+      if (old) {
+        if (e.revision < old.event.revision) return 'obsolete';
+        if (old.event.kind === 'cancel' && e.kind !== 'cancel') return 'withdrawn';
+        if (e.revision === old.event.revision) {
+          // A recovery snapshot can be equivalent to a proposal/replace. Compare canonical plan content.
+          const equivalent = canonical === old.canonical ||
+            (dataKinds.has(e.kind) && dataKinds.has(old.event.kind) &&
+             e.kind !== 'waypoint-propose' && old.event.kind !== 'waypoint-propose' &&
+             (e.kind === 'state-snapshot' || old.event.kind === 'state-snapshot') &&
+             encodeText({...e, kind:'state-snapshot'}) === encodeText({...old.event, kind:'state-snapshot'}));
+          if (equivalent) {
+            if (!old.visible && e.kind === 'state-snapshot' && !old.conflict) {
+              old.visible = true; old.generation = this.generation; return 'recovered';
+            }
+            return 'duplicate';
+          }
+          old.conflict = true; return 'conflict';
+        }
+      } else if (this.records.size >= 32) return 'capacity';
+      // A plan ID is not sender identity. Never modify an accepted route.
+      this.records.set(e.planId, {event:e, canonical, conflict:false, visible:true, generation:this.generation,
+        retainUntil: Math.max(old?.retainUntil ?? 0, (e.issuedAtSeconds + MAX_AGE + FUTURE)*1000),
+        receivedAtMs:input.provenance.receivedAtMs});
+      return e.kind === 'cancel' ? 'withdrawn' : 'proposal';
+    }
+    proposals(nowMs) {
+      this.prune(nowMs);
+      if (!this.scope) return [];
+      return Array.from(this.records.values()).filter(r => r.visible && fresh(r.event,nowMs) && r.event.kind !== 'cancel')
+        .map(r => ({event:cloneEvent(r.event), conflict:r.conflict, scopeGeneration:r.generation,
+          provenance:{kind:'unverified-private-channel', receivedAtMs:r.receivedAtMs}}));
+    }
+    accept(planId, revision, scopeGeneration, nowMs) {
+      const r = this.records.get(planId);
+      if (!this.scope || !r || !r.visible || r.conflict || r.generation !== scopeGeneration ||
+          scopeGeneration !== this.generation || r.event.revision !== revision ||
+          r.event.kind === 'cancel' || !fresh(r.event,nowMs)) return null;
+      r.visible = false;
+      const e = cloneEvent(r.event);
+      return {kind:e.kind === 'waypoint-propose' ? 'save-waypoint' : 'plan-route', event:e,
+        provenance:'unverified-private-channel', scopeGeneration};
+    }
+  }
+  // Simulator only; caller supplies final readiness checks. No production transport object.
+  class AdmissionSimulator {
+    constructor() { this.pending = new Map(); this.scope = null; this.recoveryCount = 0; this.lastRecovery = -Infinity; this.trace = []; }
+    bind(scope) { this.scope = scopeKey(scope); this.pending.clear(); this.recoveryCount = 0; this.lastRecovery = -Infinity; }
+    disconnect() { this.scope = null; this.pending.clear(); }
+    enqueue(scope,event,nowMs) {
+      if (!this.scope || scopeKey(scope) !== this.scope) return 'wrong-scope';
+      const text = encodeText(event), e = decodeText(text);
+      if (!fresh(e,nowMs)) return 'expired';
+      const key = e.kind === 'state-request' ? 'request' : e.planId;
+      if (e.kind === 'state-request') {
+        if (this.recoveryCount >= 2 || nowMs - this.lastRecovery < 30000) return 'recovery-bounded';
+      }
+      const old = this.pending.get(key);
+      if (old && (old.event.revision >= e.revision || old.event.kind === 'cancel')) return 'obsolete';
+      if (!old && this.pending.size >= 8) return 'capacity';
+      this.pending.set(key,{event:e,text});
+      if (e.kind === 'state-request') { this.recoveryCount++; this.lastRecovery = nowMs; }
+      return 'queued';
+    }
+    tick(scope, nowMs, initial, final) {
+      if (!this.scope || scopeKey(scope) !== this.scope) return 'wrong-scope';
+      for (const [k,r] of this.pending) if (!fresh(r.event,nowMs)) this.pending.delete(k);
+      if (!this.pending.size) return 'idle';
+      const eligible = g => g && g.ordinaryIdle === true && g.inboxEmpty === true && g.credentialVerified === true &&
+        g.consentCurrent === true && g.commandQueueIdle === true && g.scopeCurrent === true;
+      if (!eligible(initial) || !eligible(final)) return 'deferred';
+      const [key,r] = this.pending.entries().next().value;
+      this.pending.delete(key);
+      this.trace.push({textBytes:r.text.length, commandBytes:r.text.length+7});
+      if (this.trace.length > 128) this.trace.shift();
+      return 'submitted-delivery-unknown';
+    }
+    snapshot() { return {pending:this.pending.size, recoveryCount:this.recoveryCount, trace:this.trace.map(t=>({...t}))}; }
+  }
+  function routeIntent(intent) {
+    if (intent?.kind !== 'plan-route') return null;
+    const e = intent.event;
+    return {destination:{...e.destination}, via:e.stops.map((p,i)=>({...p,id:`${e.planId}-${i+1}`,label:null}))};
+  }
+  return {PREFIX,TEXT_MAX,BINARY_MAX,newPlanId,encode,decode,encodeText,decodeText,scopeKey,compatibility,ProposalState,AdmissionSimulator,routeIntent};
+}
+module.exports = createSharedNavigation();
