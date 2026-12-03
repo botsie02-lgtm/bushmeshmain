@@ -31,8 +31,16 @@ class NodeGpsDiagnosticUiTest {
     for (i in 0 until node.childCount) find(node.getChild(i), predicate)?.let { return it }
     return null
   }
+  private fun visibleBounds(node: AccessibilityNodeInfo): Rect? {
+    val rect = Rect()
+    node.getBoundsInScreen(rect)
+    return rect.takeUnless { it.isEmpty }
+  }
   private fun label(root: AccessibilityNodeInfo?, text: String): AccessibilityNodeInfo? =
-    find(root) { it.text?.toString() == text || it.contentDescription?.toString() == text }
+    find(root) {
+      (it.text?.toString() == text || it.contentDescription?.toString() == text) &&
+        visibleBounds(it) != null
+    }
   private fun root(): AccessibilityNodeInfo? = automation.rootInActiveWindow?.takeIf {
     it.packageName?.toString() == pkg
   }
@@ -45,21 +53,38 @@ class NodeGpsDiagnosticUiTest {
     } finally { image.recycle() }
   }
   private fun await(text: String, scroll: Boolean = false): AccessibilityNodeInfo {
-    val deadline = SystemClock.uptimeMillis() + 25_000
+    val deadline = SystemClock.uptimeMillis() + 40_000
     var direction = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-    var reversed = false
+    var previousBounds: Rect? = null
+    var scrollAttempts = 0
     while (SystemClock.uptimeMillis() < deadline) {
       val r = root()
-      label(r, text)?.let { return it }
+      val node = label(r, text)
+      val bounds = node?.let { visibleBounds(it) }
+      // React Native may expose offscreen children as visible, with empty bounds.
+      // Require two consecutive observations of the actual onscreen rectangle.
+      if (node != null && bounds != null) {
+        if (bounds == previousBounds) return node
+        previousBounds = bounds
+        SystemClock.sleep(200)
+        continue
+      }
+      previousBounds = null
       if (scroll) {
-        val container = find(r) { it.isScrollable &&
-          (it.viewIdResourceName?.substringAfterLast('/') == "device-gps-settings-scroll" ||
-            it.className?.toString() == "android.widget.ScrollView") }
-        if (container != null && !container.performAction(direction) && !reversed) {
-          direction = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD; reversed = true
+        val container = find(r) { it.isScrollable && visibleBounds(it) != null &&
+          it.viewIdResourceName?.substringAfterLast('/') == "device-gps-settings-scroll" }
+          ?: find(r) { it.isScrollable && visibleBounds(it) != null &&
+            it.className?.toString() == "android.widget.ScrollView" }
+        if (container != null) {
+          val moved = container.performAction(direction)
+          scrollAttempts++
+          if (!moved || scrollAttempts % 12 == 0) {
+            direction = if (direction == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+              AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+          }
         }
       }
-      SystemClock.sleep(300)
+      SystemClock.sleep(350)
     }
     shot("node-gps-failure.png")
     error("Missing real visible control: $text")
@@ -70,9 +95,8 @@ class NodeGpsDiagnosticUiTest {
   }
   private fun tapNode(node: AccessibilityNodeInfo, text: String) {
     assertTrue("Control disabled: $text", node.isEnabled)
-    val rect = Rect()
-    node.getBoundsInScreen(rect)
-    assertFalse("Empty control bounds", rect.isEmpty)
+    val rect = visibleBounds(node) ?: error("Empty control bounds: $text")
+    android.util.Log.i("BushMeshNodeGpsTest", "TAP_VISIBLE_CONTROL $text")
     val now = SystemClock.uptimeMillis()
     for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
       val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, rect.exactCenterX(), rect.exactCenterY(), 0)
@@ -161,6 +185,9 @@ class NodeGpsDiagnosticUiTest {
       tap("Device")
       idleRadioAndGps()
       android.util.Log.i("BushMeshNodeGpsTest", "NODE_GPS_OFFLINE_UI_EXPORT_GATES_VERIFIED reports=3 hardware=none")
+    } catch (failure: Throwable) {
+      shot("node-gps-failure.png")
+      throw failure
     } finally {
       inst.runOnMainSync { activity.finish() }
     }
@@ -171,7 +198,7 @@ class NodeGpsDiagnosticUiTest {
     while (SystemClock.uptimeMillis() < deadline) {
       val node = find(root()) { it.isCheckable &&
         (it.contentDescription?.toString() == "Use phone GPS" || it.text?.toString() == "Use phone GPS") }
-      if (node != null && node.isEnabled && node.isChecked == checked) return node
+      if (node != null && visibleBounds(node) != null && node.isEnabled && node.isChecked == checked) return node
       SystemClock.sleep(200)
     }
     shot("node-gps-failure.png")
@@ -223,6 +250,9 @@ class NodeGpsDiagnosticUiTest {
       await("1 s", true)
       awaitNativeLocationRequest(false)
       android.util.Log.i("BushMeshNodeGpsTest", "NODE_GPS_PHONE_SETTINGS_AND_NATIVE_START_STOP_VERIFIED")
+    } catch (failure: Throwable) {
+      shot("node-gps-phone-failure.png")
+      throw failure
     } finally {
       // Fail closed if an assertion fails after explicit GPS start.
       BushMeshRadioService.dispatch(context, BushMeshRadioService.ACTION_RELEASE_LOCATION) {}
