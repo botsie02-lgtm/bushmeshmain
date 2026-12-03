@@ -54,3 +54,6 @@ export class AdmissionSimulator {
   snapshot(): {pending: number; recoveryCount: number; trace: {textBytes:number;commandBytes:number}[]};
 }
 export function routeIntent(intent: AcceptanceIntent): (Pick<BushMeshRouteRequest,'destination'> & {via: BushMeshRouteWaypoint[]}) | null;
+
+/** Explicit waypoint intent input for the canonical addWaypoint/store.change path; no storage write. */
+export function waypointIntent(intent: AcceptanceIntent): Coordinate | null;

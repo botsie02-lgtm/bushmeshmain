@@ -120,6 +120,9 @@ function createSharedNavigation() {
     return JSON.stringify([scope.config.radio, scope.config.id, scope.config.name, scope.config.slot,
       scope.incarnation, scope.revision, ...(epoch ? [scope.epoch] : [])]);
   }
+  function matchesScope(scope, key) {
+    try { return !!key && scopeKey(scope) === key; } catch { return false; }
+  }
   function cloneEvent(event) { return decode(encode(event)); }
   function compatibility(remote, local) {
     if (!local) return 'missing-dataset';
@@ -211,18 +214,20 @@ function createSharedNavigation() {
     }
     disconnect() { this.scope = null; }
     recordLocal(scope,event,nowMs) {
-      if (!this.scope || scopeKey(scope) !== this.scope) return false;
-      const e = cloneEvent(event);
-      if (!['propose','replace','cancel'].includes(e.kind) || !fresh(e,nowMs)) return false;
+      if (!matchesScope(scope, this.scope)) return false;
+      let e;
+      try { e = cloneEvent(event); } catch { return false; }
+      if (!e || !['propose','replace','cancel'].includes(e.kind) || !fresh(e,nowMs)) return false;
       if (this.local && this.local.planId === e.planId &&
           (this.local.revision >= e.revision || this.local.kind === 'cancel')) return false;
       this.local = e; return true;
     }
     prepareResponse(scope,request,nowMs,explicitConsent) {
-      if (!this.scope || scopeKey(scope) !== this.scope || explicitConsent !== true ||
+      if (!matchesScope(scope, this.scope) || explicitConsent !== true ||
           !this.local || !fresh(this.local,nowMs) || this.count >= 2 || nowMs-this.last < 30000) return null;
-      const req = cloneEvent(request);
-      if (req.kind !== 'state-request' || !fresh(req,nowMs) || req.planId !== this.local.planId ||
+      let req;
+      try { req = cloneEvent(request); } catch { return null; }
+      if (!req || req.kind !== 'state-request' || !fresh(req,nowMs) || req.planId !== this.local.planId ||
           req.revision > this.local.revision) return null;
       const key = encodeText(req);
       if (this.requests.has(key)) return null;
@@ -241,9 +246,11 @@ function createSharedNavigation() {
     bind(scope) { this.scope = scopeKey(scope); this.pending.clear(); this.recoveryCount = 0; this.lastRecovery = -Infinity; }
     disconnect() { this.scope = null; this.pending.clear(); }
     enqueue(scope,event,nowMs) {
-      if (!this.scope || scopeKey(scope) !== this.scope) return 'wrong-scope';
-      const text = encodeText(event), e = decodeText(text);
-      if (!fresh(e,nowMs)) return 'expired';
+      if (!matchesScope(scope, this.scope)) return 'wrong-scope';
+      let text,e;
+      try { text = encodeText(event); e = decodeText(text); } catch { return 'invalid'; }
+      if (!e || !fresh(e,nowMs)) return 'expired';
+      for (const [k,r] of this.pending) if (!fresh(r.event,nowMs)) this.pending.delete(k);
       const key = e.kind === 'state-request' ? 'request' : e.planId;
       if (e.kind === 'state-request') {
         if (this.recoveryCount >= 2 || nowMs - this.lastRecovery < 30000) return 'recovery-bounded';
@@ -256,7 +263,7 @@ function createSharedNavigation() {
       return 'queued';
     }
     tick(scope, nowMs, initial, final) {
-      if (!this.scope || scopeKey(scope) !== this.scope) return 'wrong-scope';
+      if (!matchesScope(scope, this.scope)) return 'wrong-scope';
       for (const [k,r] of this.pending) if (!fresh(r.event,nowMs)) this.pending.delete(k);
       if (!this.pending.size) return 'idle';
       const eligible = g => g && g.ordinaryIdle === true && g.inboxEmpty === true && g.credentialVerified === true &&
@@ -270,11 +277,19 @@ function createSharedNavigation() {
     }
     snapshot() { return {pending:this.pending.size, recoveryCount:this.recoveryCount, trace:this.trace.map(t=>({...t}))}; }
   }
+  function waypointIntent(intent) {
+    if (intent?.kind !== 'save-waypoint' || intent.event?.kind !== 'waypoint-propose') return null;
+    const p = intent.event.destination;
+    // Same bounds as the canonical Web Mercator waypoint store.
+    if (!p || !Number.isFinite(p.latitude) || Math.abs(p.latitude) > 85.05112878 ||
+        !Number.isFinite(p.longitude) || Math.abs(p.longitude) > 180) return null;
+    return {...p};
+  }
   function routeIntent(intent) {
     if (intent?.kind !== 'plan-route') return null;
     const e = intent.event;
     return {destination:{...e.destination}, via:e.stops.map((p,i)=>({...p,id:`${e.planId}-${i+1}`,label:null}))};
   }
-  return {PREFIX,TEXT_MAX,BINARY_MAX,newPlanId,encode,decode,encodeText,decodeText,scopeKey,compatibility,ProposalState,AdmissionSimulator,LocalRecovery,routeIntent};
+  return {PREFIX,TEXT_MAX,BINARY_MAX,newPlanId,encode,decode,encodeText,decodeText,scopeKey,compatibility,ProposalState,AdmissionSimulator,LocalRecovery,routeIntent,waypointIntent};
 }
 module.exports = createSharedNavigation();

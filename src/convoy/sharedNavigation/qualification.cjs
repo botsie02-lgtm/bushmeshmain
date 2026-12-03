@@ -1,6 +1,6 @@
 'use strict';
 function runTests(api, test) {
-  const {encode,decode,encodeText,decodeText,ProposalState,AdmissionSimulator,LocalRecovery,newPlanId,routeIntent,compatibility} = api;
+  const {encode,decode,encodeText,decodeText,ProposalState,AdmissionSimulator,LocalRecovery,newPlanId,routeIntent,waypointIntent,compatibility} = api;
   const equal = (a,b) => { if(JSON.stringify(a)!==JSON.stringify(b)) throw Error(`Expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
   const throws = f => {let ok=false;try{f();}catch{ok=true;}if(!ok)throw Error('Expected rejection');};
   const now = 1800000000000;
@@ -13,7 +13,9 @@ function runTests(api, test) {
   const sim = ()=>{const s=new AdmissionSimulator();s.bind(scope);return s;};
   test('actual encoded lengths, golden vector, all event types',()=>{
     for(let n=0;n<=3;n++){const e={...event,stops:Array.from({length:n},()=>({latitude:1,longitude:2}))};equal(encode(e).length,44+8*n);equal(encodeText(e).length,[64,75,85,96][n]);equal(decodeText(encodeText(e)),e);}
-    equal(Array.from(encode(event).slice(0,14)),[1,0,1,2,3,4,5,6,7,8,9,10,11,12]);
+    equal(Array.from(encode(event),x=>x.toString(16).padStart(2,'0')).join(''),
+      '01000102030405060708090a0b0c000000016b49d2000258010203040506070800001001ffc73cc000e074f0');
+    equal(encodeText(event),'BMN1:AQABAgMEBQYHCAkKCwwAAAABa0nSAAJYAQIDBAUGBwgAABAB_8c8wADgdPA');
     for(const e of [control('cancel',2),control('state-request',1),{...event,kind:'replace',revision:2},{...event,kind:'state-snapshot'},{...event,kind:'waypoint-propose'}]) equal(decode(encode(e)),e);
   });
   test('reject malformed, oversized, unknown, invalid control and coordinates',()=>{
@@ -65,6 +67,18 @@ function runTests(api, test) {
     equal(ordinary,100);equal(s.snapshot().pending,8);equal(s.snapshot().trace.length,0);
     for(let i=0;i<8;i++)equal(s.tick(scope,now+100+i,ready,ready),'submitted-delivery-unknown');
     equal(s.snapshot().trace.length,8);equal(s.snapshot().pending,0);
+  });
+
+  test('invalid simulator input fails closed and waypoint intent matches existing storage bounds',()=>{
+    const s=sim();equal(s.enqueue(null,event,now),'wrong-scope');equal(s.enqueue(scope,{},now),'invalid');
+    equal(s.tick({...scope,config:{...scope.config,privateChannel:false}},now,ready,ready),'wrong-scope');
+    const pub=new LocalRecovery();pub.bind(scope);equal(pub.recordLocal(scope,{},now),false);
+    equal(pub.recordLocal(scope,event,now),true);equal(pub.prepareResponse(scope,{},now,true),null);
+    const t=state();t.ingest(incoming({...event,kind:'waypoint-propose'}),now);
+    const p=t.proposals(now)[0], intent=t.accept(event.planId,1,p.scopeGeneration,now);
+    equal(waypointIntent(intent),event.destination);equal(routeIntent(intent),null);
+    const u=state();u.ingest(incoming({...event,kind:'waypoint-propose',destination:{latitude:89,longitude:0}}),now);
+    equal(waypointIntent(u.accept(event.planId,1,u.proposals(now)[0].scopeGeneration,now)),null);
   });
 }
 module.exports = runTests;
