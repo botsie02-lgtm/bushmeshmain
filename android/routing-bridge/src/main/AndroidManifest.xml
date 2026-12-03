@@ -2,7 +2,7 @@
     <!-- React Android contributes INTERNET via its library manifest. The proof
          intentionally exercises offline execution even with autolinked libraries. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
-    <application android:name="com.bushmeshmain.routingfeasibility.BridgeApplication" android:label="BushMesh Routing Bridge Proof" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <application android:name="com.bushmeshmain.routingfeasibility.BridgeApplication" android:label="BushMesh Routing Bridge Proof" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@style/RoutingBridgeTheme">
         <activity android:name="com.bushmeshmain.routingfeasibility.BridgeActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
