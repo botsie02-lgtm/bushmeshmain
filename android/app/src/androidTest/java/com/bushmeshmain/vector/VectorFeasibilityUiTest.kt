@@ -374,6 +374,7 @@ class VectorFeasibilityUiTest {
         noRemote()
         val instance=verifyLocalResources().second.instance
         assertTrue("Lifecycle requires new native MapView instance",instance>lastInstance)
+        assertEquals("Only current renderer lease may remain",1,VectorRenderLeaseRegistry.activeCount())
         lastInstance=instance
         val row=cycle.toString()+","+instance+","+Debug.getPss()+","+Debug.getNativeHeapAllocatedSize()+","+first
         measures.appendText(row+"\n")
@@ -393,6 +394,9 @@ class VectorFeasibilityUiTest {
         }
         assertTrue("Fallback requires genuinely loaded raster tile",actual)
         i.runOnMainSync{assertEquals("Raster fallback must release native map",0,VectorNativeObserver.liveCount())}
+        val until=SystemClock.uptimeMillis()+15000
+        while(VectorRenderLeaseRegistry.activeCount()!=0 && SystemClock.uptimeMillis()<until)SystemClock.sleep(100)
+        assertEquals("Raster fallback must close all resource leases after native destruction",0,VectorRenderLeaseRegistry.activeCount())
       }
       val beforePackageSwitch=camera()
       tap("Planetiler");first=ready(first)

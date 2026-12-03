@@ -15,6 +15,8 @@ const native = NativeModules.BushMeshVectorFixture as {
   acquire(id:string): Promise<VerifiedRenderPackage>;
   remoteAttempts(): Promise<number>;
   corruptFixture(): Promise<boolean>;
+  awaitDestroyed(handleId:string): Promise<boolean>;
+  discardUnpublished(handleId:string): Promise<boolean>;
 };
 const home = {latitude:-37.053,longitude:146.088};
 const initialCamera: RendererCamera = {center:home,zoom:13,bearingDegrees:0,pitchDegrees:0,
@@ -44,6 +46,8 @@ function Button({title,onPress}:{title:string;onPress:()=>void}){
 }
 function Harness() {
   const selectedPack = useRef(fixtureId);
+  const publishedPack = useRef<VerifiedRenderPackage|null>(null);
+  const transitioning = useRef(false);
   const [pack,setPack] = useState<VerifiedRenderPackage|null>(null);
   const [raster,setRaster] = useState<BushMeshMapPackCatalogEntry[]>([]);
   const [kind,setKind] = useState<'loading'|'vector'|'raster'>('loading');
@@ -68,21 +72,27 @@ function Harness() {
   const fallback = useCallback((why:string)=>{
     setReason(why);setKind('raster');setPhase('fallback');
   },[]);
-  const open = useCallback(async (id:string, corrupt=false)=>{
+  const open = useCallback(async (id:string, corrupt=false, nextNight?:boolean)=>{
+    if(transitioning.current)return;
+    transitioning.current=true;
     const request=++token.current;
+    const previous=publishedPack.current;
     setKind('loading');setPhase('initialising');setEvidence(null);
-    // Unmount the old native map before replacing the fixture.
-    await new Promise<void>(resolve=>setTimeout(resolve,250));
     try {
+      // Native post-destruction acknowledgement, not a JS delay. On timeout fail
+      // closed: preserve the old handle and never mutate a live package.
+      if(previous){await native.awaitDestroyed(previous.handleId);publishedPack.current=null;}
       if (corrupt) await native.corruptFixture();
       const p=await native.acquire(id);
-      if (request!==token.current) return;
+      if(request!==token.current){await native.discardUnpublished(p.handleId);return;}
+      publishedPack.current=p;
       selectedPack.current=p.packId;
+      if(nextNight!==undefined)setNight(nextNight);
       setPack(p);setCamera(currentCamera.current);
       setGeneration(x=>x+1);setKind('vector');
     } catch {
       if (request===token.current) fallback(corrupt?'corrupt package rejected':'missing or invalid package');
-    }
+    } finally{transitioning.current=false;}
   },[fallback]);
   useEffect(()=>{
     void nativeMapPacks.provisionBundledMaps().then(result=>{
@@ -184,7 +194,7 @@ function Harness() {
       <Button title="Frame convoy" onPress={()=>command('frame-convoy')}/></View>
     <View style={styles.row}><Button title="Check vehicle" onPress={()=>void verifyVehicle()}/><Button title="Check frame" onPress={()=>void verifyFrame()}/><Button title="Reset camera" onPress={reset}/></View>
     <View style={styles.row}><Button title="Tippecanoe" onPress={()=>void open(fixtureId)}/><Button title="Symbol detail" onPress={()=>setTestCamera(symbolDetailCamera)}/><Button title="Planetiler" onPress={()=>void open(planetilerId)}/></View>
-    <View style={styles.row}><Button title="Day/night" onPress={()=>{setPhase('initialising');setEvidence(null);setCamera(currentCamera.current);setGeneration(g=>g+1);setNight(n=>!n);}}/>
+    <View style={styles.row}><Button title="Day/night" onPress={()=>void open(selectedPack.current,false,!night)}/>
       <Button title="Missing package" onPress={()=>void open('missing')}/>
       <Button title="Corrupt package" onPress={()=>void open(selectedPack.current,true)}/></View>
   </SafeAreaView>;

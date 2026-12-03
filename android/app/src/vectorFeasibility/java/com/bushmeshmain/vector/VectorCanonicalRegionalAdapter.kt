@@ -1,0 +1,46 @@
+package com.bushmeshmain.vector
+
+import android.content.Context
+import com.bushmeshmain.regional.RegionalPackageStore
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.WritableMap
+import java.io.File
+import java.security.MessageDigest
+
+/** Compiled only by -PvectorFeasibility with Worker 2.1's exact pinned source.
+ * The APK-bundled reviewed manifest is the only approved experimental package. */
+object VectorCanonicalRegionalAdapter {
+  private const val ID="bushmesh-vic-high-country-vector-v2"
+  private const val SHA="c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1"
+  private const val ROOT="vector-worker2"
+  @JvmStatic fun acquire(context:Context):WritableMap {
+    require(context.packageName.endsWith(".vectorfeasibility"))
+    val raw=context.assets.open("$ROOT/manifest.json").use{it.readBytes()}
+    require(raw.size in 1..512*1024)
+    val digest=MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){"%02x".format(it.toInt() and 255)}
+    require(digest==SHA)
+    // Only provision the reviewed bundled package on initial install. Corrupt or
+    // missing active resources in an existing package are not silently replaced.
+    val folder=File(context.filesDir,"bushmesh-regional-v2/$ID")
+    if(!folder.exists()) RegionalPackageStore.install(context.filesDir,raw,SHA,true){path->
+      context.assets.open("$ROOT/$path")
+    }
+    val lease=checkNotNull(RegionalPackageStore.acquire(context.filesDir,ID)){"Canonical regional acquisition failed"}
+    try {
+      val r=lease.renderResources()
+      require(r.manifestSha256==SHA && r.packId==ID && r.layerProfile=="openmaptiles" && r.feasibilityOnly)
+      val result=Arguments.createMap().apply{
+        putString("packId",r.packId);putString("version",r.version);putString("handleId",r.handleId)
+        putString("manifestSha256",r.manifestSha256);putString("layerProfile",r.layerProfile)
+        putString("dayStyle",r.dayStyle);putString("nightStyle",r.nightStyle)
+        putInt("minZoom",r.minZoom);putInt("maxZoom",r.maxZoom)
+        putString("attribution",r.attribution);putBoolean("feasibilityOnly",r.feasibilityOnly)
+        putMap("bounds",Arguments.createMap().apply{
+          putDouble("west",r.bounds.west);putDouble("south",r.bounds.south)
+          putDouble("east",r.bounds.east);putDouble("north",r.bounds.north)
+        })
+      }
+      return VectorRenderLeaseRegistry.register(result,lease)
+    }catch(t:Throwable){lease.close();throw t}
+  }
+}

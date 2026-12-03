@@ -100,6 +100,27 @@ jobs:
         run: |
           set -euo pipefail
           python tools/maps/vector_feasibility/install_native_observer.py | tee evidence/native-observer-patch.txt
+      - name: Checkout exact Worker 2.1 canonical lease implementation
+        uses: actions/checkout@v4
+        with:
+          ref: f7480ca503a770e88b4b4a898fd3dfbe7d87862e
+          path: worker2-contract-source
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            android/app/src/main/java/com/bushmeshmain/regional/RegionalPackageStore.kt
+            android/app/src/main/java/com/bushmeshmain/regional/RegionalVectorInspection.kt
+      - name: Stage exact canonical sources for feasibility-only compilation
+        run: |
+          set -euo pipefail
+          test "$(git -C worker2-contract-source rev-parse HEAD)" = f7480ca503a770e88b4b4a898fd3dfbe7d87862e
+          from=worker2-contract-source/android/app/src/main/java/com/bushmeshmain/regional
+          to=android/app/build/generated/vector-worker2/java/com/bushmeshmain/regional
+          mkdir -p "$to"
+          test "$(git hash-object "$from/RegionalPackageStore.kt")" = 97685b6be9632ecf762d159221c2b5fbc46ef12b
+          test "$(git hash-object "$from/RegionalVectorInspection.kt")" = bc16a5b5922997bc1ffab7d49e1ae4e83eef422e
+          cp "$from/"*.kt "$to/"
+          sha256sum "$to/"*.kt | tee evidence/worker2-canonical-sources.sha256
       - name: Actual Android debug and release compile
         working-directory: android
         run: |

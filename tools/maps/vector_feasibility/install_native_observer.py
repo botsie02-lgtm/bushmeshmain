@@ -33,5 +33,10 @@ for old,new in [
     assert s.count(old)==1,old
     s=s.replace(old,new)
 assert hashlib.sha256(s.encode()).hexdigest()=="245439ba8e96d9dd786d6e8158b14a2477114612fa5cf39aae7dfa652bbc53d5"
+# Move the disposal hook after actual SDK destruction, preserving exact other hooks.
+old="    override fun onDestroy() {\n"+destroy+"        super.onDestroy()"
+new="    override fun onDestroy() {\n        super.onDestroy()\n"+destroy.rstrip("\n")
+assert s.count(old)==1
+s=s.replace(old,new)
 f.write_text(s)
 print("MAPLIBRE_OBSERVER_PATCH version=11.5.1 before="+before+" after="+hashlib.sha256(s.encode()).hexdigest())

@@ -71,6 +71,7 @@ object VectorNativeObserver {
     val e=checkNotNull(live[view]){"Native observer must precede style"}
     if(e.styleJson==value)return
     e.styleJson=value;e.styleEpoch++;e.glyphs=0;e.sprites=0;e.errors=0;e.fullFrames=0;e.glyphRanges.clear();e.spriteUrl=""
+    VectorRenderLeaseRegistry.bind(view,value)
     val j=JSONObject(value)
     require(j.getString("glyphs").startsWith("file://"))
     require(j.getString("sprite").startsWith("file://"))
@@ -79,7 +80,8 @@ object VectorNativeObserver {
   @JvmStatic fun detach(view:MapView) {
     main()
     live.remove(view)?.let{Log.i("BushMeshVectorNative","DISPOSE "+it)}
-    // SDK MapView.onDestroy clears all registered callbacks immediately after this hook.
+    // Called only AFTER SDK MapView.onDestroy returns (native reader and render thread stopped).
+    VectorRenderLeaseRegistry.destroyed(view)
   }
   fun active():List<Pair<MapView,Evidence>> {
     main()

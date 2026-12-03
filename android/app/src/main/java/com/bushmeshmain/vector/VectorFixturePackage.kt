@@ -55,8 +55,7 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
   private val executor = Executors.newSingleThreadExecutor()
   private val fixtureId = "high-country-fixture-v1"
   private val planetilerId = "bushmesh-vic-high-country-vector-v2"
-  private val planetilerManifestSha = "c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1"
-  private var activeArchive = "region.pmtiles"
+
   private var activeDirectory: File? = null
   override fun getName() = "BushMeshVectorFixture"
 
@@ -94,26 +93,29 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
     executor.execute {
       try {
         require(packId == fixtureId || packId == planetilerId) { "Fixture not installed" }
-        val planetiler = packId == planetilerId
-        val assetRoot = if (planetiler) "vector-worker2" else "vector-feasibility"
-        val archive = if (planetiler) "high-country.pmtiles" else "region.pmtiles"
-        val sprite = if (planetiler) "bushmesh" else "sprite"
-        val sourceId = if (planetiler) "region" else "basemap"
-        val placeholder = if (planetiler) "__BUSHMESH_VERIFIED_ROOT__" else "__BUSHMESH_ROOT__"
+        if(packId==planetilerId){
+          // The actual canonical provider is compiled only in the isolated build.
+          val provider=Class.forName("com.bushmeshmain.vector.VectorCanonicalRegionalAdapter")
+          val result=provider.getMethod("acquire",android.content.Context::class.java)
+            .invoke(null,context.applicationContext) as com.facebook.react.bridge.WritableMap
+          activeDirectory=null
+          promise.resolve(result)
+          return@execute
+        }
+        val assetRoot="vector-feasibility"
+        val archive="region.pmtiles"
+        val sprite="sprite"
+        val sourceId="basemap"
+        val placeholder="__BUSHMESH_ROOT__"
         val raw = context.assets.open("$assetRoot/manifest.json").use { it.readBytes() }
         require(raw.size <= 512 * 1024)
         val manifest = JSONObject(raw.toString(Charsets.UTF_8))
         val digest = sha(raw)
-        if (planetiler) {
-          require(digest == planetilerManifestSha && manifest.getInt("schemaVersion") == 2 &&
-            manifest.getString("packageId") == planetilerId) { "Unapproved Worker 2 feasibility manifest" }
-        } else {
-          require(manifest.getString("packId") == fixtureId && manifest.getString("format") == "pmtiles-v3-mvt")
-        }
-        val coverage = if (planetiler) manifest.getJSONArray("coverage").getJSONObject(0) else manifest
+        require(manifest.getString("packId") == fixtureId && manifest.getString("format") == "pmtiles-v3-mvt")
+        val coverage=manifest
         val root = File(context.filesDir.canonicalFile, "vector-feasibility/$digest")
         require(root.canonicalPath == root.absolutePath)
-        val inventory = manifest.getJSONArray(if (planetiler) "components" else "resources")
+        val inventory = manifest.getJSONArray("resources")
         require(inventory.length() in 1..400)
         val seen = HashSet<String>()
         var total = 0L
@@ -127,10 +129,9 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
         try {
           for (i in 0 until inventory.length()) {
             val row = inventory.getJSONObject(i)
-            val path = row.getString(if (planetiler) "relativePath" else "path")
+            val path = row.getString("path")
             require(seen.add(path))
-            val bytes = row.getLong(if (planetiler) "expectedBytes" else "bytes")
-            if (planetiler && path == archive) require(row.getString("format") == "pmtiles-mvt" && row.getString("formatVersion") == "3")
+            val bytes = row.getLong("bytes")
             val expected = row.getString("sha256")
             require(bytes in 1..(128L * 1024 * 1024) && expected.matches(Regex("[a-f0-9]{64}")))
             total += bytes
@@ -181,18 +182,17 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
           return template.replace("/$placeholder", root.absolutePath)
         }
         activeDirectory = root
-        activeArchive = archive
         val result = Arguments.createMap().apply {
           putString("packId", packId)
-          putString("layerProfile", if (planetiler) "openmaptiles" else "tippecanoe")
+          putString("layerProfile", "tippecanoe")
           putString("version", digest)
-          putString("handleId", digest)
+          putString("handleId", java.util.UUID.randomUUID().toString())
           putString("manifestSha256", digest)
           putString("dayStyle", style("day.json"))
           putString("nightStyle", style("night.json"))
-          putInt("minZoom", coverage.getInt("minZoom") + if (planetiler) 1 else 0)
-          putInt("maxZoom", coverage.getInt("maxZoom") + if (planetiler) 1 else 0)
-          putString("attribution", if (planetiler) "© OpenStreetMap contributors · © OpenMapTiles · ODbL" else "© OpenStreetMap contributors · ODbL")
+          putInt("minZoom", coverage.getInt("minZoom"))
+          putInt("maxZoom", coverage.getInt("maxZoom"))
+          putString("attribution", "© OpenStreetMap contributors · ODbL")
           putBoolean("feasibilityOnly", true)
           putMap("bounds", Arguments.createMap().apply {
             val b = coverage.getJSONObject("bounds")
@@ -200,7 +200,7 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
           })
         }
         Log.i("BushMeshVector", "FIXTURE_VERIFIED pack=$packId sha256=$digest bytes=$total")
-        promise.resolve(result)
+        promise.resolve(VectorRenderLeaseRegistry.register(result,java.io.Closeable{}))
       } catch (e: Exception) {
         Log.e("BushMeshVector", "FIXTURE_REJECTED " + e.message)
         promise.reject("VECTOR_FIXTURE_REJECTED", e)
@@ -208,6 +208,16 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
     }
   }
 
+  @ReactMethod
+  fun awaitDestroyed(id:String,promise:Promise){executor.execute{
+    try{VectorRenderLeaseRegistry.awaitDestroyed(id);promise.resolve(true)}
+    catch(e:Exception){promise.reject("VECTOR_LEASE_STILL_LIVE",e)}
+  }}
+  @ReactMethod
+  fun discardUnpublished(id:String,promise:Promise){executor.execute{
+    try{VectorRenderLeaseRegistry.discardUnpublished(id);VectorRenderLeaseRegistry.awaitDestroyed(id);promise.resolve(true)}
+    catch(e:Exception){promise.reject("VECTOR_LEASE_DISCARD_FAILED",e)}
+  }}
   @ReactMethod
   fun remoteAttempts(promise: Promise) { promise.resolve(VectorSdkBootstrap.requests.get()) }
 
@@ -217,7 +227,8 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
   fun corruptFixture(promise: Promise) {
     executor.execute {
       try {
-        val file = resolve(requireNotNull(activeDirectory), activeArchive)
+        check(VectorRenderLeaseRegistry.activeCount()==0) { "Cannot corrupt live render resources" }
+        val file = resolve(requireNotNull(activeDirectory), "region.pmtiles")
         java.io.RandomAccessFile(file,"rw").use { it.seek(0); it.write(0) }
         promise.resolve(true)
       } catch (e: Exception) { promise.reject("CORRUPT_TEST_FAILED",e) }

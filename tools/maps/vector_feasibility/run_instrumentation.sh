@@ -63,5 +63,8 @@ for case in tippecanoe planetiler-online; do
   done
 done
 grep -F 'pack=openmaptiles' "$out/logcat-offline.txt"
+grep -E 'BushMeshVectorLease.*ACQUIRE handle=.*pack=bushmesh-vic-high-country-vector-v2' "$out/logcat-offline.txt"
+# Every release must follow actual native destruction unless explicitly unpublished.
+python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-offline.txt"
 ! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
 trap - EXIT

@@ -58,6 +58,9 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.bushmeshmain"
+    if (project.hasProperty("vectorFeasibility")) {
+        sourceSets.main.java.srcDirs += [file("src/vectorFeasibility/java"), file("$buildDir/generated/vector-worker2/java")]
+    }
     if (project.hasProperty("radioRedesignFieldTest") || project.hasProperty("vectorFeasibility")) {
         testBuildType "release"
     }
