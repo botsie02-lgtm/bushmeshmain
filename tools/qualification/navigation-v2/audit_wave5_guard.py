@@ -34,6 +34,8 @@ mutations=[(hook,"const [consent, setConsent] = useState(false)","const [consent
            (hook,"verifyFieldLocationCredential(config)","skipCredential(config)"),
            (hook,"isFieldLocationScopeCurrent(scope)","skipScope(scope)"),
            (hook,"gps.latestFix.accuracyMeters <= 100","gps.latestFix.accuracyMeters <= 1000"),
+           (hook,"Date.now() - gps.latestFix.timestampMs <= 30_000","Date.now() - gps.latestFix.timestampMs <= 30_0000"),
+           (hook,"gps.latestFix.timestampMs <= Date.now() + 5_000","gps.latestFix.timestampMs <= Date.now() + 5_0000"),
            (hook,"void location?.startNativeGps()","void location?.startOtherGps()"),
            (panel,"onPositions([])","onPositions(tracking.positions)"),
            ("src/state/LocationSessionContext.tsx","LEGACY_AUTOMATIC_LOCATION_DISCLOSURE_ALLOWED: boolean = false","LEGACY_AUTOMATIC_LOCATION_DISCLOSURE_ALLOWED: boolean = true")]
@@ -46,10 +48,11 @@ for name,a,b in mutations:
         require(a in s,"mutation target absent: "+a)
         p.write_text(s.replace(a,b))
         result=run(candidate)
-        require(result.returncode!=0,"guard allowed mutation: "+a)
-        results.append({"file":name,"mutation":a,"rejected":True})
+        results.append({"file":name,"mutation":a,"replacement":b,"rejected":result.returncode!=0})
     finally:
         p.write_bytes(original)
 print(json.dumps({"scope":"static guard equivalence and negative controls; not operational security certification",
  "baseline_guard_sha256":hashlib.sha256(old.encode()).hexdigest(),"candidate_guard_sha256":hashlib.sha256(new.encode()).hexdigest(),
- "unchanged_shared_files":files,"guard_stdout":r.stdout,"negative_controls":results,"passed":True},indent=2))
+ "unchanged_shared_files":files,"guard_stdout":r.stdout,"negative_controls":results,"passed":all(x["rejected"] for x in results)},indent=2))
+if not all(x["rejected"] for x in results):
+    raise SystemExit(1)
