@@ -46,14 +46,14 @@ def elf(data, abi):
             _, offset, addr, _, filesz, memsz, _, align = fields
         require(offset + filesz <= len(data) and filesz <= memsz, "invalid PT_LOAD extent")
         require(align >= PAGE and align & (align - 1) == 0 and
-                offset % align == addr % align, "PT_LOAD not 16 KiB compatible")
+                offset % align == addr % align, f"PT_LOAD not 16 KiB compatible: align={align} offset={offset} vaddr={addr}")
         loads.append(align)
     require(loads, "no PT_LOAD segments")
     return loads
 
 def apk(path, expected_sha, required_libs):
     require(sha(path) == expected_sha, "APK SHA-256 mismatch")
-    records = []
+    records, failures = [], []
     with zipfile.ZipFile(path) as archive, open(path, "rb") as raw:
         names = archive.namelist()
         require(len(names) == len(set(names)), "duplicate APK ZIP names")
@@ -65,21 +65,29 @@ def apk(path, expected_sha, required_libs):
             abi, name = parts[1:]
             require(abi in ABIS, "unexpected ABI " + abi)
             by_abi[abi].add(name)
-            alignments = elf(archive.read(item), abi)
+            try:
+                alignments = elf(archive.read(item), abi)
+            except ValueError as exc:
+                alignments = []
+                failures.append({"path": item.filename, "reason": str(exc)})
             raw.seek(item.header_offset)
             header = raw.read(30)
             require(header[:4] == b"PK\x03\x04", "invalid ZIP local header")
             n, extra = struct.unpack_from("<HH", header, 26)
             offset = item.header_offset + 30 + n + extra
             if item.compress_type == zipfile.ZIP_STORED:
-                require(offset % PAGE == 0, "uncompressed library not 16 KiB ZIP aligned: " + item.filename)
+                if offset % PAGE != 0:
+                    failures.append({"path": item.filename, "reason": "uncompressed ZIP offset not 16 KiB aligned"})
             records.append({"path": item.filename, "load_alignments": alignments,
                             "zip_offset": offset, "compressed": item.compress_type != zipfile.ZIP_STORED})
         for abi, libs in by_abi.items():
-            require(libs, "missing ABI " + abi)
-            require(set(required_libs) <= libs, "missing required library in " + abi)
+            if not libs:
+                failures.append({"abi": abi, "reason": "missing ABI"})
+            for missing in sorted(set(required_libs) - libs):
+                failures.append({"abi": abi, "reason": "missing required library " + missing})
     return {"apk_sha256": expected_sha, "libraries": records,
-            "scope": "static ELF and ZIP inspection only; not runtime page-size proof"}
+            "failures": failures, "passed": not failures,
+            "scope": "strict static ELF and ZIP inspection across all four ABIs; not runtime page-size proof"}
 
 def safe_file(root, name):
     relative = pathlib.PurePosixPath(name)
