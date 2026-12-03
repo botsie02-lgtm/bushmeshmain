@@ -41,6 +41,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - run: npm ci
       - uses: actions/download-artifact@v4
         with:
@@ -49,6 +50,20 @@ jobs:
           run-id: 47001359684
           name: routing-high-country-5264dbd709d296fcdebc4e0fd2abd06fd774a61f
           path: routing-output
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47011859021
+          name: routing-android-evidence-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
+          path: retained-routing-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47011859021
+          name: routing-native-symbols-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
+          path: retained-routing-symbols
       - name: Stage graph and build isolated release APK
         run: |
           (cd routing-output && sha256sum -c SHA256SUMS)

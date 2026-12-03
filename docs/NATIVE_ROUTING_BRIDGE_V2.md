@@ -8,3 +8,5 @@ Prior successful HEAD 0c1591fb0fdda39d7a71982e258e6f9b54f264ba. No operational C
 - Exact accepted graph and configuration are checked in native lease acquisition. Only 100m strict snap policy in bridge. Other graphs require qualification. Actor owns lease for lifetime and releases after actor destruction. No forced JNI interruption. No production 4WD or avoidance guarantees.
 
 Owner teardown: stop new submissions, cancel delivery and await the original Promise settlement; call releaseGraph and await released before transferring ownership to another graph source. Native release is serialized and returns BUSY if work is outstanding. Module invalidation closes actor on its worker before releasing the lease. Fixture lease reacquisition and JS generation invalidation are explicitly exercised in the bridge entry.
+
+Retained source inputs are preferred in CI to avoid Maven download rate limits. Each original native .so and model source archive is independently hash checked from the accepted build artifacts; the original upstream AAR acquisition hash remains recorded as historical evidence, not a fresh AAR download.
