@@ -63,3 +63,33 @@ jobs:
         with:
           name: unapproved-route-probes-${{ github.sha }}
           path: evidence/
+
+  gps-source-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qualification
+      - uses: actions/checkout@v4
+        with:
+          ref: d256c24ff2725bc2271b8fde5fd8e1a8a3917420
+          path: candidate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+      - name: Run independent probes on exact Worker 4 source
+        working-directory: candidate
+        run: |
+          mkdir -p tools/qualification/navigation-v2 ../evidence
+          test "$(git rev-parse HEAD)" = d256c24ff2725bc2271b8fde5fd8e1a8a3917420
+          git rev-parse HEAD > ../evidence/candidate-source.txt
+          git -C ../qualification rev-parse HEAD > ../evidence/qualification-source.txt
+          cp ../qualification/tools/qualification/navigation-v2/gpsProbe.js tools/qualification/navigation-v2/
+          sha256sum tools/qualification/navigation-v2/gpsProbe.js > ../evidence/probe-sha256.txt
+          npm ci
+          npx jest --runInBand --testMatch '**/gpsProbe.js' --json --outputFile=../evidence/gps-probes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-gps-probes-${{ github.sha }}
+          path: evidence/
