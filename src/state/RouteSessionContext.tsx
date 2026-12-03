@@ -29,7 +29,8 @@ import {
   TripMapCoverage,
   getTripMapCoverage,
 } from '../maps/offlineMapPacks';
-import {eligibleNavigationFix, type NavigationEligibilityInput} from '../navigation/navigationEligibility';
+import {eligibleNavigationFix, type EligibleNavigationFix, type NavigationEligibilityInput} from '../navigation/navigationEligibility';
+import {deviationQualified, emptyDeviation, navigationSpeechCue, observeDeviation, reachedNextStop, sameNavigationSource, type NavigationSpeechCue} from '../navigation/navigationLifecycle';
 import {routeSegmentsCovered} from '../navigation/routeSegmentCoverage';
 import {useOfflineMaps} from './OfflineMapContext';
 
@@ -41,6 +42,7 @@ export type RouteSessionStatus =
   | 'preview'
   | 'position-unavailable'
   | 'off-route'
+  | 'rerouting'
   | 'arrived'
   | 'error';
 
@@ -59,6 +61,8 @@ type RouteSessionContextValue = {
   coveragePoints: MapCoordinate[];
   mapCoverage: TripMapCoverage;
   navigating: boolean;
+  remainingStops: BushMeshRouteWaypoint[];
+  speechCue: NavigationSpeechCue | null;
   itinerary: {destination: Coordinate; via: BushMeshRouteWaypoint[]} | null;
   startNavigation: (expectedPlanId: string) => boolean;
   profile: BushMeshRouteProfile;
@@ -120,6 +124,12 @@ export function RouteSessionProvider({
 
   const [navigating, setNavigating] = useState(false);
   const [itinerary, setItinerary] = useState<RouteSessionContextValue['itinerary']>(null);
+  const [remainingStops,setRemainingStops]=useState<BushMeshRouteWaypoint[]>([]);
+  const remainingRef=useRef<BushMeshRouteWaypoint[]>([]);
+  const sourceRef=useRef<EligibleNavigationFix|null>(null);
+  const previewSourceRef=useRef<EligibleNavigationFix|null>(null);
+  const deviationRef=useRef(emptyDeviation);
+  const retryAtRef=useRef(0);
   const progressRef = useRef<BushMeshRouteProgress | null>(null);
   const engineRef = useRef<BushMeshOfflineRouteEngine | null>(null);
   const generationRef = useRef(0);
@@ -147,6 +157,12 @@ export function RouteSessionProvider({
     }
     setNavigating(false);
     setItinerary(null);
+    remainingRef.current=[];
+    setRemainingStops([]);
+    sourceRef.current=null;
+    previewSourceRef.current=null;
+    deviationRef.current=emptyDeviation;
+    retryAtRef.current=0;
     progressRef.current = null;
     setActivePlan(null);
     setProgress(null);
@@ -192,6 +208,12 @@ export function RouteSessionProvider({
       progressRef.current = null;
       setCoveragePoints([]);
       setItinerary(null);
+      remainingRef.current=[];
+      setRemainingStops([]);
+      sourceRef.current=null;
+      previewSourceRef.current=null;
+      deviationRef.current=emptyDeviation;
+      retryAtRef.current=0;
       if (wasPlanning && engine) {
         // Native work may still be outstanding. Adapter can report BUSY.
         try { await engine.cancelActiveRoute(); } catch { /* delivery generation already invalidated */ }
@@ -246,6 +268,8 @@ export function RouteSessionProvider({
         return null;
       }
       setItinerary({destination: {...destination}, via: via.map(point => ({...point}))});
+      remainingRef.current=via.map(point=>({...point}));
+      setRemainingStops(remainingRef.current);
       planningRef.current = true;
       setStatus('planning');
       setErrorMessage(null);
@@ -284,6 +308,7 @@ export function RouteSessionProvider({
           setErrorMessage('Canonical position expired, changed or moved during route calculation.');
           return null;
         }
+        previewSourceRef.current=after;
         previewIdRef.current=plan.id;
         setActivePlan(plan);
         setProgress(null);
@@ -311,7 +336,8 @@ export function RouteSessionProvider({
   const startNavigation = useCallback((expectedPlanId: string): boolean => {
     const fix = getFix();
     if (status !== 'preview' || !activePlan || activePlan.id !== expectedPlanId ||
-        previewIdRef.current !== expectedPlanId || !fix || !routeIndex) {
+        previewIdRef.current !== expectedPlanId || !fix || !routeIndex ||
+        !previewSourceRef.current || !sameNavigationSource(previewSourceRef.current,fix)) {
       return false;
     }
     const next = calculateRouteProgress(activePlan, fix, {
@@ -321,6 +347,8 @@ export function RouteSessionProvider({
       return false;
     }
     previewIdRef.current=null;
+    sourceRef.current=fix;
+    deviationRef.current=emptyDeviation;
     progressRef.current = next;
     setProgress(next);
     setNavigating(true);
@@ -352,26 +380,99 @@ export function RouteSessionProvider({
   }, []);
 
   useEffect(() => {
-    if (activePlan === null || !navigating || !routeIndex) return;
+    // Unmount invalidates pending results. Native owner must settle its work.
+    return () => {
+      generationRef.current++;
+      void engineRef.current?.cancelActiveRoute().catch(()=>undefined);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activePlan === null || !navigating || !routeIndex || !itinerary) return;
     const update = () => {
       const latestFix = getFix();
-      if (!latestFix) {
+      if (!latestFix || !sourceRef.current || !sameNavigationSource(sourceRef.current,latestFix)) {
+        deviationRef.current=emptyDeviation;
         setProgress(null);
         setStatus('position-unavailable');
+        if(latestFix&&sourceRef.current&&!sameNavigationSource(sourceRef.current,latestFix)){
+          generationRef.current++;
+          planningRef.current=false;
+          setNavigating(false);
+          void engineRef.current?.cancelActiveRoute().catch(()=>undefined);
+        }
         return;
       }
+      if(planningRef.current)return;
       try {
         const next = calculateRouteProgress(activePlan, latestFix, {
           horizontalAccuracyMeters: latestFix.accuracyMeters,
           previous: progressRef.current,
-          allowArrival: progressRef.current !== null,
+          allowArrival: progressRef.current !== null && remainingRef.current.length===0,
           index: routeIndex,
         });
-        if (next.status !== 'off-route') progressRef.current = next;
+        if (next.status !== 'off-route') {
+          progressRef.current = next;
+          if(reachedNextStop(activePlan,routeIndex,next,latestFix,remainingRef.current)){
+            remainingRef.current=remainingRef.current.slice(1);
+            setRemainingStops(remainingRef.current);
+          }
+        }
         setProgress(next);
         setStatus(statusFromProgress(next));
-        if (next.status === 'arrived') setNavigating(false);
+        if (next.status === 'arrived') {setNavigating(false);return;}
+        deviationRef.current=observeDeviation(deviationRef.current,latestFix,next.status==='off-route');
+        const engine=engineRef.current;
+        if(!engine||!deviationQualified(deviationRef.current)||performance.now()<retryAtRef.current)return;
+        // Preserve active itinerary; only remaining stops are submitted. New
+        // plan belongs to the already confirmed driving session.
+        const generation=++generationRef.current;
+        planningRef.current=true;
+        retryAtRef.current=performance.now()+15000;
+        deviationRef.current=emptyDeviation;
+        setStatus('rerouting');
+        setProgress(null);
+        const request={start:{latitude:latestFix.latitude,longitude:latestFix.longitude},
+          destination:{...itinerary.destination},via:remainingRef.current.map(p=>({...p})),
+          profile:activePlan.profile,avoid:[...avoidances]};
+        void (async()=>{
+          try{
+            validateRouteRequest(request);
+            if(!await engine.isReady())throw new Error('Offline graph unavailable.');
+            if(generationRef.current!==generation)return;
+            const fresh=getFix();
+            if(!fresh||!sameNavigationSource(latestFix,fresh))throw new Error('Position unavailable.');
+            request.start={latitude:fresh.latitude,longitude:fresh.longitude};
+            const plan=await engine.route(request);
+            if(generationRef.current!==generation)return;
+            validateRoutePlan(plan);
+            const after=getFix();
+            if(!after||!sameNavigationSource(fresh,after)||distanceMeters(after,request.start)>100)
+              throw new Error('Position changed during rerouting.');
+            const index=prepareRouteProgressIndex(plan);
+            const initial=calculateRouteProgress(plan,after,{index,allowArrival:false,horizontalAccuracyMeters:after.accuracyMeters});
+            if(initial.status==='off-route'||initial.distanceAlongRouteMeters>100)
+              throw new Error('Replacement route cannot be matched at its start.');
+            const points=routeCoveragePoints(plan.geometry);
+            sourceRef.current=after;
+            progressRef.current=initial;
+            setActivePlan(plan);
+            setCoveragePoints(points);
+            setProgress(initial);
+            setStatus('ready');
+            setErrorMessage(null);
+          }catch(error){
+            if(generationRef.current===generation){
+              setProgress(null);
+              setStatus('off-route');
+              setErrorMessage(messageForError(error,'Offline rerouting failed.'));
+            }
+          }finally{
+            if(generationRef.current===generation)planningRef.current=false;
+          }
+        })();
       } catch (error) {
+        setProgress(null);
         setStatus('error');
         setErrorMessage(messageForError(error, 'Route progress could not be updated.'));
       }
@@ -379,8 +480,9 @@ export function RouteSessionProvider({
     update();
     const timer = setInterval(update, 1000);
     return () => clearInterval(timer);
-  }, [activePlan, navigating, navigationEligibility, getFix, routeIndex]);
+  }, [activePlan, navigating, navigationEligibility, getFix, routeIndex, itinerary, avoidances]);
 
+  const speechCue=navigationSpeechCue(activePlan,progress,navigating&&status==='ready',generationRef.current);
   const value = useMemo<RouteSessionContextValue>(
     () => ({
       status,
@@ -390,6 +492,8 @@ export function RouteSessionProvider({
       coveragePoints,
       mapCoverage,
       navigating,
+      remainingStops,
+      speechCue,
       itinerary,
       startNavigation,
       profile,
@@ -409,6 +513,8 @@ export function RouteSessionProvider({
       coveragePoints,
       mapCoverage,
       navigating,
+      remainingStops,
+      speechCue,
       itinerary,
       startNavigation,
       profile,

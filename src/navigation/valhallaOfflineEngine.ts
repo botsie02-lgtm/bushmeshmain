@@ -147,6 +147,7 @@ export function convertValhallaProof(
       roadName:Array.isArray(m.street_names)&&typeof m.street_names[0]==='string'?m.street_names[0]:null,
       beginShapeIndex:begin,endShapeIndex:end,
       verbalInstruction:typeof m.verbal_pre_transition_instruction==='string'?m.verbal_pre_transition_instruction:null,
+      estimatedDurationSeconds:typeof m.time==='number'&&Number.isFinite(m.time)&&m.time>=0?m.time:null,
       roundaboutExit:typeof m.roundabout_exit_count==='number'&&Number.isInteger(m.roundabout_exit_count)&&m.roundabout_exit_count>0?m.roundabout_exit_count:null};
   });
   for(let i=0;i<legs.length;i++){

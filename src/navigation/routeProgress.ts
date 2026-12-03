@@ -17,6 +17,8 @@ export type BushMeshRouteProgress = {
   offRouteThresholdMeters: number;
   nextManeuver: BushMeshRouteManeuver | null;
   distanceToNextManeuverMeters: number | null;
+  /** Static engine travel-time model, not a wall-clock arrival prediction. */
+  estimatedRemainingDurationSeconds: number | null;
 };
 
 export type RouteProgressOptions = {
@@ -207,6 +209,8 @@ export function calculateRouteProgress(
 
   return {
     status,
+    estimatedRemainingDurationSeconds: status==='arrived' ? 0 :
+      status==='on-route' ? remainingEngineDuration(plan,routeIndex,bestDistanceAlong) : null,
     nearestSegmentIndex: bestSegmentIndex,
     segmentFraction: bestFraction,
     crossTrackDistanceMeters: bestDistance,
@@ -223,4 +227,29 @@ export function calculateRouteProgress(
             nextManeuver.distanceFromRouteStartMeters - bestDistanceAlong,
           ),
   };
+}
+
+/** Interpolate only within actual engine-timed manoeuvre shape intervals.
+ * Unknown/inconsistent timings yield null rather than an invented speed or ETA. */
+export function remainingEngineDuration(
+  plan:BushMeshRoutePlan,index:RouteProgressIndex,along:number,
+):number|null {
+  if(index.geometry!==plan.geometry || !Number.isFinite(along) || along<0 ||
+      plan.estimatedDurationSeconds===null || !Number.isFinite(plan.estimatedDurationSeconds) ||
+      !plan.maneuvers.length)return null;
+  let sum=0,remaining=0,covered=0;
+  for(const m of plan.maneuvers) {
+    const a=m.beginShapeIndex,b=m.endShapeIndex,t=m.estimatedDurationSeconds;
+    if(a===undefined||b===undefined||t===null||t===undefined||!Number.isFinite(t)||t<0||
+        !Number.isInteger(a)||!Number.isInteger(b)||a!==covered||b<a||b>=index.cumulativeMeters.length)return null;
+    const start=index.cumulativeMeters[a],end=index.cumulativeMeters[b];
+    if(end===start&&t>0)return null;
+    sum+=t;
+    if(along<=start)remaining+=t;
+    else if(along<end)remaining+=t*(end-along)/(end-start);
+    covered=b;
+  }
+  if(covered!==index.cumulativeMeters.length-1||
+      Math.abs(sum-plan.estimatedDurationSeconds)>Math.max(1,plan.maneuvers.length*.1))return null;
+  return remaining;
 }

@@ -30,6 +30,8 @@ export type EligibleNavigationFix = Coordinate & {
   accuracyMeters: number;
   sourceInstanceId: string;
   sessionGeneration: number;
+  acquiredAtMs: number;
+  receivedMonotonicMs: number;
 };
 
 export function eligibleNavigationFix(
@@ -60,5 +62,6 @@ export function eligibleNavigationFix(
   return age <= 5000 ? {
     latitude: o.latitude, longitude: o.longitude, accuracyMeters: o.accuracyMeters,
     sourceInstanceId:o.sourceInstanceId, sessionGeneration:o.sessionGeneration,
+    acquiredAtMs:o.acquiredAtMs, receivedMonotonicMs:o.receivedMonotonicMs,
   } : null;
 }

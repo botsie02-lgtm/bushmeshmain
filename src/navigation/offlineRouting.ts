@@ -51,6 +51,8 @@ export type BushMeshRouteManeuver = {
   endShapeIndex?: number;
   verbalInstruction?: string | null;
   roundaboutExit?: number | null;
+  /** Native engine travel time for this manoeuvre, not a live ETA. */
+  estimatedDurationSeconds?: number | null;
 };
 
 export type BushMeshRouteLeg = {
