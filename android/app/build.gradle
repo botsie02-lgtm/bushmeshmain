@@ -58,7 +58,7 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.bushmeshmain"
-    if (project.hasProperty("radioRedesignFieldTest")) {
+    if (project.hasProperty("radioRedesignFieldTest") || project.hasProperty("vectorFeasibility")) {
         testBuildType "release"
     }
     defaultConfig {

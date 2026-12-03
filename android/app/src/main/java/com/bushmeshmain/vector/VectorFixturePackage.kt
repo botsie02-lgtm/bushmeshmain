@@ -129,7 +129,8 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
           }
           require(seen.containsAll(listOf("region.pmtiles","day.json","night.json",
             "sprites/sprite.json","sprites/sprite.png","sprites/sprite@2x.json","sprites/sprite@2x.png")))
-          val header = resolve(target, "region.pmtiles").inputStream().use { it.readNBytes(127) }
+          val header = ByteArray(127)
+          java.io.DataInputStream(resolve(target, "region.pmtiles").inputStream()).use { it.readFully(header) }
           require(header.size == 127 && String(header,0,7,Charsets.US_ASCII) == "PMTiles" &&
             header[7].toInt() == 3 && header[99].toInt() == 1) { "Not PMTiles V3 MVT" }
           if (!existing) require(staging.renameTo(root)) { "Fixture promotion failed" }

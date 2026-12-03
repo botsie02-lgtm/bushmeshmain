@@ -1,0 +1,161 @@
+name: BushMesh native vector feasibility (NOT production)
+on:
+  push:
+    branches: [feature/convoy-vector-map-engine-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: bushmesh-vector-feasibility-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Resolve pinned dependencies and retain actual provisional lock
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git rev-parse HEAD | tee evidence/SOURCE_SHA.txt
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          cp package-lock.json evidence/
+          npm ci
+          npm ls --all --json > evidence/npm-dependency-graph.json
+          npm ls @maplibre/maplibre-react-native @types/geojson
+          node -e 'if(require("./node_modules/@maplibre/maplibre-react-native/package.json").version!=="11.5.1") process.exit(1)'
+      - name: TypeScript and renderer model tests
+        run: |
+          npx tsc --noEmit
+          npx jest --runInBand __tests__/vectorRendererModel.test.ts
+      - name: Verify immutable accepted source workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/runs/46351522554 --jq '.head_sha + " " + .conclusion' | grep -x '1d6685c96673780b9cf42a9c21a4b4a132b70bc2 success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-map-archives-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-raster
+      - name: Generate isolated real High Country PMTiles fixture
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev zlib1g-dev
+          git clone --depth 1 --branch 2.72.0 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
+          test "$(git -C /tmp/tippecanoe rev-parse HEAD)" = bdfb06cd6ab73e37319069b3a7b1e1d4e83c53d6
+          make -C /tmp/tippecanoe -j2
+          python -m pip install osmium==4.1.1 shapely==2.1.1 Pillow==11.3.0
+          python -m pip freeze > evidence/fixture-python-dependencies.txt
+          python tools/maps/vector_feasibility/build_fixture.py accepted-source/high-country.osm.pbf android/app/src/main/assets/vector-feasibility /tmp/vector-scratch /tmp/tippecanoe/tippecanoe | tee evidence/fixture-generation.log
+          cp android/app/src/main/assets/vector-feasibility/{manifest.json,provenance.json} evidence/
+          cp accepted-source/OSM-SOURCE.txt evidence/
+          echo '052af46c30144dce3abfcb4473c2a47240765afe1af9ce42808ab75b1b74b7ad  accepted-raster/australia.mbtiles' | sha256sum -c
+          mkdir -p android/app/src/main/assets/bushmesh-maps
+          cp accepted-raster/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
+      - name: Actual Android debug and release compile
+        working-directory: android
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug :app:assembleRelease :app:assembleReleaseAndroidTest -PvectorFeasibility --no-daemon 2>&1 | tee ../evidence/android-build.log
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath -PvectorFeasibility --no-daemon > ../evidence/android-release-dependencies.txt
+          ./gradlew :app:dependencies --configuration debugRuntimeClasspath -PvectorFeasibility --no-daemon > ../evidence/android-debug-dependencies.txt
+          grep 'org.maplibre.gl:android-sdk-opengl:13.6.1' ../evidence/android-release-dependencies.txt
+          ! grep -E 'android-sdk-opengl:13.6.1 -> ' ../evidence/android-release-dependencies.txt
+      - name: Native binary fingerprint, ABI, C++ and 16KiB alignment inspection
+        run: |
+          set -euo pipefail
+          aar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.maplibre.gl/android-sdk-opengl/13.6.1" -name '*.aar' -print -quit)
+          test -f "$aar"
+          sha256sum "$aar" | tee evidence/maplibre-aar-sha256.txt
+          unzip -l "$aar" > evidence/maplibre-aar-inventory.txt
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          python tools/maps/vector_feasibility/inspect_apk.py "$apk" "$aar" evidence/native-binaries.json
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk" | tee evidence/zipalign.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | tee evidence/signing.txt
+          sha256sum "$apk" android/app/build/outputs/apk/debug/app-debug.apk | tee evidence/APK_SHA256SUMS
+          printf 'isolated vector feasibility, NOT production\n' > evidence/STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vector-build-diagnostics-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vector-feasibility-unqualified-build-${{ github.sha }}
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
+            evidence/APK_SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vector-feasibility-regional-fixture-${{ github.sha }}
+          path: android/app/src/main/assets/vector-feasibility/
+          if-no-files-found: error
+          retention-days: 30
+  instrument:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: vector-feasibility-unqualified-build-${{ github.sha }}
+          path: build-input
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 16 offline, online and 50-cycle instrumentation
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash tools/maps/vector_feasibility/run_instrumentation.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vector-native-evidence-${{ github.sha }}
+          path: vector-native-evidence/
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bushmesh-vector-feasibility-APK-NOT-PRODUCTION-${{ github.sha }}
+          path: |
+            build-input/android/app/build/outputs/apk/release/app-release.apk
+            build-input/evidence/APK_SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
