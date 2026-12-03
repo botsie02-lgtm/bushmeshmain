@@ -4,6 +4,8 @@ import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {ConvoyMap} from '../ConvoyMap';
 import type {BushMeshMapPackCatalogEntry} from '../mapPackCatalog';
 import {buildConvoyMapScene} from '../convoyMapModel';
+import type {ConvoyMapPoint} from '../convoyMapModel';
+import {operationalBoundsForCoordinates} from '../operationalPicture';
 import {nativeMapPacks} from '../../native/NativeMapPacks';
 import {MapLibreConvoyRenderer} from './MapLibreConvoyRenderer';
 import type {VectorEvidence} from './MapLibreConvoyRenderer';
@@ -28,6 +30,10 @@ function makeScene(step: number): RendererScene {
     overlays:[{id:'fixture-line',label:'TEST geometry, not routed',kind:'route',
       points:[home,{latitude:-37.049,longitude:146.096},{latitude:-37.060,longitude:146.100}]}]};
 }
+function rasterFix(point: ConvoyMapPoint, observedAtMs: number) {
+  return {...point.coordinate, headingDegrees:point.headingDegrees,
+    accuracyMeters:point.accuracyMeters, receivedAtMs:Math.max(0,observedAtMs-point.ageSeconds*1000)};
+}
 function Harness() {
   const [pack,setPack] = useState<VerifiedRenderPackage|null>(null);
   const [raster,setRaster] = useState<BushMeshMapPackCatalogEntry[]>([]);
@@ -38,6 +44,7 @@ function Harness() {
   const [observed,setObserved] = useState(initialCamera);
   const [hit,setHit] = useState('not tested');
   const [scene,setScene] = useState(()=>makeScene(0));
+  const sceneObservedAt = useRef(Date.now());
   const [night,setNight] = useState(false);
   const [blocked,setBlocked] = useState(false);
   const [phase,setPhase] = useState('initialising');
@@ -78,11 +85,15 @@ function Harness() {
     if(mode==='follow-self') c={...c,center:home};
     if(mode==='follow-vehicle') c={...c,center:scene.authorisedScene.points.find(p=>p.id==='fixture-2')?.coordinate??home};
     currentCamera.current=c;setCamera(c);
-    if(mode==='frame-convoy') handle.current?.fitBounds({west:146.075,east:146.115,south:-37.075,north:-37.035},{top:40,bottom:40,left:40,right:40});
-    else handle.current?.setCamera(c,true);
+    if(mode==='frame-convoy') {
+      const points=scene.authorisedScene.points;
+      const fresh=points.filter(p=>!p.lastKnown);
+      const bounds=operationalBoundsForCoordinates((fresh.length?fresh:points).map(p=>p.coordinate));
+      if(bounds) handle.current?.fitBounds(bounds,{top:40,bottom:40,left:40,right:40});
+    } else handle.current?.setCamera(c,true);
   };
   const move=()=>{
-    const next=makeScene(scene.revision+1);setScene(next);setHit('not tested');
+    const next=makeScene(scene.revision+1);sceneObservedAt.current=Date.now();setScene(next);setHit('not tested');
     if(currentCamera.current.mode==='follow-vehicle'){
       const c={...currentCamera.current,center:next.authorisedScene.points.find(p=>p.id==='fixture-2')?.coordinate??home};
       currentCamera.current=c;handle.current?.setCamera(c,true);
@@ -125,7 +136,14 @@ function Harness() {
           onPress:e=>{if(e.rendererGeneration===generation&&!blocked)setPresses(x=>x+1);},
           onLongPress:e=>{if(e.rendererGeneration===generation&&!blocked)setPresses(x=>x+1);},
         }}/>:kind==='raster'?
-        <ConvoyMap activeConvoyId={null} authorisedMembers={[]} selfFix={{...home,receivedAtMs:Date.now(),headingDegrees:null}}
+        <ConvoyMap activeConvoyId="vector-feasibility-test"
+          authorisedMembers={[
+            ...scene.authorisedScene.points.filter(p=>p.kind==='member').map(p=>({id:p.id,label:p.label,position:rasterFix(p,sceneObservedAt.current)})),
+            ...scene.authorisedScene.missingMembers.map(p=>({...p,position:null})),
+          ]}
+          selfFix={scene.authorisedScene.self?rasterFix(scene.authorisedScene.self,sceneObservedAt.current):null}
+          overlays={scene.overlays} liveFieldPositions={scene.liveFieldPositions}
+          fieldChannelPositions={scene.diagnosticFieldPositions}
           packCatalog={raster} height={420}/>:<Text>Verifying local fixture</Text>}
       {blocked?<View style={styles.blocker}><Text>Blocking overlay test</Text>
         <Button title="Close overlay" onPress={()=>setBlocked(false)}/></View>:null}

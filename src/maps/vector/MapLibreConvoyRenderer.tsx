@@ -37,6 +37,7 @@ interface Props {
 export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   const map = useRef<MapRef>(null);
   const cam = useRef<CameraRef>(null);
+  const intent = useRef(props.camera);
   const live = useRef(props);
   live.current = props;
   const mounted = useRef(false);
@@ -102,10 +103,12 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   }
   useImperativeHandle(props.handle, () => ({
     setCamera(c, animated) {
+      intent.current=c;
       if (active()) cam.current?.setStop({...nativeCamera(c), duration: animated ? 400 : 0})
         .catch(() => health('failed', 'camera-command'));
     },
     fitBounds(b, padding) {
+      intent.current={...intent.current,mode:'frame-convoy'};
       if (active()) cam.current?.fitBounds([b.west,b.south,b.east,b.north], {padding,duration:400});
     },
     async project(c) {
@@ -158,12 +161,12 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   }
   function changed(e: ViewStateChangeEvent) {
     if (!active() || (e.userInteraction && !live.current.interactionEnabled)) return;
-    const c = live.current.camera;
+    const c = intent.current;
+    const next:RendererCamera={...c, center:coordinate(e.center), zoom:canonicalZoom(e.zoom),
+      bearingDegrees:bearing(e.bearing),pitchDegrees:e.pitch,mode:e.userInteraction?'free':c.mode};
+    intent.current=next;
     live.current.events.onCameraChanged({rendererGeneration:generation,
-      sequence:++sequence.current, reason:e.userInteraction?'gesture':'command',
-      camera:{...c, center:coordinate(e.center), zoom:canonicalZoom(e.zoom),
-        bearingDegrees:bearing(e.bearing), pitchDegrees:e.pitch,
-        mode:e.userInteraction?'free':c.mode}});
+      sequence:++sequence.current, reason:e.userInteraction?'gesture':'command',camera:next});
   }
   return <View style={{flex:1}} pointerEvents={props.interactionEnabled?'auto':'none'}>
     <NativeMap ref={map} mapStyle={style} androidView="texture" style={{flex:1}}
