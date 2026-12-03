@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  TouchableOpacity, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import type {MapCoordinate} from '../../maps/offlineMapPacks';
 import type {
@@ -43,7 +43,7 @@ function Action({label, action, palette, primary = false, blocked, selected}: {
   const disabled = !!reason;
   const filled = primary && !disabled;
   return <View style={styles.actionGroup}>
-    <Pressable accessibilityRole="button" accessibilityLabel={label}
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{disabled, ...(selected !== undefined ? {selected} : {})}}
       accessibilityHint={reason || undefined}
       disabled={disabled}
@@ -53,7 +53,7 @@ function Action({label, action, palette, primary = false, blocked, selected}: {
       <Text style={[styles.actionText, {color: filled ? palette.onAccent : palette.text}]}>
         {label}{selected ? ' (selected)' : ''}
       </Text>
-    </Pressable>
+    </TouchableOpacity>
     {reason ? <Copy palette={palette} warning>{reason}</Copy> : null}
   </View>;
 }

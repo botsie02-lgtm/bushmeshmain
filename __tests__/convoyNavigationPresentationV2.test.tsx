@@ -1,9 +1,9 @@
 import React from 'react';
 import TestRenderer, {act} from 'react-test-renderer';
-import {Pressable, Text, TextInput, View, StyleSheet} from 'react-native';
+import {TouchableOpacity, Text, TextInput, View, StyleSheet} from 'react-native';
 import {
   ActiveDrivingGuidance, DestinationSheet, MapPresentationControls, NavigationAvailability,
-  NavigationPanel, OfflineDestinationSearch, PositionIndicator, ResumeNavigation, RoutePreview,
+  NavigationPanel, OfflineDestinationSearch, PositionIndicator, ResumeNavigation, RoutePreview, MapDemonstrationPanel,
   RouteProfileChoices, SharedDestinationReview, VehicleInformation,
 } from '../src/convoy/navigationUI';
 import type {BushMeshRouteEngineCapabilities, BushMeshRoutePlan} from '../src/navigation/offlineRouting';
@@ -26,7 +26,7 @@ let tree: TestRenderer.ReactTestRenderer | null;
 const action = () => ({onPress: jest.fn()});
 const text = () => tree!.root.findAllByType(Text).map(n => [n.props.children].flat(Infinity)
   .filter(v => typeof v === 'string' || typeof v === 'number').join('')).join(' ');
-const button = (label: string) => tree!.root.findAllByType(Pressable).find(n => n.props.accessibilityLabel === label);
+const button = (label: string) => tree!.root.findAllByType(TouchableOpacity).find(n => n.props.accessibilityLabel === label);
 async function mount(element: React.ReactElement) {
   await act(async () => {tree = TestRenderer.create(element);});
 }
@@ -222,13 +222,13 @@ test('unverified proposal never activates navigation and declining does not canc
 test('navigation panel retains existing microphone outside scroll content and accessible minimum control sizes', async () => {
   const microphone = action(), close = action(), recentre = action(), day = action(), night = action();
   const view = (appearance: 'day' | 'night') => <NavigationPanel appearance={appearance}
-    microphone={<Pressable accessibilityLabel="Existing microphone" onPress={microphone.onPress}><Text>Mic</Text></Pressable>}>
+    microphone={<TouchableOpacity accessibilityLabel="Existing microphone" onPress={microphone.onPress}><Text>Mic</Text></TouchableOpacity>}>
     <DestinationSheet appearance={appearance} coordinate={coordinate} name="Long fixture destination name" dismiss={close}/>
     <MapPresentationControls appearance={appearance} recentre={recentre} day={day} night={night}/>
   </NavigationPanel>;
   await mount(view('night'));
   const footer = tree!.root.findAllByType(View).find(n => n.props.testID === 'navigation-existing-microphone')!;
-  expect(footer.findAllByType(Pressable).some(n => n.props.accessibilityLabel === 'Existing microphone')).toBe(true);
+  expect(footer.findAllByType(TouchableOpacity).some(n => n.props.accessibilityLabel === 'Existing microphone')).toBe(true);
   const style = StyleSheet.flatten(button('Close destination')!.props.style);
   expect(style.minHeight).toBeGreaterThanOrEqual(48);
   expect(style.minWidth).toBeGreaterThanOrEqual(48);
@@ -249,4 +249,28 @@ test('waypoint proposals explicitly save locally rather than start a route', asy
   expect(save.onPress).not.toHaveBeenCalled();
   await press('Save proposed waypoint');
   expect(save.onPress).toHaveBeenCalledTimes(1);
+});
+
+test('map-only demonstration preserves the microphone and local save while suppressing unsupported routing and search', async () => {
+  const mic = action(), save = action(), navigate = action(), close = action(), select = action();
+  await mount(<MapDemonstrationPanel appearance="night"
+    microphone={<TouchableOpacity accessibilityLabel="Existing microphone" onPress={mic.onPress}><Text>Mic</Text></TouchableOpacity>}
+    availability={{map: {available: true, label: 'Map ready'}, routing: {available: false, label: 'Missing graph'},
+      search: {available: false, label: 'Missing index'}}}
+    position={{sourceLabel: null, freshnessLabel: 'Unavailable', eligible: false}}
+    search={{query: 'old', onQueryChange: jest.fn(), available: true, searching: false,
+      rows: [{key: 'old', title: 'Old fixture result', select}]}}
+    controls={{recentre: action()}}
+    destination={{coordinate, name: null, dismiss: close, navigate, addStop: navigate, save}}
+    route={{kind: 'none', notice: null}}/>);
+  expect(button('Navigate')).toBeUndefined();
+  expect(button('Add stop')).toBeUndefined();
+  expect(button('Old fixture result')).toBeUndefined();
+  expect(text()).toContain('Missing graph');
+  expect(text()).toContain('Missing index');
+  await press('Save waypoint');
+  await press('Existing microphone');
+  expect(save.onPress).toHaveBeenCalledTimes(1);
+  expect(mic.onPress).toHaveBeenCalledTimes(1);
+  expect(navigate.onPress).not.toHaveBeenCalled();
 });
