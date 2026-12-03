@@ -73,7 +73,7 @@ internal object RegionalPackageStore {
     val v = row.get(key); require(v is Number)
     val n=v.toLong();require(v.toDouble()==n.toDouble());return n
   }
-  private fun decode(raw: ByteArray): Manifest {
+  private fun decode(raw: ByteArray,routingQualification: Boolean): Manifest {
     require(raw.size in 1..MAX_MANIFEST)
     val m=JSONObject(raw.toString(Charsets.UTF_8))
     require(number(m,"schemaVersion")==2L)
@@ -94,7 +94,7 @@ internal object RegionalPackageStore {
     val components=mutableListOf<Component>();val ids=HashSet<String>();val paths=HashSet<String>();var total=0L
     for (i in 0 until ca.length()) {
       val c=ca.getJSONObject(i);val cid=c.getString("componentId");val relative=c.getString("relativePath");val kind=c.getString("kind")
-      require(cid.length in 1..240 && ids.add(cid) && paths.add(relative.lowercase()) && kind in supportedKinds)
+      require(cid.length in 1..240 && ids.add(cid) && paths.add(relative.lowercase()) && (kind in supportedKinds || (routingQualification && kind in setOf("routing-graph","routing-config"))))
       require(relative.length in 1..240 && relative.matches(Regex("[A-Za-z0-9._ /@-]+")) &&
         relative.split('/').all { it.isNotEmpty() && it!="." && it!=".." } &&
         relative.lowercase() !in setOf("manifest.json","current","current.bak"))
@@ -110,7 +110,7 @@ internal object RegionalPackageStore {
     val cover=mutableListOf<Coverage>()
     for (i in 0 until coverage.length()) {
       val c=coverage.getJSONObject(i);val cap=c.getString("capability")
-      val kind=when(cap) {"map"->"vector-map";"search"->"destination-search";else->error("Unqualified native capability")}
+      val kind=when(cap) {"map"->"vector-map";"search"->"destination-search";"routing"->{require(routingQualification){"Routing qualification only"};"routing-graph"};else->error("Unqualified native capability")}
       val members=strings(c,"componentIds",1024)
       require(members.isNotEmpty() && members.distinct().size==members.size && members.all { it in ids })
       require(components.any { it.id in members && it.kind==kind })
@@ -126,6 +126,21 @@ internal object RegionalPackageStore {
       cover.add(Coverage(cap,members.toSet(),bounds,dataset,dv,min,max))
     }
     require(cover.map { it.capability }.distinct().size==cover.size)
+    val routing=cover.singleOrNull { it.capability=="routing" }
+    val routingComponents=components.filter { it.kind in setOf("routing-graph","routing-config") }
+    if(routing==null)require(routingComponents.isEmpty())
+    else {
+      require(routingQualification && routingComponents.size==2 && routingComponents.all { it.id in routing.ids })
+      val engine=m.getJSONObject("routingCompatibility")
+      require(engine.getString("engineId")=="valhalla-mobile" && engine.getString("engineVersion")=="0.6.6/3.9.2" &&
+        engine.getString("engineCommit")==RegionalRoutingInspection.ENGINE_COMMIT)
+      require(routing.datasetId=="osm-high-country" && routing.datasetVersion==RegionalRoutingInspection.SOURCE_SHA &&
+        routing.bounds==Bounds(146.05,-37.55,147.65,-36.65))
+      val graph=routingComponents.single { it.kind=="routing-graph" }
+      val config=routingComponents.single { it.kind=="routing-config" }
+      require(graph.format=="valhalla-tar" && graph.version=="3.9.2" && graph.sha==RegionalRoutingInspection.GRAPH_SHA && graph.bytes==5283840L)
+      require(config.format=="valhalla-json" && config.version=="3.9.2" && config.sha==RegionalRoutingInspection.CONFIG_SHA && config.bytes<=MAX_MANIFEST)
+    }
     val attribution=strings(m,"attribution",64);require(attribution.isNotEmpty() && attribution.all { it.isNotBlank() && it.length<=2048 })
     return Manifest(id,version,components,cover,attribution.joinToString(" · "))
   }
@@ -157,6 +172,11 @@ internal object RegionalPackageStore {
         require(c.format=="sqlite" && c.version=="1")
         RegionalDestinationSearch.validateDatabase(path(dir,c.path),m.coverage.single { it.capability=="search" })
       }
+    }
+    if(m.coverage.any { it.capability=="routing" }) {
+      val graph=m.components.single { it.kind=="routing-graph" }
+      val config=m.components.single { it.kind=="routing-config" }
+      RegionalRoutingInspection.validate(path(dir,graph.path),path(dir,config.path))
     }
     for(c in m.coverage.filter { it.capability=="map" }) {
       val members=m.components.filter { it.id in c.ids }
@@ -195,11 +215,11 @@ internal object RegionalPackageStore {
     syncDir(folder)
     check(readPointer(folder)==pointer) { "Regional pointer publication failed" }
   }
-  private fun verified(folder: File,g: Generation,expectedId: String): Active {
+  private fun verified(folder: File,g: Generation,expectedId: String,routingQualification: Boolean): Active {
     val dir=path(folder,g.name);require(dir.isDirectory)
     val raw=path(dir,"manifest.json").inputStream().use { bounded(it,MAX_MANIFEST) }
     require(sha(raw)==g.sha)
-    val m=decode(raw);require(m.id==expectedId)
+    val m=decode(raw,routingQualification);require(m.id==expectedId)
     for(c in m.components)verifyFile(path(dir,c.path),c)
     formatCheck(dir,m);return Active(folder,dir,m,g)
   }
@@ -215,9 +235,9 @@ internal object RegionalPackageStore {
 
   /** A caller supplies streams, not arbitrary installed paths. All declared bytes are verified.
    * Review must occur outside this class and is not publisher authentication. */
-  @Synchronized fun install(filesDir: File,raw: ByteArray,approvedManifestSha: String,reviewConfirmed: Boolean,storageBudgetBytes: Long=Long.MAX_VALUE,open: (String)->InputStream): Receipt {
+  @Synchronized fun install(filesDir: File,raw: ByteArray,approvedManifestSha: String,reviewConfirmed: Boolean,storageBudgetBytes: Long=Long.MAX_VALUE,routingQualification: Boolean=false,open: (String)->InputStream): Receipt {
     require(reviewConfirmed && hashPattern.matches(approvedManifestSha) && raw.size<=MAX_MANIFEST && sha(raw)==approvedManifestSha)
-    val m=decode(raw);val folder=packageFolder(filesDir,m.id);require(folder.isDirectory || folder.mkdirs())
+    val m=decode(raw,routingQualification);val folder=packageFolder(filesDir,m.id);require(folder.isDirectory || folder.mkdirs())
     // Persist newly created directory entries before publishing a generation.
     syncDir(folder.parentFile ?: error("regional root"))
     syncDir(filesDir.canonicalFile)
@@ -242,18 +262,18 @@ internal object RegionalPackageStore {
 
   /** Re-read and rehash active generation on acquisition, including after process restart.
    * A native owner must close the lease only AFTER the map/database reader has been destroyed. */
-  @Synchronized fun acquire(filesDir: File,id: String): Lease? {
+  @Synchronized fun acquire(filesDir: File,id: String,routingQualification: Boolean=false): Lease? {
     return try {
       val folder=packageFolder(filesDir,id);val p=readPointer(folder)?:return null
-      val a=verified(folder,p.current,id);clean(folder,p)
+      val a=verified(folder,p.current,id,routingQualification);clean(folder,p)
       val token=UUID.randomUUID().toString();leases[token]=a;Lease(token,receipt(a),a.manifest)
     } catch(_: Exception){null}
   }
-  @Synchronized fun restorePrevious(filesDir: File,id: String): Boolean {
+  @Synchronized fun restorePrevious(filesDir: File,id: String,routingQualification: Boolean=false): Boolean {
     return try {
     val folder=packageFolder(filesDir,id);val p=readPointer(folder)?:return false
     val previous=p.previous?:return false
-    verified(folder,previous,id)
+    verified(folder,previous,id,routingQualification)
     val next=Pointer(previous,null);writePointer(folder,next);clean(folder,next);true
     } catch(_: Exception){false}
   }
@@ -278,6 +298,26 @@ internal object RegionalPackageStore {
     val manifestSha256: String,val layerProfile: String,val dayStyle: String,val nightStyle: String,
     val bounds: Bounds,val minZoom: Int,val maxZoom: Int,val attribution: String,
     val feasibilityOnly: Boolean = true)
+
+  /** Shape deliberately matches Worker 3's RoutingGraphLease. No JS path input.
+   * Only the qualification entry point can acquire routing generations today. */
+  internal class RoutingResources internal constructor(private val lease: Lease): Closeable {
+    val packageId get()=lease.receipt.packageId
+    val manifestSha256 get()=lease.receipt.manifestSha256
+    val graphSha256 get()=RegionalRoutingInspection.GRAPH_SHA
+    val engineCommit get()=RegionalRoutingInspection.ENGINE_COMMIT
+    val graph get()=lease.file(lease.manifest.components.single { it.kind=="routing-graph" }.id)
+    val config get()=lease.file(lease.manifest.components.single { it.kind=="routing-config" }.id)
+    val coverage get()=lease.manifest.coverage.single { it.capability=="routing" }.bounds
+    override fun close()=lease.close()
+  }
+  internal fun acquireRoutingForQualification(filesDir: File,packageId: String): RoutingResources {
+    val lease=checkNotNull(acquire(filesDir,packageId,routingQualification=true)) { "GRAPH_MISSING_OR_INVALID" }
+    try {
+      require(lease.manifest.coverage.any { it.capability=="routing" })
+      return RoutingResources(lease)
+    } catch(e: Throwable){lease.close();throw e}
+  }
 
   internal class Lease internal constructor(val handleId: String,val receipt: Receipt,val manifest: Manifest): Closeable {
     fun file(componentId: String): File = resolve(handleId,componentId)

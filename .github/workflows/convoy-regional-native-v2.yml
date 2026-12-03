@@ -2,7 +2,7 @@ name: Regional native feasibility V2
 on:
   push:
     branches: [feature/convoy-australian-map-data-v2]
-    paths: ['android/app/src/main/java/com/bushmeshmain/regional/**', 'android/app/src/androidTest/java/com/bushmeshmain/regional/**', '.github/workflows/convoy-regional-native-v2.yml', 'tools/maps/v2/run-native-proof.sh', 'tools/maps/v2/gradle-preflight.sh']
+    paths: ['android/app/src/main/java/com/bushmeshmain/regional/**', 'android/app/src/androidTest/java/com/bushmeshmain/regional/**', '.github/workflows/convoy-regional-native-v2.yml', 'tools/maps/v2/run-native-proof.sh', 'tools/maps/v2/gradle-preflight.sh', 'tools/maps/v2/stage-routing-proof.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,6 +43,17 @@ jobs:
           (cd android/app/src/androidTest/assets/regional-proof/search && sha256sum -c SHA256SUMS && echo '8255d1c073f6ad5fb526f5d66cfc42b1eabd0e5298a4dc994b78418a8678f152  manifest.json' | sha256sum -c)
           echo '0d0806384083ee65f1558e833aa87a646f277febc7ac5bfe72496404f73a3e10  android/app/src/androidTest/assets/regional-proof/map/high-country.pmtiles' | sha256sum -c
           echo '6703e6a930ff4e9a80f9a32c7ef2d9c53f50e16d057de021b6269b7c2aacd58d  android/app/src/androidTest/assets/regional-proof/search/destinations.sqlite' | sha256sum -c
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47001359684
+          name: routing-high-country-5264dbd709d296fcdebc4e0fd2abd06fd774a61f
+          path: retained-routing
+      - name: Stage exact graph and configuration for qualification only
+        run: |
+          python3 tools/maps/v2/stage-routing-proof.py retained-routing android/app/src/androidTest/assets/regional-proof/search/manifest.json android/app/src/androidTest/assets/regional-proof/routing
+          sha256sum android/app/src/androidTest/assets/regional-proof/routing/manifest.json | tee regional-routing-manifest.txt
       - name: Verify accepted source run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -126,6 +137,8 @@ jobs:
           name: regional-native-proof-${{ github.sha }}
           path: |
             regional-gradle-preflight-*.txt
+            regional-routing-manifest.txt
+            regional-routing.txt
             regional-native.txt
             regional-restart-prepare.txt
             regional-restart-verify.txt

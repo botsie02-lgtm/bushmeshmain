@@ -14,7 +14,11 @@ grep -F 'OK (1 test)' regional-restart-prepare.txt
 adb shell am force-stop com.bushmeshmain
 adb shell am instrument -w -r -e class 'com.bushmeshmain.regional.RegionalRestartProofTest#verifyAfterRestart' com.bushmeshmain.test/androidx.test.runner.AndroidJUnitRunner | tee regional-restart-verify.txt
 grep -F 'OK (1 test)' regional-restart-verify.txt
+routing_sha="$(cut -d ' ' -f1 regional-routing-manifest.txt)"
+adb shell am instrument -w -r -e class com.bushmeshmain.regional.RegionalRoutingQualificationTest -e routingManifestSha "$routing_sha" com.bushmeshmain.test/androidx.test.runner.AndroidJUnitRunner | tee regional-routing.txt
+grep -F 'OK (1 test)' regional-routing.txt
 adb logcat -d -s BushMeshRegional:I > regional-logcat.txt
+grep -F REGIONAL_ROUTING_LEASE_VERIFIED regional-logcat.txt
 grep -F REGIONAL_RESTART_PREPARED regional-logcat.txt
 grep -F REGIONAL_RESTART_VERIFIED regional-logcat.txt
 grep -F REAL_REGIONAL_INSTALL_SEARCH_LEASE_PROOF regional-logcat.txt

@@ -4,7 +4,7 @@ export const REGIONAL_MAX_BYTES = 512 * 1024 * 1024;
 export const REGIONAL_MAX_MANIFEST_BYTES = 1024 * 1024;
 export type GeographicCapability = 'map' | 'terrain' | 'search' | 'routing';
 export type RegionalComponentKind = 'vector-map' | 'terrain-dem' | 'contours' |
-  'destination-search' | 'routing-graph' | 'style-day' | 'style-night' |
+  'destination-search' | 'routing-graph' | 'routing-config' | 'style-day' | 'style-night' |
   'glyphs' | 'sprites' | 'license-notices' | 'provenance';
 
 export interface GeographicSourceSnapshotV2 {
@@ -29,6 +29,7 @@ export interface RegionalPackageManifestV2 {
   components: RegionalComponentV2[]; coverage: RegionalCoverageV2[];
   compatibility: {packageContractVersion: number; minimumReaderVersion: number};
   attribution: string[];
+  routingCompatibility?: {engineId: 'valhalla-mobile'; engineVersion: '0.6.6/3.9.2'; engineCommit: string};
 }
 export interface VerifiedRegionalPackageReceipt {
   packageId: string; packageVersion: string; manifestSha256: string; verifiedAtMs: number;
@@ -40,7 +41,7 @@ export interface VerifiedRenderPackage {
   dayStyle: string; nightStyle: string; bounds: MapBounds;
   minZoom: number; maxZoom: number; attribution: string; feasibilityOnly: true;
 }
-const kinds = new Set<RegionalComponentKind>(['vector-map','terrain-dem','contours','destination-search','routing-graph','style-day','style-night','glyphs','sprites','license-notices','provenance']);
+const kinds = new Set<RegionalComponentKind>(['vector-map','terrain-dem','contours','destination-search','routing-graph','routing-config','style-day','style-night','glyphs','sprites','license-notices','provenance']);
 const capabilityKind: Record<GeographicCapability, RegionalComponentKind> = {
   map: 'vector-map', terrain: 'terrain-dem', search: 'destination-search', routing: 'routing-graph',
 };
@@ -93,6 +94,12 @@ export function validateRegionalManifest(raw: unknown): asserts raw is RegionalP
     const b=c.bounds;
     requireValid(b && [b.west,b.east,b.south,b.north].every(Number.isFinite) && b.west>=-180 && b.east<=180 && b.west<b.east &&
       b.south>=-85.05112878 && b.north<=85.05112878 && b.south<b.north,'coverage bounds');
+    if(c.capability==='routing') {
+      const members=c.componentIds.map(i=>components.get(i)!);
+      requireValid(members.filter(i=>i.kind==='routing-graph').length===1 && members.filter(i=>i.kind==='routing-config').length===1 &&
+        m.routingCompatibility?.engineId==='valhalla-mobile' && m.routingCompatibility.engineVersion==='0.6.6/3.9.2' &&
+        /^[a-f0-9]{40}$/.test(m.routingCompatibility.engineCommit),'routing graph/config compatibility');
+    }
     if(c.capability==='map') {
       requireValid(Number.isInteger(c.minZoom) && Number.isInteger(c.maxZoom) && c.minZoom!>=0 && c.maxZoom!<=22 && c.minZoom!<=c.maxZoom!,'zoom');
       for (const kind of ['style-day','style-night','glyphs','sprites'] as const)
