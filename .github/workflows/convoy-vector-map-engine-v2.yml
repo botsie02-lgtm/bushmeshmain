@@ -189,7 +189,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri
-          "$ANDROID_HOME/emulator/emulator" -version
       - name: Android 16 offline, online and 50-cycle instrumentation (Mesa lavapipe)
         uses: reactivecircus/android-emulator-runner@v2
         with:

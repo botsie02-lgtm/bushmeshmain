@@ -38,5 +38,6 @@ old="    override fun onDestroy() {\n"+destroy+"        super.onDestroy()"
 new="    override fun onDestroy() {\n        super.onDestroy()\n"+destroy.rstrip("\n")
 assert s.count(old)==1
 s=s.replace(old,new)
+assert hashlib.sha256(s.encode()).hexdigest()=="52557dad0abf7a2248fa4c5a99f9488dee8b7448ad18fdf0dd0102b2abae4e33"
 f.write_text(s)
 print("MAPLIBRE_OBSERVER_PATCH version=11.5.1 before="+before+" after="+hashlib.sha256(s.encode()).hexdigest())
