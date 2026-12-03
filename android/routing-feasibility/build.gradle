@@ -25,6 +25,9 @@ android {
     }
     buildTypes { release { signingConfig signingConfigs.research; minifyEnabled false } }
     testBuildType 'release'
+    sourceSets.main.java.srcDirs += ['build/compat-source/wrapper', 'build/compat-source/models', 'build/compat-source/config']
+    sourceSets.main.resources.srcDirs += ['build/compat-source/resources']
+    sourceSets.main.jniLibs.srcDirs += ['build/compat-source/jniLibs']
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -33,9 +36,8 @@ android {
 }
 repositories { google(); mavenCentral() }
 dependencies {
-    implementation 'io.github.rallista:valhalla-mobile:0.6.6'
-    implementation 'io.github.rallista:valhalla-models:0.6.0'
-    implementation 'io.github.rallista:valhalla-models-config:0.6.0'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.20'
+    implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'com.stadiamaps:osrm-openapi:0.0.10'
     implementation 'com.squareup.moshi:moshi-kotlin:1.15.1'
     implementation 'com.squareup.moshi:moshi-adapters:1.15.1'
@@ -54,6 +56,7 @@ tasks.register('routingFingerprints') {
             }
             println("ROUTING_DEPENDENCY ${a.moduleVersion.id} ${a.file.name} ${md.digest().encodeHex()}")
         }
-        assert artifacts.any { it.moduleVersion.id.toString() == 'io.github.rallista:valhalla-mobile:0.6.6' }
+        assert !artifacts.any { it.moduleVersion.id.group == 'io.github.rallista' }
+        assert artifacts.any { it.moduleVersion.id.toString() == 'org.jetbrains.kotlin:kotlin-stdlib:2.1.20' }
     }
 }

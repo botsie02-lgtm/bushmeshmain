@@ -6,6 +6,7 @@ on:
       - 'src/navigation/**'
       - 'src/state/RouteSessionContext.tsx'
       - '__tests__/offlineRoutingV2Contracts.test.ts'
+      - '__tests__/worker7RouteProbe.test.ts'
       - '.github/workflows/convoy-routing-contracts-v2.yml'
 permissions:
   contents: read
@@ -20,5 +21,5 @@ jobs:
           node-version: '22.13.0'
           cache: npm
       - run: npm ci
-      - run: npm test -- --runInBand __tests__/offlineRoutingV2Contracts.test.ts
+      - run: npm test -- --runInBand __tests__/offlineRoutingV2Contracts.test.ts __tests__/worker7RouteProbe.test.ts
       - run: npx tsc --noEmit
