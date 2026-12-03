@@ -64,7 +64,20 @@ def main(pbf,out):
     examples={}
     for q in ["Melbourne","Richmond","St Kilda","campsite","fuel","Flinders Street"]:
         rows=search(db,q);assert rows,q;examples[q]=rows[:5]
-    assert not search(db,"' OR 1=1 --")
+    # SQL-looking input is normalized into ordinary literal prefix tokens.
+    # A larger urban dataset can legitimately contain both "or" and "1".
+    # Compare against an independent bound EXISTS oracle, not an empty-result assumption.
+    hostile="' OR 1=1 --"
+    tokens=norm(hostile).split()[:8]
+    predicates=" AND ".join("EXISTS (SELECT 1 FROM search_terms t WHERE t.destination_id=d.id AND t.term>=? AND t.term<?)" for _ in tokens)
+    params=[x for t in tokens for x in (t,t+"\U0010ffff")]
+    expected=db.execute("SELECT d.name,d.category,d.latitude,d.longitude,d.location_kind FROM destinations d WHERE "+predicates+" ORDER BY CASE WHEN d.normalized_name=? THEN 0 ELSE 1 END,d.name,d.id LIMIT ?",params+[norm(hostile),20]).fetchall()
+    before=db.execute("SELECT COUNT(*) FROM destinations").fetchone()[0]
+    assert search(db,hostile)==expected and search(db,hostile)==search(db,norm(hostile))
+    assert not search(db,"' OR 1=1 -- zzzz-no-such-destination-zzzz")
+    assert db.execute("SELECT COUNT(*) FROM destinations").fetchone()[0]==before==sum(count.values())
+    assert db.execute("PRAGMA integrity_check").fetchone()==("ok",)
+    print("MELBOURNE_BOUND_QUERY_VERIFIED",len(expected),"literal matches")
     db.execute("VACUUM");db.close()
     p=out/"OSM-SOURCE.txt";p.write_text("Retained OSM clip run 46351522554; SHA-256 "+PIN+"\n© OpenStreetMap contributors — ODbL 1.0 https://www.openstreetmap.org/copyright\nIndex covers named OSM nodes/ways and selected unnamed POIs; no relation-only completeness claim. Way representative points are NOT verified entrances.\n")
     s={"sourceId":"osm-melbourne","provider":"BushMesh retained OSM clip","sourceUrl":"https://github.com/botsie02-lgtm/bushmeshmain/actions/runs/46351522554","datasetVersion":PIN,"acquiredAtUtc":datetime.now(timezone.utc).isoformat(),"sha256":PIN,"expectedBytes":pbf.stat().st_size,"licenseId":"ODbL-1.0","licenseUrl":"https://www.openstreetmap.org/copyright","attribution":"© OpenStreetMap contributors"}
