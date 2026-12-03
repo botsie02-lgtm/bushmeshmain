@@ -26,7 +26,7 @@ Regional audit: supply trusted manifest digest through a separately approved rec
 
 Native runner on a disposable emulator only:
 
-    bash tools/qualification/navigation-v2/run_native_probe.sh SOURCE_SHA APK APK_SHA TEST_APK TEST_SHA CLASS EXPECTED_COUNT OUT
+    bash tools/qualification/navigation-v2/run_native_probe.sh SOURCE_SHA APK APK_SHA TEST_APK TEST_SHA PACKAGE CLASS EXPECTED_COUNT OUT
 
 The supplied source identity must be linked to build workflow and independently verified provenance. Use real native scenario classes from feature implementations and review their assertions before running. The runner captures raw instrumentation, logcat, meminfo, frame stats and page size. Airplane mode is not proof of zero attempted network requests: capture all app network attempts including DNS/socket failures with instrumentation or a controlled network namespace/traffic observation. Require zero. No retry until pass. Run legacy runtime script with all three BUSHMESH_REQUIRE_* flags and both native/UI modes, exactly as existing integrated workflow, on the identical APK; retain all three keyboard rounds, exact drafts, offline 1.30 font cold restart, settings, microphone and raster fixtures. Run full Jest, tsc, lint, simulator, map fixture tests, native JVM and release/instrumentation compilation. Do not alter existing approved publication conditions.
 
@@ -87,3 +87,31 @@ Use exact authorised artifact and its SHA-256, record Android API, build, ABI/pa
 30. Four-hour stationary and two-hour moving endurance; memory, battery, thermal and crash/ANR evidence.
 
 This is the proposed physical register from the initial handover, pending reconciliation with the original Master brief. No physical execution is claimed.
+
+## Independent executed evidence — 3 December 2026
+
+Baseline general CI 46802871211 and integrated qualification 46802871240 passed, including all native and UI jobs and approved baseline publication. Actual baseline APK SHA-256 independently recomputed in Worker 7 CI:
+a1dd62a108aaf68c05f7fec742d11502b66ed4990fe7f913bd9a9b8e5d932916.
+This is the existing baseline APK, not a new V2 publication.
+
+- Qualification source e8a5f0417c5bb36310a14576900683a142f97617, run 47000552351: validator unit tests 3/3 passed; route probes 0/3 passed. Sparse segment 8868.728 m exceeds 2001 m limit, a loop incorrectly reports arrival at start, unsupported runtime avoidance accepted. These are synthetic production-code counterexamples, not real-road routing measurements.
+- Qualification source d6305d0cf31b01fe2580954b4c432e1802ccf0ee, run 47000793187, static evidence artifact 15669306865: 44 baseline native libraries (11 per ABI). arm64-v8a and x86_64 all pass static alignment; eight armeabi-v7a and eight x86 libraries have 4096-byte PT_LOAD alignment. Strict all-ABI test correctly fails. Do not equate the 32-bit findings with demonstrated 64-bit runtime incompatibility; preserve all ABIs and obtain central approval for platform-specific policy. No 16 KiB runtime proof.
+- Qualification source 21ac02fb52876e2f8442d06ace4898fd90a99e22, run 47001030741, GPS job 143893405150, evidence artifact 15667939895: four independent JS contract tests passed on exact Worker 4 source d256c24ff2725bc2271b8fde5fd8e1a8a3917420 (monotonic aging and generation, future/unverified clock, cached node exclusion, reply framing). Q1 partial only, no actual node or Android instrumentation.
+- Qualification source 429a5dad917b83a077f32febc873ef2a1de5ea7f, run 47001225635, regional job 143894093707, artifact 15670455341: independently downloaded original regional source and actual Worker 2 artifact, checked 267 component identities and decoded 5278 unique MVT tile payloads (transportation 14911, transportation_name 12888, place 2133, water 4884, poi 6868). Vector file 14453445 bytes, SHA-256 0d0806384083ee65f1558e833aa87a646f277febc7ac5bfe72496404f73a3e10. Manifest SHA-256 c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1. Q2 vector-only partial pass; no search/routing or installation claim.
+
+### Worker source audit snapshot (read-only, supersedes initial branch matrix)
+
+| Worker | Exact inspected SHA | Decision |
+|---|---|---|
+| 1 | f499f6b1276010850148aa48650115382bc12db0 | Partial Q0 only. Actual renderer and isolated fixture loader inspected; no run at that SHA. |
+| 2 | ee6706658e231f5405f820c6202dc637ad07eb4f | Q2 vector-only independently passed above; pinned Planetiler 0.10.2, embedded profile 91516fdf477915b1a985015811049b9b96c7f87e, schema 3.16.0 declared. Full search/routing and auxiliary licensing unresolved. |
+| 3 | e6e9b627e64d6d507c1a77b75b1bc63eeb1f7b0e | Partial Q0; separate research backend and instrumentation inspected. Run 47000718110 dependency job 143892282749 failed at ./gradlew permission denied, exit 126; native execution not established. |
+| 4 | d256c24ff2725bc2271b8fde5fd8e1a8a3917420 | Partial Q1 independent probes 4/4; actual firmware and physical acquisition remain blocked. |
+
+Cross-worker blocker: Worker 1 isolated fixture expects region.pmtiles, source basemap and layer IDs roads/road-label/place-label/place-sprite; Worker 2 package uses high-country.pmtiles, source region, roads/road-names/places/camp-icons, different sprite and root placeholders. These exact source contracts are not directly interchangeable. Coordinate one versioned package adaptation and test label/sprite proof with genuine Worker 2 data, not merely rename files. Worker 1 measures first render with wall-clock Date.now and has a 30-second failure timeout; independent 3-second useful-frame target still requires monotonic measurement. MapLibre HTTP-call counter is useful but not whole-app network evidence.
+
+Worker 3 pins Valhalla Mobile 0.6.6 in Gradle and engine 3.9.2 in source; resolved AAR/ABI not established by failed dependency job. Cancellation invalidates delivery only, and the single cold route/outside-control instrumentation is not a 30-operation benchmark, independent access restriction test, attached BushMeshOfflineRouteEngine or reroute proof. Do not qualify these features by extrapolation.
+
+Worker 4 source intentionally prevents node telemetry from becoming live navigation; local telemetry's coordinates and independent diagnostic status do not prove atomic fix acquisition. Independent parser/selection tests do not establish BLE command compatibility, real node firmware or physical source transitions.
+
+No new field-test APK approved; no production source modified, no branch merged, no legacy gates weakened. Native Q3/Q4/Q5, actual performance budgets, physical procedures and remaining adversarial integration cases are unqualified. Reconcile physical scenario register against the original Master brief before Q5.
