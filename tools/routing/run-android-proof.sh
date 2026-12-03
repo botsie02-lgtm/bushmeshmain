@@ -14,3 +14,17 @@ grep -F 'OK (1 test)' routing-evidence/instrumentation.txt
 adb logcat -d -s BushMeshRoutingProof:I | tee routing-evidence/native-proof.txt
 grep -F NATIVE_ROUTE_PROOF routing-evidence/native-proof.txt
 adb shell dumpsys meminfo com.bushmeshmain.routingfeasibility > routing-evidence/meminfo.txt
+
+python3 - <<'PY'
+import base64,json,pathlib,re
+p=pathlib.Path("routing-evidence")
+text=(p/"instrumentation.txt").read_text()
+parts=re.findall(r"^INSTRUMENTATION_STATUS: routingProofChunk=(\d+)/(\d+):([A-Za-z0-9+/=]+)\s*$",text,re.M)
+assert parts, "missing raw native route output"
+count=int(parts[0][1])
+assert len(parts)==count and [int(x[0]) for x in parts]==list(range(count)) and all(int(x[1])==count for x in parts)
+raw=base64.b64decode("".join(x[2] for x in parts),validate=True)
+route=json.loads(raw)
+assert route["distanceMeters"]>0 and len(route["geometry"])>5 and route["maneuvers"]
+(p/"routing-proof.json").write_bytes(raw)
+PY

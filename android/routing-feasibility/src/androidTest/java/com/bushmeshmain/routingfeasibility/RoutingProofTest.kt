@@ -24,7 +24,13 @@ class RoutingProofTest {
             assertTrue(route.getDouble("distanceMeters")>1000)
             assertTrue(route.getDouble("estimatedDurationSeconds")>0)
             assertEquals("OUTSIDE_COVERAGE",calculate(-34.0,150.0,-37.105,146.251).exceptionOrNull()?.message)
-            java.io.File(context.filesDir,"routing-proof.json").writeText(route.toString())
+            val encoded=android.util.Base64.encodeToString(route.toString().toByteArray(Charsets.UTF_8),android.util.Base64.NO_WRAP)
+            val chunks=encoded.chunked(2000)
+            for ((index,chunk) in chunks.withIndex()) {
+                val evidence=android.os.Bundle()
+                evidence.putString("routingProofChunk", "${index}/${chunks.size}:$chunk")
+                InstrumentationRegistry.getInstrumentation().sendStatus(2,evidence)
+            }
             android.util.Log.i("BushMeshRoutingProof","NATIVE_ROUTE_PROOF "+route.getDouble("distanceMeters")+" "+route.getDouble("estimatedDurationSeconds")+" "+route.getLong("elapsedMs")+" "+route.getLong("pssKb"))
         }
     }

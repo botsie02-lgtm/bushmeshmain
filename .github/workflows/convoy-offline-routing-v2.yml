@@ -3,6 +3,9 @@ on:
   push:
     branches: [feature/convoy-offline-navigation-v2]
   workflow_dispatch:
+concurrency:
+  group: worker3-routing-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
@@ -26,9 +29,9 @@ jobs:
           set -eo pipefail
           mkdir -p routing-evidence
           cd android
-          ./gradlew :routingFeasibility:routingFingerprints -ProutingFeasibility --no-daemon | tee ../routing-evidence/dependency-hashes.txt
-          ./gradlew :routingFeasibility:dependencies --configuration releaseRuntimeClasspath -ProutingFeasibility --no-daemon | tee ../routing-evidence/dependencies.txt
-          ./gradlew :routingFeasibility:assembleRelease :routingFeasibility:assembleReleaseAndroidTest -ProutingFeasibility --no-daemon | tee ../routing-evidence/build.txt
+          bash ./gradlew :routingFeasibility:routingFingerprints -ProutingFeasibility --no-daemon 2>&1 | tee ../routing-evidence/dependency-hashes.txt
+          bash ./gradlew :routingFeasibility:dependencies --configuration releaseRuntimeClasspath -ProutingFeasibility --no-daemon 2>&1 | tee ../routing-evidence/dependencies.txt
+          bash ./gradlew :routingFeasibility:assembleRelease :routingFeasibility:assembleReleaseAndroidTest -ProutingFeasibility --no-daemon 2>&1 | tee ../routing-evidence/build.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -84,7 +87,7 @@ jobs:
           mkdir -p android/routing-feasibility/src/main/assets/routing
           cp routing-output/{graph.tar,config.json,manifest.json} android/routing-feasibility/src/main/assets/routing/
           cd android
-          ./gradlew :routingFeasibility:assembleRelease :routingFeasibility:assembleReleaseAndroidTest -ProutingFeasibility --no-daemon
+          bash ./gradlew :routingFeasibility:assembleRelease :routingFeasibility:assembleReleaseAndroidTest -ProutingFeasibility --no-daemon
       - name: Verify APK ABI and alignment
         run: |
           set -eo pipefail
