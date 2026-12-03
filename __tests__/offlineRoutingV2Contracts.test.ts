@@ -34,3 +34,39 @@ test('loop near destination does not declare arrival on departure',()=>{
   expect(first.status).toBe('on-route');
   expect(calculateRouteProgress(plan,point(0),{previous:first}).status).not.toBe('arrived');
 });
+
+import {convertValhallaProof, ValhallaOfflineRouteEngine, type ValhallaNativeRoutingPort} from '../src/navigation/valhallaOfflineEngine';
+import type {BushMeshRouteRequest} from '../src/navigation/offlineRouting';
+const graph='a'.repeat(64);
+const request:BushMeshRouteRequest={start:point(146,-37),destination:point(146.01,-37),via:[],profile:'car',avoid:[]};
+// Deterministic parser fixture only: never a genuine road-routing proof.
+const output={engineVersion:'3.9.2',graphSha256:graph,distanceMeters:900,estimatedDurationSeconds:60,
+  geometry:[request.start,request.destination],maneuvers:[
+    {type:1,instruction:'Depart',begin_shape_index:0,end_shape_index:1},
+    {type:4,instruction:'Arrive',begin_shape_index:1,end_shape_index:1},
+  ]};
+test('research adapter binds graph and endpoint and retains genuine instruction shape indexes',()=>{
+  const plan=convertValhallaProof(request,output,graph,'test',0);
+  expect(plan.graphSha256).toBe(graph);
+  expect(plan.maneuvers.map(m=>m.type)).toEqual(['depart','arrive']);
+  expect(plan.endpoints?.map(p=>p.displacementMeters)).toEqual([0,0]);
+  expect(()=>convertValhallaProof(request,{...output,graphSha256:'b'.repeat(64)},graph,'test',0)).toThrow();
+  expect(()=>convertValhallaProof({...request,destination:point(147,-37)},output,graph,'test',0)).toThrow();
+  expect(()=>convertValhallaProof({...request,via:[{...point(146.005,-37),id:'stop',label:null}]},output,graph,'test',0)).toThrow();
+});
+test('cancel invalidates delivery but does not make an outstanding native actor idle',async()=>{
+  let resolveNative:(value:unknown)=>void=()=>undefined;
+  const nativeResult=new Promise<unknown>(resolve=>{resolveNative=resolve;});
+  const port:ValhallaNativeRoutingPort={
+    readiness:async()=>({state:'ready',engineCommit:'a919bb6b64d61d12f79ea5466d5cf599a39714ad',graphSha256:graph}),
+    route:()=>nativeResult,cancelDelivery:async()=> 'delivery-invalidated',
+  };
+  const engine=new ValhallaOfflineRouteEngine(port);
+  const result=engine.route(request);
+  const rejection=expect(result).rejects.toMatchObject({code:'CANCELLED'});
+  await Promise.resolve();
+  await engine.cancelActiveRoute();
+  await expect(engine.route(request)).rejects.toMatchObject({code:'BUSY'});
+  resolveNative(output);
+  await rejection;
+});
