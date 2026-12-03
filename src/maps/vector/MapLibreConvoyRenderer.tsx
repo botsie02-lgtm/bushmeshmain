@@ -1,0 +1,194 @@
+import React, {useEffect, useImperativeHandle, useMemo, useRef} from 'react';
+import {View} from 'react-native';
+import {Map as NativeMap, Camera, GeoJSONSource, Layer} from '@maplibre/maplibre-react-native';
+import type {CameraRef, MapRef, PressEvent, ViewStateChangeEvent} from '@maplibre/maplibre-react-native';
+import type {Feature} from 'geojson';
+import type {
+  RendererCamera, RendererEvents, RendererFeatureHit, RendererHandle,
+  RendererPadding, RendererScene, ScreenPoint, VerifiedRenderPackage,
+} from './rendererContract';
+import {bearing, canonicalZoom, coordinate, lngLat, nativeCamera, nativeZoom, overlayFeatures} from './rendererModel';
+
+const capabilities = {rotation: true, pitch: false, featureQueries: true, vectorLabels: true};
+const operationalLayers = ['bm-lines', 'bm-points', 'bm-labels'];
+
+export interface VectorEvidence {
+  roads: number;
+  labels: number;
+  spriteFeatures: number;
+  projectionErrorPx: number;
+  elapsedMs: number;
+}
+interface Props {
+  generation: number;
+  scene: RendererScene;
+  camera: RendererCamera;
+  padding: RendererPadding;
+  pack: VerifiedRenderPackage;
+  night: boolean;
+  interactionEnabled: boolean;
+  events: RendererEvents;
+  onEvidence(evidence: VectorEvidence): void;
+  handle: React.Ref<RendererHandle>;
+}
+
+export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
+  const map = useRef<MapRef>(null);
+  const cam = useRef<CameraRef>(null);
+  const live = useRef(props);
+  live.current = props;
+  const mounted = useRef(false);
+  const sequence = useRef(0);
+  const checking = useRef(false);
+  const proved = useRef(false);
+  const start = useRef(Date.now());
+  const generation = props.generation;
+  const data = useMemo(() => overlayFeatures(props.scene), [props.scene]);
+  const style = props.night ? props.pack.nightStyle : props.pack.dayStyle;
+  function health(phase: 'initialising' | 'ready' | 'failed', errorCode?: string) {
+    if (mounted.current) live.current.events.onHealthChanged({
+      generation, kind: 'vector', phase, packId: props.pack.packId,
+      capabilities, errorCode,
+    });
+  }
+  useEffect(() => {
+    mounted.current = true;
+    proved.current = false;
+    checking.current = false;
+    start.current = Date.now();
+    health('initialising');
+    const timeout = setTimeout(() => {
+      if (!proved.current) health('failed', 'meaningful-render-timeout');
+    }, 30000);
+    return () => {mounted.current = false; clearTimeout(timeout);};
+    // Each renderer instance is mounted for exactly one generation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [generation, style]);
+
+  function active() {return mounted.current && live.current.generation === generation;}
+  async function query(point: ScreenPoint): Promise<RendererFeatureHit[]> {
+    const m = map.current;
+    if (!m || !active()) return [];
+    const p: [number, number] = [point.x, point.y];
+    const c = coordinate(await m.unproject(p));
+    const [ops, roads, places] = await Promise.all([
+      m.queryRenderedFeatures(p, {layers: operationalLayers}),
+      m.queryRenderedFeatures(p, {layers: ['roads', 'road-label']}),
+      m.queryRenderedFeatures(p, {layers: ['place-label', 'place-sprite']}),
+    ]);
+    if (!active()) return [];
+    const result: RendererFeatureHit[] = [];
+    const seen = new Set<string>();
+    const append = (f: Feature, fallback: RendererFeatureHit['kind']) => {
+      const a = f.properties ?? {};
+      const kind = fallback;
+      const id = String(a.featureId ?? a.osm_id ?? f.id ?? a.name ?? '');
+      if (!id || seen.has(kind + ':' + id)) return;
+      seen.add(kind + ':' + id);
+      result.push({kind, featureId: id, coordinate: c,
+        label: typeof a.label === 'string' ? a.label :
+          typeof a.name === 'string' ? a.name : null});
+    };
+    for (const f of ops) {
+      const k = f.properties?.kind;
+      if (k === 'self' || k === 'authorised-vehicle' || k === 'field-vehicle' ||
+          k === 'diagnostic-vehicle' || k === 'route' || k === 'waypoint') append(f, k);
+    }
+    roads.forEach(f => append(f, 'mapped-road'));
+    places.forEach(f => append(f, 'mapped-place'));
+    return result;
+  }
+  useImperativeHandle(props.handle, () => ({
+    setCamera(c, animated) {
+      if (active()) cam.current?.setStop({...nativeCamera(c), duration: animated ? 400 : 0})
+        .catch(() => health('failed', 'camera-command'));
+    },
+    fitBounds(b, padding) {
+      if (active()) cam.current?.fitBounds([b.west,b.south,b.east,b.north], {padding,duration:400});
+    },
+    async project(c) {
+      const result = await map.current?.project(lngLat(c));
+      return result && active() ? {x:result[0],y:result[1]} : null;
+    },
+    async unproject(p) {
+      const result = await map.current?.unproject([p.x,p.y]);
+      return result && active() ? coordinate(result) : null;
+    },
+    queryFeatures: query,
+  }));
+
+  async function proveRendering() {
+    const m = map.current;
+    if (!m || !active() || proved.current || checking.current) return;
+    checking.current = true;
+    try {
+      const [roads, labels, sprites, center] = await Promise.all([
+        m.queryRenderedFeatures({layers:['roads']}),
+        m.queryRenderedFeatures({layers:['road-label','place-label']}),
+        m.queryRenderedFeatures({layers:['place-sprite']}),
+        m.getCenter(),
+      ]);
+      const p = await m.project(center);
+      const back = await m.unproject(p);
+      const again = await m.project(back);
+      const error = Math.hypot(p[0]-again[0],p[1]-again[1]);
+      if (!active() || !roads.length || !labels.length || !sprites.length ||
+          !Number.isFinite(error) || error > 2) return;
+      proved.current = true;
+      live.current.onEvidence({roads:roads.length, labels:labels.length,
+        spriteFeatures:sprites.length, projectionErrorPx:error, elapsedMs:Date.now()-start.current});
+      health('ready');
+    } catch {
+      // Rendering may precede native feature readiness. Retry on a later full frame.
+    } finally {checking.current = false;}
+  }
+  async function press(event: PressEvent, long: boolean) {
+    if (!active() || !live.current.interactionEnabled) return;
+    const screenPoint = {x:event.point[0],y:event.point[1]};
+    let hits: RendererFeatureHit[] = [];
+    try {hits = await query(screenPoint);} catch { /* coordinate remains valid */ }
+    if (!active() || !live.current.interactionEnabled) return;
+    const payload = {rendererGeneration:generation, coordinate:coordinate(event.lngLat),screenPoint,hits};
+    if (long) live.current.events.onLongPress(payload);
+    else live.current.events.onPress(payload);
+  }
+  function changed(e: ViewStateChangeEvent) {
+    if (!active() || (e.userInteraction && !live.current.interactionEnabled)) return;
+    const c = live.current.camera;
+    live.current.events.onCameraChanged({rendererGeneration:generation,
+      sequence:++sequence.current, reason:e.userInteraction?'gesture':'command',
+      camera:{...c, center:coordinate(e.center), zoom:canonicalZoom(e.zoom),
+        bearingDegrees:bearing(e.bearing), pitchDegrees:e.pitch,
+        mode:e.userInteraction?'free':c.mode}});
+  }
+  return <View style={{flex:1}} pointerEvents={props.interactionEnabled?'auto':'none'}>
+    <NativeMap ref={map} mapStyle={style} androidView="texture" style={{flex:1}}
+      logo={false} attribution={false} touchPitch={false}
+      dragPan={props.interactionEnabled} touchZoom={props.interactionEnabled}
+      touchRotate={props.interactionEnabled} doubleTapZoom={props.interactionEnabled}
+      doubleTapHoldZoom={props.interactionEnabled}
+      onRegionDidChange={e=>changed(e.nativeEvent)}
+      onPress={e=>{void press(e.nativeEvent,false);}}
+      onLongPress={e=>{void press(e.nativeEvent,true);}}
+      onDidFailLoadingMap={()=>health('failed','style-load-failed')}
+      onDidFinishRenderingMapFully={()=>{void proveRendering();}}
+      onDidFinishRenderingFrameFully={()=>{void proveRendering();}}>
+      <Camera ref={cam} initialViewState={{...nativeCamera(props.camera),padding:props.padding}}
+        minZoom={nativeZoom(props.pack.minZoom)} maxZoom={nativeZoom(props.pack.maxZoom+3)} />
+      <GeoJSONSource id="bm-operational" data={data}>
+        <Layer id="bm-lines" type="line" filter={['==',['geometry-type'],'LineString']}
+          paint={{'line-color':'#286fe8','line-width':4}} />
+        <Layer id="bm-points" type="circle" filter={['==',['geometry-type'],'Point']}
+          paint={{'circle-radius':['case',['==',['get','selected'],true],10,7],
+            'circle-color':['match',['get','kind'],'self','#2570e8','authorised-vehicle','#168365',
+              'field-vehicle','#e5a32c','diagnostic-vehicle','#9b6d9b','#e05a43'],
+            'circle-opacity':['case',['==',['get','lastKnown'],true],0.45,1],
+            'circle-stroke-color':'#ffffff','circle-stroke-width':2}} />
+        <Layer id="bm-labels" type="symbol" filter={['==',['geometry-type'],'Point']}
+          layout={{'text-field':['get','label'],'text-font':['Noto Sans Regular'],
+            'text-size':12,'text-offset':[0,1.2],'text-anchor':'top'}}
+          paint={{'text-color':'#17282e','text-halo-color':'#ffffff','text-halo-width':1.5}} />
+      </GeoJSONSource>
+    </NativeMap>
+  </View>;
+}

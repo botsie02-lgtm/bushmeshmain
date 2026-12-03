@@ -1,0 +1,120 @@
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {Button, NativeModules, StyleSheet, Text, View} from 'react-native';
+import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
+import {ConvoyMap} from '../ConvoyMap';
+import type {BushMeshMapPackCatalogEntry} from '../mapPackCatalog';
+import {buildConvoyMapScene} from '../convoyMapModel';
+import {nativeMapPacks} from '../../native/NativeMapPacks';
+import {MapLibreConvoyRenderer} from './MapLibreConvoyRenderer';
+import type {VectorEvidence} from './MapLibreConvoyRenderer';
+import type {RendererCamera, RendererHandle, RendererScene, VerifiedRenderPackage} from './rendererContract';
+
+const native = NativeModules.BushMeshVectorFixture as {
+  acquire(id:string): Promise<VerifiedRenderPackage>;
+  remoteAttempts(): Promise<number>;
+  corruptFixture(): Promise<boolean>;
+};
+const home = {latitude:-37.053,longitude:146.088};
+const initialCamera: RendererCamera = {center:home,zoom:13,bearingDegrees:0,pitchDegrees:0,
+  mode:'free',orientation:'north-up'};
+const fixtureId = 'high-country-fixture-v1';
+function makeScene(step: number): RendererScene {
+  const now = Date.now();
+  const fix = (latitude:number,longitude:number) => ({latitude,longitude,receivedAtMs:now,headingDegrees:45});
+  return {revision:step,authorisedScene:buildConvoyMapScene(fix(home.latitude,home.longitude),[
+    {id:'fixture-2',label:'TEST vehicle 2',position:fix(-37.049+step*0.0002,146.096)},
+    {id:'fixture-3',label:'TEST vehicle 3',position:fix(-37.060,146.100)},
+  ],now),liveFieldPositions:[],diagnosticFieldPositions:[],selectedFeatureId:'fixture-2',
+    overlays:[{id:'fixture-line',label:'TEST geometry, not routed',kind:'route',
+      points:[home,{latitude:-37.049,longitude:146.096},{latitude:-37.060,longitude:146.100}]}]};
+}
+function Harness() {
+  const [pack,setPack] = useState<VerifiedRenderPackage|null>(null);
+  const [raster,setRaster] = useState<BushMeshMapPackCatalogEntry[]>([]);
+  const [kind,setKind] = useState<'loading'|'vector'|'raster'>('loading');
+  const [generation,setGeneration] = useState(1);
+  const [camera,setCamera] = useState(initialCamera);
+  const currentCamera = useRef(initialCamera);
+  const [scene,setScene] = useState(()=>makeScene(0));
+  const [night,setNight] = useState(false);
+  const [blocked,setBlocked] = useState(false);
+  const [phase,setPhase] = useState('initialising');
+  const [evidence,setEvidence] = useState<VectorEvidence|null>(null);
+  const [attempts,setAttempts] = useState(0);
+  const [presses,setPresses] = useState(0);
+  const [reason,setReason] = useState('');
+  const handle = useRef<RendererHandle>(null);
+  const token = useRef(0);
+  const fallback = useCallback((why:string)=>{
+    setReason(why);setKind('raster');setPhase('fallback');
+  },[]);
+  const open = useCallback(async (id:string, corrupt=false)=>{
+    const request=++token.current;
+    setKind('loading');setPhase('initialising');setEvidence(null);
+    // Unmount the old native map before replacing the fixture.
+    await new Promise<void>(resolve=>setTimeout(resolve,250));
+    try {
+      if (corrupt) await native.corruptFixture();
+      const p=await native.acquire(id);
+      if (request!==token.current) return;
+      setPack(p);setCamera(currentCamera.current);
+      setGeneration(x=>x+1);setKind('vector');
+    } catch {
+      if (request===token.current) fallback(corrupt?'corrupt package rejected':'missing or invalid package');
+    }
+  },[fallback]);
+  useEffect(()=>{
+    void nativeMapPacks.provisionBundledMaps().then(result=>{
+      if(result) setRaster([{manifest:result.manifest,artifact:result.artifact,installState:'ready',lastError:null}]);
+    }).catch(()=>{});
+    void open(fixtureId);
+    const interval=setInterval(()=>{void native.remoteAttempts().then(setAttempts);},1000);
+    return ()=>{clearInterval(interval);token.current++;};
+  },[open]);
+  const command=(mode:RendererCamera['mode'])=>{
+    let c={...currentCamera.current,mode};
+    if(mode==='follow-self') c={...c,center:home};
+    if(mode==='follow-vehicle') c={...c,center:scene.authorisedScene.points.find(p=>p.id==='fixture-2')?.coordinate??home};
+    currentCamera.current=c;setCamera(c);
+    if(mode==='frame-convoy') handle.current?.fitBounds({west:146.075,east:146.115,south:-37.075,north:-37.035},{top:40,bottom:40,left:40,right:40});
+    else handle.current?.setCamera(c,true);
+  };
+  return <SafeAreaView style={styles.root} edges={['top','bottom']}>
+    <Text style={styles.title}>BushMesh VECTOR FEASIBILITY · TEST ONLY</Text>
+    <Text style={styles.status}>{kind==='vector'&&phase==='ready'&&evidence?
+      'VECTOR_READY generation='+generation+' roads='+evidence.roads+' labels='+evidence.labels+
+      ' sprites='+evidence.spriteFeatures+' projection='+evidence.projectionErrorPx.toFixed(3)+' renderMs='+evidence.elapsedMs:
+      kind==='raster'?'RASTER_FALLBACK '+reason:'VECTOR_'+phase}</Text>
+    <Text>Remote attempts: {attempts} · Map presses: {presses} · Scene: {scene.revision}</Text>
+    <View style={styles.map}>
+      {kind==='vector'&&pack?<MapLibreConvoyRenderer key={generation} generation={generation}
+        scene={scene} camera={camera} padding={{top:0,right:0,bottom:0,left:0}}
+        pack={pack} night={night} interactionEnabled={!blocked} handle={handle}
+        onEvidence={setEvidence} events={{
+          onHealthChanged:h=>{if(h.generation===generation){setPhase(h.phase);if(h.phase==='failed')fallback(h.errorCode??'native error');}},
+          onCameraChanged:e=>{if(e.rendererGeneration===generation)currentCamera.current=e.camera;},
+          onPress:e=>{if(e.rendererGeneration===generation&&!blocked)setPresses(x=>x+1);},
+          onLongPress:e=>{if(e.rendererGeneration===generation&&!blocked)setPresses(x=>x+1);},
+        }}/>:kind==='raster'?
+        <ConvoyMap activeConvoyId={null} authorisedMembers={[]} selfFix={{...home,receivedAtMs:Date.now(),headingDegrees:null}}
+          packCatalog={raster} height={420}/>:<Text>Verifying local fixture</Text>}
+      {blocked?<View style={styles.blocker}><Text>Blocking overlay test</Text>
+        <Button title="Close overlay" onPress={()=>setBlocked(false)}/></View>:null}
+    </View>
+    <Text>© OpenStreetMap contributors · ODbL · simulated operational overlays</Text>
+    <View style={styles.row}><Button title="Cycle renderer" onPress={()=>void open(fixtureId)}/>
+      <Button title="Move vehicle" onPress={()=>setScene(s=>makeScene(s.revision+1))}/>
+      <Button title="Overlay" onPress={()=>setBlocked(true)}/></View>
+    <View style={styles.row}><Button title="Follow self" onPress={()=>command('follow-self')}/>
+      <Button title="Follow vehicle" onPress={()=>command('follow-vehicle')}/>
+      <Button title="Frame convoy" onPress={()=>command('frame-convoy')}/></View>
+    <View style={styles.row}><Button title="Day/night" onPress={()=>{setPhase('initialising');setEvidence(null);setNight(n=>!n);}}/>
+      <Button title="Missing package" onPress={()=>void open('missing')}/>
+      <Button title="Corrupt package" onPress={()=>void open(fixtureId,true)}/></View>
+  </SafeAreaView>;
+}
+export default function VectorFeasibilityApp(){return <SafeAreaProvider><Harness/></SafeAreaProvider>;}
+const styles=StyleSheet.create({root:{flex:1,backgroundColor:'#eef2f2'},title:{fontSize:16,fontWeight:'bold'},
+  status:{fontSize:13,color:'#174b38'},map:{flex:1,overflow:'hidden'},
+  row:{flexDirection:'row',justifyContent:'space-evenly'},
+  blocker:{...StyleSheet.absoluteFillObject,backgroundColor:'#e1e7e8',alignItems:'center',justifyContent:'center'}});

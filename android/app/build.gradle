@@ -7,6 +7,10 @@ apply plugin: "com.facebook.react"
  * By default you don't need to apply any configuration, just uncomment the lines you need.
  */
 react {
+    if (project.hasProperty("vectorFeasibility")) {
+        entryFile = file("../../src/maps/vector/entry.js")
+        debuggableVariants = []
+    }
     /* Folders */
     //   The root of your project, i.e. where "package.json" lives. Default is '../..'
     // root = file("../../")
@@ -65,6 +69,11 @@ android {
             resValue "string", "field_test_label", "BushMesh Radio Test"
             manifestPlaceholders = [bushMeshAppLabel: "@string/field_test_label"]
         }
+        if (project.hasProperty("vectorFeasibility")) {
+            applicationIdSuffix ".vectorfeasibility"
+            resValue "string", "vector_feasibility_label", "BushMesh Vector Feasibility"
+            manifestPlaceholders = [bushMeshAppLabel: "@string/vector_feasibility_label"]
+        }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -96,6 +105,8 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("org.maplibre.gl:android-sdk-opengl:13.6.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // Android Auto messaging notifications are built on NotificationCompat,
     // MessagingStyle, Person and RemoteInput from AndroidX Core.

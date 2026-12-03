@@ -16,6 +16,9 @@ class MainApplication : Application(), ReactApplication {
       packageList =
         PackageList(this).packages.apply {
           add(BushMeshRadioServicePackage())
+          if (packageName.endsWith(".vectorfeasibility")) {
+            add(com.bushmeshmain.vector.VectorFixturePackage())
+          }
         },
     )
   }
