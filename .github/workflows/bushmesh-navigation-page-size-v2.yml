@@ -22,6 +22,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          bash -n tools/qualification/navigation-v2/run_native_probe.sh
+          bash -n tools/qualification/navigation-v2/run_page_size_diagnostic.sh
           mkdir -p page-size-evidence
           git rev-parse HEAD > page-size-evidence/qualification-source.txt
           python3 tools/qualification/navigation-v2/prepare_page_size_input.py
