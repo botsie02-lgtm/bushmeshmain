@@ -56,8 +56,14 @@ internal object RegionalPackageStore {
     return path(filesDir.canonicalFile,"bushmesh-regional-v2/$id")
   }
   private fun syncDir(dir: File) {
-    val fd = Os.open(dir.absolutePath,OsConstants.O_RDONLY or OsConstants.O_DIRECTORY,0)
-    try { Os.fsync(fd) } finally { Os.close(fd) }
+    // Android's public SDK does not expose O_DIRECTORY. Open the directory
+    // read-only, then validate the actual descriptor before syncing it.
+    require(dir.isDirectory && dir.canonicalPath == dir.absolutePath)
+    val fd = Os.open(dir.absolutePath,OsConstants.O_RDONLY,0)
+    try {
+      require(OsConstants.S_ISDIR(Os.fstat(fd).st_mode)) { "Expected a directory descriptor" }
+      Os.fsync(fd)
+    } finally { Os.close(fd) }
   }
   private fun strings(row: JSONObject, key: String, max: Int): List<String> {
     val a = row.getJSONArray(key); require(a.length() in 0..max)
