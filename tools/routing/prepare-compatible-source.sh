@@ -34,6 +34,8 @@ cp -Lr mobile/android/valhalla/src/main/resources/. "$dest/resources/"
 test -f "$dest/resources/com/valhalla/valhalla/default.json"
 cmp mobile/apple/Sources/Valhalla/SupportData/default.json "$dest/resources/com/valhalla/valhalla/default.json"
 cp mobile/LICENSE.md "$root/routing-evidence/VALHALLA-MOBILE-LICENSE.md"
+curl -fLsS https://raw.githubusercontent.com/Rallista/valhalla-openapi-models-kotlin/41894ceef62c0a170ca007fcfc3cfcb4e2958fca/LICENSE.md -o "$root/routing-evidence/VALHALLA-MODELS-LICENSE.md"
+cmp "$root/routing-evidence/VALHALLA-MOBILE-LICENSE.md" "$root/routing-evidence/VALHALLA-MODELS-LICENSE.md"
 curl -fLsS https://raw.githubusercontent.com/valhalla/valhalla/a919bb6b64d61d12f79ea5466d5cf599a39714ad/COPYING -o "$root/routing-evidence/VALHALLA-COPYING"
 cp "$root"/routing-output/LICENCES.txt "$root/routing-evidence/OSM-LICENCES.txt"
 python3 - "$dest" <<'PY'

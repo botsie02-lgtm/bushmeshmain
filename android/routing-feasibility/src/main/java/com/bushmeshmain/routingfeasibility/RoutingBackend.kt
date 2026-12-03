@@ -28,6 +28,8 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
     // These are worker-owned, never accessed from the UI thread.
     private var actor: Valhalla? = null
     private var graphEpoch = 0L
+    @Volatile private var nativeCallsCompleted = 0L
+    fun completedNativeCalls(): Long = nativeCallsCompleted
     private val dir = File(context.filesDir,"routing-research")
     private val graph get() = File(dir,"$GRAPH_SHA.tar")
     private fun hash(file: File): String {
@@ -106,7 +108,13 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
         val immutable=locations.toList()
         return submit({calculate(immutable,if(researchComparison)300.0 else 100.0)},done)
     }
-    private fun calculate(locations:List<Pair<Double,Double>>, snapLimit:Double):JSONObject {
+    /** Source-identified restriction probes use tight snapping, never bypass costing. */
+    fun qualificationRoute(locations:List<Pair<Double,Double>>,done:(Result<JSONObject>)->Unit):Long {
+        val immutable=locations.toList()
+        return submit({calculate(immutable,10.0,10,true)},done)
+    }
+    private fun calculate(locations:List<Pair<Double,Double>>, snapLimit:Double,
+                          cutoff:Int?=null, trace:Boolean=false):JSONObject {
         fun covered(y:Double,x:Double)=y in -37.55..-36.65 && x in 146.05..147.65
         require(locations.size in 2..20) { "INVALID_LOCATIONS" }
         require(locations.all { covered(it.first,it.second) }) { "OUTSIDE_COVERAGE" }
@@ -115,9 +123,13 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
         val v=open()
         val nativeStart=android.os.SystemClock.elapsedRealtime()
         val inputs=JSONArray()
-        locations.forEach { p -> inputs.put(JSONObject().put("lat",p.first).put("lon",p.second).put("type","break").put("radius",300)) }
+        locations.forEach { p ->
+            val location=JSONObject().put("lat",p.first).put("lon",p.second).put("type","break").put("radius",cutoff?:300)
+            if(cutoff!=null)location.put("search_cutoff",cutoff)
+            inputs.put(location)
+        }
         val request=JSONObject().put("locations",inputs).put("costing","auto").put("units","kilometers").put("format","json")
-        val raw=JSONObject(v.routeRaw(request.toString()))
+        val raw=try { JSONObject(v.routeRaw(request.toString())) } finally { nativeCallsCompleted++ }
         val nativeMs=android.os.SystemClock.elapsedRealtime()-nativeStart
         val trip=raw.getJSONObject("trip")
         val summary=trip.getJSONObject("summary")
@@ -163,12 +175,23 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
         require(distance.isFinite() && distance>0 && duration.isFinite() && duration>0)
         val points=JSONArray()
         allPoints.forEach { points.put(JSONObject().put("latitude",it.first).put("longitude",it.second)) }
-        return JSONObject().put("graphSha256",GRAPH_SHA).put("engineVersion","3.9.2").put("graphEpoch",graphEpoch)
+        val output=JSONObject().put("graphSha256",GRAPH_SHA).put("engineVersion","3.9.2").put("graphEpoch",graphEpoch)
             .put("distanceMeters",distance).put("estimatedDurationSeconds",duration).put("geometry",points).put("maneuvers",allManeuvers)
             .put("legs",legs).put("endpointDisplacements",snaps).put("startSnapMeters",startSnap).put("endSnapMeters",endSnap)
             .put("snapLimitMeters",snapLimit).put("researchComparison",snapLimit>100)
             .put("elapsedMs",android.os.SystemClock.elapsedRealtime()-started).put("nativeMs",nativeMs)
             .put("pssBeforeKb",pssBefore).put("pssKb",android.os.Debug.getPss()).put("raw",raw)
+        if(trace) {
+            require(nativeLegs.length()==1)
+            val traceRequest=JSONObject().put("encoded_polyline",nativeLegs.getJSONObject(0).getString("shape"))
+                .put("costing","auto").put("shape_match","edge_walk")
+                .put("filters",JSONObject().put("action","include").put("attributes",
+                    JSONArray(listOf("edge.way_id","edge.forward","edge.id","edge.begin_shape_index","edge.end_shape_index"))))
+            val attributes=JSONObject(v.traceAttributesRaw(traceRequest.toString()))
+            require(attributes.getJSONArray("edges").length()>0)
+            output.put("edgeTrace",attributes)
+        }
+        return output
     }
     /** Reinstall the exact approved bytes; a corrupt candidate never displaces the active actor. */
     fun replaceApprovedGraph(input:()->InputStream,done:(Result<JSONObject>)->Unit):Long =

@@ -43,6 +43,7 @@ jobs:
           bash tools/routing/prepare-compatible-source.sh
           mkdir -p android/routing-feasibility/src/main/assets/routing
           cp routing-output/{graph.tar,config.json,manifest.json} android/routing-feasibility/src/main/assets/routing/
+          cp routing-evidence/{VALHALLA-COPYING,VALHALLA-MOBILE-LICENSE.md,VALHALLA-MODELS-LICENSE.md,OSM-LICENCES.txt} android/routing-feasibility/src/main/assets/routing/
           cd android
           set -o pipefail
           mkdir -p ../routing-evidence
@@ -62,6 +63,7 @@ jobs:
           stat -c 'APK_BYTES %s' "$apk" | tee routing-evidence/apk-size.txt
           sha256sum "$apk" | tee routing-evidence/APK-SHA256.txt
           python3 tools/routing/check-elf.py "$apk" | tee routing-evidence/elf.txt
+          python3 tools/routing/inspect-compatible-apk.py "$apk" | tee routing-evidence/apk-payload.txt
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
