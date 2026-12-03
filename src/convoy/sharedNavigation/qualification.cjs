@@ -211,6 +211,19 @@ function runTests(api, test) {
     t.bind(scope,now);t.ingest(incoming(),now);
     equal(t.accept(scope,event.planId,1,t.proposals(now)[0].scopeGeneration),'rejected');equal(called,0);
   });
+
+  test('a prepared cancellation response is single-use even after rebind',()=>{
+    const episode=createSimulationRecoveryEpisode(),p=new LocalRecovery(episode),s=new AdmissionSimulator(episode);
+    p.bind(scope);s.bind(scope);
+    equal(p.recordLocal(scope,control('cancel',2),now),true);
+    const response=p.prepareResponse(scope,control('state-request',1),now,true);
+    equal(response.kind,'cancel');
+    equal(s.enqueue(scope,response,now),'queued');
+    equal(s.tick(scope,now,ready,ready),'submitted-delivery-unknown');
+    s.bind(scope);
+    equal(s.enqueue(scope,response,now+30000),'recovery-bounded');
+    equal(s.snapshot().trace.length,1);
+  });
 }
 module.exports = runTests;
 if (require.main === module) runTests(require('./runtime'), require('node:test').test);

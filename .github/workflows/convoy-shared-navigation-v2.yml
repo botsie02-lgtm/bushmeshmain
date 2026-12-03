@@ -17,6 +17,8 @@ jobs:
       - run: npm ci
       - name: Standalone codec state and simulator qualification
         run: node src/convoy/sharedNavigation/qualification.cjs
+      - name: Separate Node process restart fail-closed proof
+        run: node src/convoy/sharedNavigation/restartQualification.cjs
       - name: Focused Jest
         run: npm test -- --runInBand __tests__/sharedNavigation.test.js
       - name: Full application regression

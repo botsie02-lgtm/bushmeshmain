@@ -342,13 +342,13 @@ function createSharedNavigation() {
       const kind=e.kind==='state-request'?'request':response?'response':null;
       if (e.kind==='state-snapshot' && !response) return 'recovery-bounded';
       if (kind && (!observeEpisode(this.#episode,nowMs) ||
-          (response && (response.episode!==this.#episode || response.scope!==this.#scope || response.canonical!==text)))) return 'recovery-bounded';
+          (response && (response.consumed || response.episode!==this.#episode || response.scope!==this.#scope || response.canonical!==text)))) return 'recovery-bounded';
       const key=e.kind==='state-request'?'request':e.planId;
       const old = this.#pending.get(key);
       if (old && (old.event.revision >= e.revision || old.event.kind === 'cancel')) return 'obsolete';
       if (!old && this.#pending.size >= 8) return 'capacity';
       if (kind==='request' && !reserve(this.#episode,'request',nowMs)) return 'recovery-bounded';
-      if (response) prepared.delete(event);
+      if (response) response.consumed=true;
       this.#pending.set(key,{event:e,text,kind});
       return 'queued';
     }
