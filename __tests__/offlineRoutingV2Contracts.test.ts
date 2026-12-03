@@ -1,12 +1,12 @@
 import {eligibleNavigationFix, type NavigationObservationProjection} from '../src/navigation/navigationEligibility';
 import {routeSegmentsCovered} from '../src/navigation/routeSegmentCoverage';
-import {calculateRouteProgress} from '../src/navigation/routeProgress';
+import {calculateRouteProgress, prepareRouteProgressIndex} from '../src/navigation/routeProgress';
 import type {BushMeshRoutePlan} from '../src/navigation/offlineRouting';
 import type {OfflineMapPack} from '../src/maps/offlineMapPacks';
 
 const point=(longitude:number, latitude=0)=>({latitude,longitude});
 const observation:NavigationObservationProjection={
-  version:2,source:'android-gps',evidence:'android-native-fix',latitude:-37,longitude:146,
+  version:2,source:'android-gps',evidence:'android-native-fix',sourceInstanceId:'phone',sessionGeneration:1,latitude:-37,longitude:146,
   acquiredAtMs:1000,receivedMonotonicMs:100,fixAgeUpperBoundMs:100,
   validity:'valid',freshness:'live',accuracyMeters:10,
 };
@@ -69,4 +69,27 @@ test('cancel invalidates delivery but does not make an outstanding native actor 
   await expect(engine.route(request)).rejects.toMatchObject({code:'BUSY'});
   resolveNative(output);
   await rejection;
+});
+
+test('parallel return road and switchback cannot jump ahead of the bounded progress corridor',()=>{
+  const plan:BushMeshRoutePlan={id:'switchback',engineId:'fixture',engineVersion:'1',createdAtMs:0,
+    profile:'car',geometry:[point(0),point(0.01),point(0.01,0.0001),point(0,0.0001)],
+    maneuvers:[],distanceMeters:2240,estimatedDurationSeconds:200,sourceDataVersion:'fixture'};
+  const index=prepareRouteProgressIndex(plan);
+  const first=calculateRouteProgress(plan,point(0),{index,allowArrival:false});
+  // A fix on the nearby later return leg must not jump to the destination.
+  const nearReturn=calculateRouteProgress(plan,point(0.001,0.0001),{previous:first,index});
+  expect(nearReturn.nearestSegmentIndex).toBe(0);
+  expect(nearReturn.distanceAlongRouteMeters).toBeLessThan(300);
+  expect(nearReturn.status).not.toBe('arrived');
+});
+test('final-leg arrival occurs only after traversing the preceding route corridor',()=>{
+  const plan:BushMeshRoutePlan={id:'straight',engineId:'fixture',engineVersion:'1',createdAtMs:0,
+    profile:'car',geometry:[point(0),point(0.01)],maneuvers:[],distanceMeters:1112,
+    estimatedDurationSeconds:120,sourceDataVersion:'fixture'};
+  const index=prepareRouteProgressIndex(plan);
+  let current=calculateRouteProgress(plan,point(0),{index,allowArrival:false});
+  for(let i=1;i<=10;i++)current=calculateRouteProgress(plan,point(i*0.001),{index,previous:current});
+  expect(current.status).toBe('arrived');
+  expect(current.remainingDistanceMeters).toBe(0);
 });
