@@ -4,6 +4,7 @@ on:
     branches: [feature/convoy-offline-navigation-v2]
     paths:
       - 'android/routing-feasibility/**'
+      - 'android/routing-bridge/**'
       - 'android/settings.gradle'
       - 'tools/routing/**'
       - '.github/workflows/convoy-offline-routing-v2.yml'

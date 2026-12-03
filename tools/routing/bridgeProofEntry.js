@@ -121,7 +121,12 @@ async function run(){
 }
 function Proof(){
   const [result,setResult]=useState('RUNNING');
-  useEffect(()=>{run().then(r=>{console.info('BUSHMESH_RN_ROUTING_PROOF '+JSON.stringify(r));setResult('BRIDGE_PROOF_PASS');}).catch(e=>{console.error('BUSHMESH_RN_ROUTING_FAIL '+String(e));setResult('BRIDGE_PROOF_FAIL '+String(e));});},[]);
+  useEffect(()=>{run().then(r=>{const proof=JSON.stringify(r);
+    const count=Math.ceil(proof.length/1500);
+    for(let i=0;i<count;i++){
+      console.info('BUSHMESH_RN_ROUTING_PROOF_CHUNK '+i+'/'+count+':'+proof.slice(i*1500,(i+1)*1500));
+    }
+    setResult('BRIDGE_PROOF_PASS');}).catch(e=>{console.error('BUSHMESH_RN_ROUTING_FAIL '+String(e));setResult('BRIDGE_PROOF_FAIL '+String(e));});},[]);
   return <View><Text accessibilityLabel={result}>{result}</Text></View>;
 }
 AppRegistry.registerComponent('BushMeshRoutingBridgeProof',()=>Proof);

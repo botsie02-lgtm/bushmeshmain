@@ -20,13 +20,15 @@ test "$rc" -eq 0
 grep -F 'OK (2 tests)' routing-evidence/bridge-instrumentation.txt
 grep -F 'CANONICAL_ROUTING_LEASE_PROOF' routing-evidence/bridge-logcat.txt | tee routing-evidence/canonical-routing-lease.txt
 python3 - <<'PY'
-import json,pathlib,statistics,math
+import json,pathlib,statistics,math,re
 p=pathlib.Path("routing-evidence")
 lines=(p/"bridge-logcat.txt").read_text().splitlines()
-marker="BUSHMESH_RN_ROUTING_PROOF "
-matches=[l.split(marker,1)[1] for l in lines if marker in l]
-assert len(matches)==1,matches
-value=json.loads(matches[0])
+marker="BUSHMESH_RN_ROUTING_PROOF_CHUNK "
+parts=[re.fullmatch(r"(\d+)/(\d+):(.*)",l.split(marker,1)[1]) for l in lines if marker in l]
+assert parts and all(parts), "Missing/truncated bridge proof chunks"
+count=int(parts[0][2])
+assert len(parts)==count and [int(p[1]) for p in parts]==list(range(count)) and all(int(p[2])==count for p in parts)
+value=json.loads("".join(p[3] for p in parts))
 assert value["legs"]==2 and value["geometry"]>5
 assert len(value["timings"])==30
 assert all(value[key] for key in ["admission","cancellation","staleResultRejected","corruptionRejected","leaseReacquired","outsideRejected","strictSnapRejected"])
