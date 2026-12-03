@@ -18,6 +18,8 @@ export interface VectorEvidence {
   spriteFeatures: number;
   projectionErrorPx: number;
   elapsedMs: number;
+  vehicles: number;
+  routes: number;
 }
 interface Props {
   generation: number;
@@ -122,21 +124,23 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     if (!m || !active() || proved.current || checking.current) return;
     checking.current = true;
     try {
-      const [roads, labels, sprites, center] = await Promise.all([
+      const [roads, labels, sprites, vehicles, routes, center] = await Promise.all([
         m.queryRenderedFeatures({layers:['roads']}),
         m.queryRenderedFeatures({layers:['road-label','place-label']}),
         m.queryRenderedFeatures({layers:['place-sprite']}),
+        m.queryRenderedFeatures({layers:['bm-points']}),
+        m.queryRenderedFeatures({layers:['bm-lines']}),
         m.getCenter(),
       ]);
       const p = await m.project(center);
       const back = await m.unproject(p);
       const again = await m.project(back);
       const error = Math.hypot(p[0]-again[0],p[1]-again[1]);
-      if (!active() || !roads.length || !labels.length || !sprites.length ||
+      if (!active() || !roads.length || !labels.length || !sprites.length || !vehicles.length || !routes.length ||
           !Number.isFinite(error) || error > 2) return;
       proved.current = true;
       live.current.onEvidence({roads:roads.length, labels:labels.length,
-        spriteFeatures:sprites.length, projectionErrorPx:error, elapsedMs:Date.now()-start.current});
+        spriteFeatures:sprites.length, vehicles:vehicles.length, routes:routes.length, projectionErrorPx:error, elapsedMs:Date.now()-start.current});
       health('ready');
     } catch {
       // Rendering may precede native feature readiness. Retry on a later full frame.

@@ -22,7 +22,7 @@ function makeScene(step: number): RendererScene {
   const now = Date.now();
   const fix = (latitude:number,longitude:number) => ({latitude,longitude,receivedAtMs:now,headingDegrees:45});
   return {revision:step,authorisedScene:buildConvoyMapScene(fix(home.latitude,home.longitude),[
-    {id:'fixture-2',label:'TEST vehicle 2',position:fix(-37.049+step*0.0002,146.096)},
+    {id:'fixture-2',label:'TEST vehicle 2',position:fix(-37.049+step*0.004,146.096)},
     {id:'fixture-3',label:'TEST vehicle 3',position:fix(-37.060,146.100)},
   ],now),liveFieldPositions:[],diagnosticFieldPositions:[],selectedFeatureId:'fixture-2',
     overlays:[{id:'fixture-line',label:'TEST geometry, not routed',kind:'route',
@@ -35,6 +35,8 @@ function Harness() {
   const [generation,setGeneration] = useState(1);
   const [camera,setCamera] = useState(initialCamera);
   const currentCamera = useRef(initialCamera);
+  const [observed,setObserved] = useState(initialCamera);
+  const [hit,setHit] = useState('not tested');
   const [scene,setScene] = useState(()=>makeScene(0));
   const [night,setNight] = useState(false);
   const [blocked,setBlocked] = useState(false);
@@ -79,20 +81,47 @@ function Harness() {
     if(mode==='frame-convoy') handle.current?.fitBounds({west:146.075,east:146.115,south:-37.075,north:-37.035},{top:40,bottom:40,left:40,right:40});
     else handle.current?.setCamera(c,true);
   };
+  const move=()=>{
+    const next=makeScene(scene.revision+1);setScene(next);setHit('not tested');
+    if(currentCamera.current.mode==='follow-vehicle'){
+      const c={...currentCamera.current,center:next.authorisedScene.points.find(p=>p.id==='fixture-2')?.coordinate??home};
+      currentCamera.current=c;handle.current?.setCamera(c,true);
+    }
+  };
+  const verifyVehicle=async()=>{
+    const p=scene.authorisedScene.points.find(v=>v.id==='fixture-2');
+    if(!p||!handle.current)return;
+    setHit('checking');
+    try{
+      const pixel=await handle.current.project(p.coordinate);
+      const hits=pixel?await handle.current.queryFeatures(pixel):[];
+      let previousGone=true;
+      if(scene.revision>0){
+        const previous=makeScene(scene.revision-1).authorisedScene.points.find(v=>v.id==='fixture-2');
+        const oldPixel=previous?await handle.current.project(previous.coordinate):null;
+        const oldHits=oldPixel?await handle.current.queryFeatures(oldPixel):[];
+        previousGone=!oldHits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id);
+      }
+      setHit(hits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id)&&previousGone?'PASS':'FAIL');
+    }catch{setHit('FAIL');}
+  };
+  const reset=()=>{currentCamera.current=initialCamera;setCamera(initialCamera);handle.current?.setCamera(initialCamera,false);};
   return <SafeAreaView style={styles.root} edges={['top','bottom']}>
     <Text style={styles.title}>BushMesh VECTOR FEASIBILITY · TEST ONLY</Text>
-    <Text style={styles.status}>{kind==='vector'&&phase==='ready'&&evidence?
+    <Text testID="vector-status" style={styles.status}>{kind==='vector'&&phase==='ready'&&evidence?
       'VECTOR_READY generation='+generation+' roads='+evidence.roads+' labels='+evidence.labels+
-      ' sprites='+evidence.spriteFeatures+' projection='+evidence.projectionErrorPx.toFixed(3)+' renderMs='+evidence.elapsedMs:
+      ' sprites='+evidence.spriteFeatures+' vehicles='+evidence.vehicles+' routes='+evidence.routes+' projection='+evidence.projectionErrorPx.toFixed(3)+' renderMs='+evidence.elapsedMs:
       kind==='raster'?'RASTER_FALLBACK '+reason:'VECTOR_'+phase}</Text>
-    <Text>Remote attempts: {attempts} · Map presses: {presses} · Scene: {scene.revision}</Text>
-    <View style={styles.map}>
+    <Text testID="vector-counters">Remote attempts: {attempts} · Map presses: {presses} · Scene: {scene.revision}</Text>
+    <Text testID="vector-camera">Camera: {observed.center.latitude.toFixed(5)},{observed.center.longitude.toFixed(5)} zoom={observed.zoom.toFixed(2)} bearing={observed.bearingDegrees.toFixed(2)}</Text>
+    <Text testID="vector-hit">Vehicle hit: {hit}</Text>
+    <View testID="vector-map-host" style={styles.map}>
       {kind==='vector'&&pack?<MapLibreConvoyRenderer key={generation} generation={generation}
         scene={scene} camera={camera} padding={{top:0,right:0,bottom:0,left:0}}
         pack={pack} night={night} interactionEnabled={!blocked} handle={handle}
         onEvidence={setEvidence} events={{
           onHealthChanged:h=>{if(h.generation===generation){setPhase(h.phase);if(h.phase==='failed')fallback(h.errorCode??'native error');}},
-          onCameraChanged:e=>{if(e.rendererGeneration===generation)currentCamera.current=e.camera;},
+          onCameraChanged:e=>{if(e.rendererGeneration===generation){currentCamera.current=e.camera;setObserved(e.camera);}},
           onPress:e=>{if(e.rendererGeneration===generation&&!blocked)setPresses(x=>x+1);},
           onLongPress:e=>{if(e.rendererGeneration===generation&&!blocked)setPresses(x=>x+1);},
         }}/>:kind==='raster'?
@@ -103,12 +132,13 @@ function Harness() {
     </View>
     <Text>© OpenStreetMap contributors · ODbL · simulated operational overlays</Text>
     <View style={styles.row}><Button title="Cycle renderer" onPress={()=>void open(fixtureId)}/>
-      <Button title="Move vehicle" onPress={()=>setScene(s=>makeScene(s.revision+1))}/>
+      <Button title="Move vehicle" onPress={move}/>
       <Button title="Overlay" onPress={()=>setBlocked(true)}/></View>
     <View style={styles.row}><Button title="Follow self" onPress={()=>command('follow-self')}/>
       <Button title="Follow vehicle" onPress={()=>command('follow-vehicle')}/>
       <Button title="Frame convoy" onPress={()=>command('frame-convoy')}/></View>
-    <View style={styles.row}><Button title="Day/night" onPress={()=>{setPhase('initialising');setEvidence(null);setNight(n=>!n);}}/>
+    <View style={styles.row}><Button title="Check vehicle" onPress={()=>void verifyVehicle()}/><Button title="Reset camera" onPress={reset}/></View>
+    <View style={styles.row}><Button title="Day/night" onPress={()=>{setPhase('initialising');setEvidence(null);setCamera(currentCamera.current);setGeneration(g=>g+1);setNight(n=>!n);}}/>
       <Button title="Missing package" onPress={()=>void open('missing')}/>
       <Button title="Corrupt package" onPress={()=>void open(fixtureId,true)}/></View>
   </SafeAreaView>;

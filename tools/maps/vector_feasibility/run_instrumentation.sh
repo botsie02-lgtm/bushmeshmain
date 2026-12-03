@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+out=vector-native-evidence
+mkdir -p "$out"
+pkg=com.bushmeshmain.vectorfeasibility
+apk=$(find build-input -name app-release.apk -print -quit)
+testapk=$(find build-input -name app-release-androidTest.apk -print -quit)
+test -f "$apk" && test -f "$testapk"
+sha256sum "$apk" "$testapk" | tee "$out/TESTED-APK-SHA256SUMS"
+adb install -r "$apk"
+adb install -r "$testapk"
+runner=$(adb shell pm list instrumentation | tr -d '\r' | grep "$pkg" | head -1 | sed -E 's/^instrumentation:([^ ]+).*/\1/')
+test -n "$runner"
+collect(){
+  adb logcat -d > "$out/logcat-$1.txt" || true
+  adb shell dumpsys meminfo "$pkg" > "$out/memory-$1.txt" || true
+  adb shell dumpsys gfxinfo "$pkg" framestats > "$out/frame-stats-$1.txt" || true
+  adb pull "/sdcard/Android/data/$pkg/files" "$out/screenshots-$1" || true
+}
+trap 'collect failure' EXIT
+adb shell pm clear "$pkg"
+adb shell cmd connectivity airplane-mode enable
+adb shell svc wifi disable
+adb shell svc data disable
+test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+adb logcat -c
+adb shell am instrument -w -r -e class com.bushmeshmain.vector.VectorFeasibilityUiTest "$runner" | tee "$out/instrumentation-offline.txt"
+collect offline
+grep -F 'OK (1 test)' "$out/instrumentation-offline.txt"
+grep -F 'VECTOR_FEASIBILITY_INSTRUMENTATION_PASS cycles=50' "$out/logcat-offline.txt"
+test "$(grep -c 'VECTOR_LIFECYCLE ' "$out/logcat-offline.txt")" -eq 50
+! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-offline.txt"
+adb shell pm clear "$pkg"
+adb shell cmd connectivity airplane-mode disable
+adb shell svc wifi enable
+adb shell svc data enable
+sleep 10
+adb shell dumpsys connectivity > "$out/connectivity-online.txt"
+adb logcat -c
+adb shell am instrument -w -r -e class com.bushmeshmain.vector.VectorFeasibilityUiTest -e onlineOnly true "$runner" | tee "$out/instrumentation-online.txt"
+collect online
+grep -F 'OK (1 test)' "$out/instrumentation-online.txt"
+! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
+trap - EXIT
