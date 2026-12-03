@@ -40,7 +40,16 @@ object VectorCanonicalRegionalAdapter {
           putDouble("east",r.bounds.east);putDouble("north",r.bounds.north)
         })
       }
-      return VectorRenderLeaseRegistry.register(result,lease)
+      // Prove the actual canonical store refuses removal during live acquisition.
+      require(!RegionalPackageStore.remove(context.filesDir,ID)) { "Live canonical lease failed to pin package" }
+      val vectorId=lease.manifest.components.single{it.kind=="vector-map"}.id
+      require(lease.file(vectorId).isFile)
+      android.util.Log.i("BushMeshVectorLease","CANONICAL_LEASE_PINNED handle="+r.handleId)
+      return VectorRenderLeaseRegistry.register(result,java.io.Closeable{
+        lease.close()
+        check(runCatching{lease.file(vectorId)}.isFailure) { "Closed lease still resolves files" }
+        android.util.Log.i("BushMeshVectorLease","CANONICAL_LEASE_CLOSED handle="+r.handleId)
+      })
     }catch(t:Throwable){lease.close();throw t}
   }
 }

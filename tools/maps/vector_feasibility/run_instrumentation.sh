@@ -26,6 +26,7 @@ collect(){
   adb pull "/sdcard/Android/data/$pkg/files" "$out/screenshots-$1" || true
 }
 trap 'collect failure' EXIT
+adb logcat -G 32M
 adb shell pm clear "$pkg"
 adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
@@ -65,6 +66,7 @@ done
 grep -F 'pack=openmaptiles' "$out/logcat-offline.txt"
 grep -E 'BushMeshVectorLease.*ACQUIRE handle=.*pack=bushmesh-vic-high-country-vector-v2' "$out/logcat-offline.txt"
 # Every release must follow actual native destruction unless explicitly unpublished.
-python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-offline.txt"
+python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-offline.txt" 50
+python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-online.txt" 3
 ! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
 trap - EXIT

@@ -143,6 +143,11 @@ class VectorFeasibilityUiTest {
       }
       fun verifyVisibleSymbols(name:String){
         val (v,e)=verifyLocalResources()
+        val styleEpoch=e.styleEpoch
+        fun sameGeneration(){
+          val active=VectorNativeObserver.active()
+          assertTrue("Capture must belong to the same native renderer/style epoch",active.size==1&&active.single().first===v&&active.single().second===e&&e.styleEpoch==styleEpoch)
+        }
         var nativeMap:MapLibreMap?=null
         val latch=CountDownLatch(1)
         i.runOnMainSync{v.getMapAsync{nativeMap=it;latch.countDown()}}
@@ -153,19 +158,25 @@ class VectorFeasibilityUiTest {
         fun image():Bitmap{
           var b:Bitmap?=null
           i.runOnMainSync{
+            sameGeneration()
             val texture=checkNotNull(VectorNativeObserver.texture(v))
             assertTrue("Actual TextureView must be available",texture.isAvailable&&texture.width>0&&texture.height>0)
             b=texture.bitmap
           }
           return checkNotNull(b){"TextureView returned no rendered pixels"}
         }
-        fun nextFrame(action:()->Unit){
+        fun nextFrame(ids:List<String>,hidden:Boolean,action:()->Unit){
           var before=0
-          i.runOnMainSync{before=e.fullFrames;action()}
+          i.runOnMainSync{sameGeneration();before=e.fullFrames;action()}
           val deadline=SystemClock.uptimeMillis()+10000
           var done=false
           while(!done&&SystemClock.uptimeMillis()<deadline){
-            i.runOnMainSync{done=e.fullFrames>before}
+            i.runOnMainSync{
+              sameGeneration()
+              val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+              val queryEmpty=map.queryRenderedFeatures(rect,*ids.toTypedArray()).isEmpty()
+              done=e.fullFrames>before && queryEmpty==hidden
+            }
             if(!done)SystemClock.sleep(100)
           }
           assertTrue("Expected full native frame after layer visibility change",done)
@@ -207,7 +218,7 @@ class VectorFeasibilityUiTest {
         fun snapshot(kind:String,state:String):Bitmap{
           val latch=CountDownLatch(1)
           var result:Bitmap?=null
-          i.runOnMainSync{map.snapshot{result=it;latch.countDown()}}
+          i.runOnMainSync{sameGeneration();map.snapshot{sameGeneration();result=it;latch.countDown()}}
           assertTrue("Native SDK snapshot must complete",latch.await(5,TimeUnit.SECONDS))
           val b=checkNotNull(result)
           saveImage(kind,"sdk-"+state,b)
@@ -221,7 +232,9 @@ class VectorFeasibilityUiTest {
           assertTrue("Decoded native sprite must have nontransparent pixels",(0 until atlas.height).any{y->(0 until atlas.width).any{x->android.graphics.Color.alpha(atlas.getPixel(x,y))>0}})
           atlas.recycle()
           val bounds=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
-          assertTrue("Native geographic label features required",map.queryRenderedFeatures(bounds,*labelIds.toTypedArray()).isNotEmpty())
+          val labels=map.queryRenderedFeatures(bounds,*labelIds.toTypedArray())
+          assertTrue("Native geographic label features required",labels.isNotEmpty())
+          Log.i("BushMeshVectorTest","NATIVE_LABEL_QUERY instance="+e.instance+" epoch="+styleEpoch+" camera="+map.cameraPosition+" names="+labels.map{it.getProperty("name")}.distinct().take(20))
           assertTrue("Native geographic sprite features required",map.queryRenderedFeatures(bounds,*spriteIds.toTypedArray()).isNotEmpty())
         }
         // A genuine road layer is the positive capture/visibility control, not a synthetic symbol.
@@ -232,7 +245,7 @@ class VectorFeasibilityUiTest {
           val sdkOriginal=snapshot(kind,"visible")
           val visibility=mutableMapOf<String,String>()
           try{
-            nextFrame{
+            nextFrame(ids,true){
               val style=checkNotNull(map.style)
               for(id in ids){
                 val layer=checkNotNull(style.getLayer(id)){"Missing actual geographic layer "+id}
@@ -252,7 +265,7 @@ class VectorFeasibilityUiTest {
             val sdkHidden=snapshot(kind,"hidden")
             val sdkChanged=try{diff(sdkOriginal,sdkHidden)}finally{sdkHidden.recycle()}
             val changed=try{diff(original,hidden)}finally{hidden.recycle()}
-            nextFrame{
+            nextFrame(ids,false){
               val style=checkNotNull(map.style)
               visibility.forEach{(id,value)->checkNotNull(style.getLayer(id)).setProperties(PropertyFactory.visibility(value))}
             }
@@ -293,6 +306,8 @@ class VectorFeasibilityUiTest {
         tap("Planetiler"); val second=ready(first)
         assertTrue(second.contains("pack=openmaptiles"))
         verifyVisibleSymbols("planetiler-online");noRemote();screenshot("planetiler-online");Log.i("BushMeshVectorTest",second)
+        tap("Missing package");await("vector-status"){it.startsWith("RASTER_FALLBACK")}
+        assertEquals("Online fallback must retire native leases",0,VectorRenderLeaseRegistry.activeCount())
         return
       }
       overview()

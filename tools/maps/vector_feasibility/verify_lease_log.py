@@ -10,5 +10,10 @@ for line in Path(sys.argv[1]).read_text().splitlines():
 assert events,"No actual native lease evidence"
 for handle,sequence in events.items():
     assert sequence==["ACQUIRE","BIND","NATIVE_DESTROYED","RELEASED"],(handle,sequence)
-assert len(events)>=50,len(events)
+assert len(events)>=int(sys.argv[2]),len(events)
+raw=Path(sys.argv[1]).read_text()
+canonical=re.findall(r"CANONICAL_LEASE_PINNED handle=([^\s]+)",raw)
+assert canonical,"No actual canonical lease acquisition"
+for handle in canonical:
+    assert handle in events and f"CANONICAL_LEASE_CLOSED handle={handle}" in raw,handle
 print("NATIVE_LEASE_LIFECYCLE_PASS handles="+str(len(events)))
