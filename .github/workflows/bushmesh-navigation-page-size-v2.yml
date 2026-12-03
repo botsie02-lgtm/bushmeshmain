@@ -6,6 +6,7 @@ on:
       - '.github/workflows/bushmesh-navigation-page-size-v2.yml'
       - 'tools/qualification/navigation-v2/prepare_page_size_input.py'
       - 'tools/qualification/navigation-v2/run_native_probe.sh'
+      - 'tools/qualification/navigation-v2/run_page_size_diagnostic.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,11 +30,16 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Record host capacity
+        run: |
+          free -m | tee page-size-evidence/host-memory.txt
+          cat /proc/meminfo >> page-size-evidence/host-memory.txt
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis_ps16k
           arch: x86_64
+          ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           disable-animations: true
           script: bash tools/qualification/navigation-v2/run_page_size_diagnostic.sh
