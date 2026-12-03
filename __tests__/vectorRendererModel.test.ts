@@ -1,5 +1,5 @@
 import {buildConvoyMapScene} from '../src/maps/convoyMapModel';
-import {nativeZoom,canonicalZoom,lngLat,coordinate,overlayFeatures,bearing,recordEvidenceFrame,meetsOverviewEvidence} from '../src/maps/vector/rendererModel';
+import {nativeZoom,canonicalZoom,lngLat,coordinate,overlayFeatures,bearing,recordEvidenceFrame,meetsOverviewEvidence,recordNativeEvidenceFrame} from '../src/maps/vector/rendererModel';
 import type {RendererScene} from '../src/maps/vector/rendererContract';
 test('explicit coordinate and zoom conventions round trip',()=>{
   const c={latitude:-37.053,longitude:146.088};
@@ -35,4 +35,22 @@ test('fixture readiness rejects missing symbols and requires distinct successful
   s=recordEvidenceFrame(s,4,true);expect(s.consecutive).toBe(1);
   s=recordEvidenceFrame(s,5,true);expect(s.consecutive).toBe(2);
   expect(recordEvidenceFrame(s,4,false)).toBe(s);
+});
+
+test('native readiness cannot join duplicate, stale instance or different style epoch samples',()=>{
+  let s={instance:0,styleEpoch:0,lastFrame:0,consecutive:0};
+  s=recordNativeEvidenceFrame(s,{instance:5,styleEpoch:1,frame:4},true);
+  expect(s.consecutive).toBe(1);
+  expect(recordNativeEvidenceFrame(s,{instance:5,styleEpoch:1,frame:4},true)).toBe(s);
+  s=recordNativeEvidenceFrame(s,{instance:5,styleEpoch:2,frame:1},true);
+  expect(s.consecutive).toBe(1);
+  expect(recordNativeEvidenceFrame(s,{instance:5,styleEpoch:1,frame:99},true)).toBe(s);
+  s=recordNativeEvidenceFrame(s,{instance:6,styleEpoch:1,frame:3},true);
+  expect(s.consecutive).toBe(1);
+  expect(recordNativeEvidenceFrame(s,{instance:5,styleEpoch:9,frame:99},true)).toBe(s);
+  s=recordNativeEvidenceFrame(s,{instance:6,styleEpoch:1,frame:5},false);
+  expect(s.consecutive).toBe(0);
+  s=recordNativeEvidenceFrame(s,{instance:6,styleEpoch:1,frame:8},true);
+  s=recordNativeEvidenceFrame(s,{instance:6,styleEpoch:1,frame:9},true);
+  expect(s.consecutive).toBe(2);
 });

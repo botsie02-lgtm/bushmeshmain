@@ -1,5 +1,9 @@
 package com.bushmeshmain.vector
 
+import android.graphics.PointF
+import android.graphics.RectF
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.WritableMap
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -23,6 +27,7 @@ object VectorNativeObserver {
     var sprites = 0
     var errors = 0
     var fullFrames = 0
+    var lastFrameFully = false
     var spriteUrl = ""
     val glyphRanges = linkedSetOf<String>()
     override fun toString() = "instance=$instance epoch=$styleEpoch glyphs=$glyphs sprites=$sprites errors=$errors fullFrames=$fullFrames sprite=$spriteUrl ranges=$glyphRanges"
@@ -61,6 +66,7 @@ object VectorNativeObserver {
       e.errors++;Log.e("BushMeshVectorNative","LOCAL_SPRITE_ERROR instance="+e.instance+" "+url)
     }
     view.addOnDidFinishRenderingFrameListener(MapView.OnDidFinishRenderingFrameWithStatsListener { fully,stats ->
+      e.lastFrameFully=fully
       if(fully)e.fullFrames++
       if(frames.size<20000)frames.add(listOf(e.instance,SystemClock.elapsedRealtimeNanos(),fully,stats.encodingTime,
         stats.renderingTime,stats.numDrawCalls,stats.memTextures,stats.memBuffers).joinToString(","))
@@ -70,7 +76,7 @@ object VectorNativeObserver {
     main()
     val e=checkNotNull(live[view]){"Native observer must precede style"}
     if(e.styleJson==value)return
-    e.styleJson=value;e.styleEpoch++;e.glyphs=0;e.sprites=0;e.errors=0;e.fullFrames=0;e.glyphRanges.clear();e.spriteUrl=""
+    e.styleJson=value;e.styleEpoch++;e.glyphs=0;e.sprites=0;e.errors=0;e.fullFrames=0;e.lastFrameFully=false;e.glyphRanges.clear();e.spriteUrl=""
     VectorRenderLeaseRegistry.bind(view,value)
     val j=JSONObject(value)
     require(j.getString("glyphs").startsWith("file://"))
@@ -86,6 +92,55 @@ object VectorNativeObserver {
   fun active():List<Pair<MapView,Evidence>> {
     main()
     return live.entries.filter{it.key.isAttachedToWindow}.map{it.key to it.value}
+  }
+  /** One UI-thread SDK readback, fenced to the current registered lease and
+   * style epoch. No callback can interleave the synchronous queries. This is
+   * post-frame query evidence, not a replacement for actual pixel captures. */
+  fun sampleOverview(id:String,night:Boolean,complete:(WritableMap?)->Unit) {
+    main()
+    val current=active().singleOrNull()
+    if(current==null){complete(null);return}
+    val (view,e)=current
+    fun owned()=live[view]===e && view.isAttachedToWindow &&
+      VectorRenderLeaseRegistry.ownsStyle(view,id,night,e.styleJson)
+    if(!owned() || !e.lastFrameFully || e.fullFrames==0){complete(null);return}
+    val epoch=e.styleEpoch
+    view.getMapAsync{map->
+      if(!owned() || e.styleEpoch!=epoch || !e.lastFrameFully || e.fullFrames==0){
+        complete(null)
+      }else{
+        val result=runCatching{
+          val frame=e.fullFrames
+          val target=checkNotNull(map.cameraPosition.target)
+          val zoom=map.cameraPosition.zoom
+          val rect=RectF(0f,0f,view.width.toFloat(),view.height.toFloat())
+          val roads=map.queryRenderedFeatures(rect,"roads").size
+          val labels=map.queryRenderedFeatures(rect,"road-label","place-label").size
+          val sprites=map.queryRenderedFeatures(rect,"place-sprite").size
+          val vehicles=map.queryRenderedFeatures(rect,"bm-points").size
+          val routes=map.queryRenderedFeatures(rect,"bm-lines").size
+          val projection=map.projection
+          val p=projection.toScreenLocation(target)
+          val offsets=listOf(0f to 0f,50f to 0f,-50f to 0f,0f to 50f,0f to -50f)
+          val error=offsets.maxOf{(dx,dy)->
+            val original=PointF(p.x+dx,p.y+dy)
+            val again=projection.toScreenLocation(projection.fromScreenLocation(original))
+            kotlin.math.hypot((original.x-again.x).toDouble(),(original.y-again.y).toDouble())
+          }
+          check(owned() && e.styleEpoch==epoch && e.fullFrames==frame && e.lastFrameFully)
+          Arguments.createMap().apply{
+            putInt("instance",e.instance);putInt("styleEpoch",epoch);putInt("frame",frame)
+            putInt("roads",roads);putInt("labels",labels);putInt("spriteFeatures",sprites)
+            putInt("vehicles",vehicles);putInt("routes",routes);putDouble("projectionErrorPx",error)
+            putDouble("nativeZoom",zoom)
+            putMap("center",Arguments.createMap().apply{
+              putDouble("latitude",target.latitude);putDouble("longitude",target.longitude)
+            })
+          }.also{Log.i("BushMeshVectorNative","OVERVIEW_SAMPLE instance=${e.instance} epoch=$epoch frame=$frame roads=$roads labels=$labels sprites=$sprites vehicles=$vehicles routes=$routes projection=$error zoom=$zoom")}
+        }.onFailure{Log.w("BushMeshVectorNative","OVERVIEW_SAMPLE_REJECTED",it)}.getOrNull()
+        complete(result)
+      }
+    }
   }
   fun liveCount():Int {main();return live.size}
   fun describe():String {main();return live.entries.joinToString{it.key.javaClass.name+" attached="+it.key.isAttachedToWindow+" "+it.value}}

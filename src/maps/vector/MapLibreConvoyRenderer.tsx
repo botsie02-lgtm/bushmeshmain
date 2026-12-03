@@ -7,7 +7,7 @@ import type {
   RendererCamera, RendererEvents, RendererFeatureHit, RendererHandle,
   RendererPadding, RendererScene, ScreenPoint, VerifiedRenderPackage,
 } from './rendererContract';
-import {bearing, canonicalZoom, coordinate, lngLat, nativeCamera, nativeZoom, overlayFeatures, recordEvidenceFrame} from './rendererModel';
+import {bearing, canonicalZoom, coordinate, lngLat, nativeCamera, nativeZoom, overlayFeatures, recordNativeEvidenceFrame} from './rendererModel';
 
 const capabilities = {rotation: true, pitch: false, featureQueries: true, vectorLabels: true};
 // Selection is geographic geometry, not displaced symbol-label collision boxes.
@@ -29,6 +29,23 @@ export interface VectorEvidence {
   vehicles: number;
   routes: number;
 }
+// Native qualification snapshots are read on the SDK UI thread after an
+// observed full frame, never assembled from multiple asynchronous JS queries.
+export interface NativeFrameEvidence extends Omit<VectorEvidence, 'elapsedMs'> {
+  instance: number;
+  styleEpoch: number;
+  frame: number;
+  center: RendererCamera['center'];
+  nativeZoom: number;
+}
+interface QualificationProof {
+  sample(): Promise<NativeFrameEvidence|null>;
+  accept(evidence: NativeFrameEvidence): boolean;
+}
+interface ProofEpoch {
+  cancelled: boolean;
+  qualification?: QualificationProof;
+}
 interface Props {
   generation: number;
   scene: RendererScene;
@@ -41,7 +58,7 @@ interface Props {
   onEvidence(evidence: VectorEvidence): void;
   // Optional caller-specific readiness proof. Ordinary browsing must not require
   // POIs or operational overlays in every viewport.
-  acceptEvidence?(evidence: VectorEvidence, center: RendererCamera['center']): boolean;
+  qualification?: QualificationProof;
   handle: React.Ref<RendererHandle>;
 }
 
@@ -60,16 +77,15 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   const checking = useRef(false);
   const proved = useRef(false);
   const timedOut = useRef(false);
-  const proofEpoch = useRef(0);
-  const fullFrame = useRef(0);
-  const evidenceFrames = useRef({lastFrame:0, consecutive:0});
+  const proofEpoch = useRef<ProofEpoch|null>(null);
+  const evidenceFrames = useRef({instance:0, styleEpoch:0, lastFrame:0, consecutive:0});
   const start = useRef(Date.now());
   const generation = props.generation;
   const data = useMemo(() => overlayFeatures(props.scene), [props.scene]);
   const style = props.night ? props.pack.nightStyle : props.pack.dayStyle;
   const profile = layerProfiles[props.pack.layerProfile];
   function health(phase: 'initialising' | 'ready' | 'failed', errorCode?: string) {
-    if (mounted.current) live.current.events.onHealthChanged({
+    if (active()) live.current.events.onHealthChanged({
       generation, kind: 'vector', phase, packId: props.pack.packId,
       capabilities, errorCode,
     });
@@ -78,27 +94,34 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     mounted.current = true;
     proved.current = false;
     timedOut.current = false;
-    proofEpoch.current++;
-    evidenceFrames.current = {lastFrame:0, consecutive:0};
+    const epoch: ProofEpoch = {cancelled:false, qualification:live.current.qualification};
+    proofEpoch.current = epoch;
+    evidenceFrames.current = {instance:0, styleEpoch:0, lastFrame:0, consecutive:0};
     checking.current = false;
     start.current = Date.now();
     health('initialising');
-    const retry = setInterval(()=>{if(nativeReady.current)void proveRendering();},500);
+    const retry = setInterval(()=>{if(!epoch.cancelled&&nativeReady.current)void proveRendering();},500);
     const timeout = setTimeout(() => {
-      if (!proved.current) {
+      if (!epoch.cancelled && !proved.current) {
         timedOut.current = true;
         health('failed', 'meaningful-render-timeout');
       }
     }, 30000);
     return () => {
-      mounted.current = false; nativeReady.current=false; proofEpoch.current++;
-      fullFrame.current=0; clearTimeout(timeout); clearInterval(retry);
+      // Invalidate exactly this effect's work, including unsettled native calls.
+      epoch.cancelled=true;
+      mounted.current = false; nativeReady.current=false;
+      clearTimeout(timeout); clearInterval(retry);
     };
     // Each renderer instance is mounted for exactly one generation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generation, style]);
 
-  function active() {return mounted.current && live.current.generation === generation;}
+  function active() {
+    const p=live.current;
+    return mounted.current && proofEpoch.current?.cancelled===false && p.generation===generation &&
+      p.pack.handleId===props.pack.handleId && (p.night?p.pack.nightStyle:p.pack.dayStyle)===style;
+  }
   async function query(point: ScreenPoint): Promise<RendererFeatureHit[]> {
     const m = map.current;
     if (!m || !active() || !nativeReady.current) return [];
@@ -161,14 +184,26 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     const m = map.current;
     if (!m || !active() || !nativeReady.current || proved.current || checking.current || timedOut.current) return;
     const epoch = proofEpoch.current;
-    const frame = fullFrame.current;
-    const requirement = live.current.acceptEvidence;
-    // A retry timer is not a new native rendered frame. Never count the same
-    // frame twice, including the map-fully callback preceding frame-fully.
-    if (requirement && frame <= evidenceFrames.current.lastFrame) return;
-    const currentProof = () => active() && proofEpoch.current === epoch && map.current === m && !timedOut.current;
+    if (!epoch || epoch.cancelled) return;
+    const requirement = epoch.qualification;
+    const currentProof = () => active() && !epoch.cancelled && proofEpoch.current === epoch && map.current === m && !timedOut.current;
     checking.current = true;
     try {
+      if (requirement) {
+        const sample = await requirement.sample();
+        if (!currentProof()) return;
+        if (!sample) {
+          evidenceFrames.current={...evidenceFrames.current,consecutive:0};
+          return;
+        }
+        const meaningful = sample.roads>0 && Number.isFinite(sample.projectionErrorPx) && sample.projectionErrorPx<=2;
+        evidenceFrames.current=recordNativeEvidenceFrame(evidenceFrames.current,sample,meaningful&&requirement.accept(sample));
+        if (evidenceFrames.current.consecutive<2) return;
+        proved.current=true;
+        live.current.onEvidence({...sample,elapsedMs:Date.now()-start.current});
+        health('ready');
+        return;
+      }
       const [roads, labels, sprites, vehicles, routes, center] = await Promise.all([
         m.queryRenderedFeatures({layers:profile.roads}),
         m.queryRenderedFeatures({layers:profile.labels}),
@@ -195,20 +230,13 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
         spriteFeatures:sprites.length, vehicles:vehicles.length, routes:routes.length,
         projectionErrorPx:error, elapsedMs:Date.now()-start.current};
       const meaningful = roads.length > 0 && Number.isFinite(error) && error <= 2;
-      if (requirement) {
-        // The deterministic qualification caller requires two independent
-        // successful samples on distinct native full-frame events. A missing
-        // symbol or a query failure resets the streak; no fabricated counts.
-        evidenceFrames.current = recordEvidenceFrame(evidenceFrames.current, frame,
-          meaningful && requirement(evidence, coordinate(center)));
-        if (evidenceFrames.current.consecutive < 2) return;
-      } else if (!meaningful) return;
+      if (!meaningful) return;
       proved.current = true;
       live.current.onEvidence(evidence);
       health('ready');
     } catch {
       if (currentProof() && requirement) {
-        evidenceFrames.current = recordEvidenceFrame(evidenceFrames.current, frame, false);
+        evidenceFrames.current = {...evidenceFrames.current,consecutive:0};
       }
       // Rendering may precede native feature readiness. Retry on a later full frame.
     } finally {
@@ -246,9 +274,9 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
       onRegionDidChange={e=>changed(e.nativeEvent)}
       onPress={e=>{void press(e.nativeEvent,false);}}
       onLongPress={e=>{void press(e.nativeEvent,true);}}
-      onDidFailLoadingMap={()=>{timedOut.current=true;health('failed','style-load-failed');}}
-      onDidFinishRenderingMapFully={()=>{nativeReady.current=true;void proveRendering();}}
-      onDidFinishRenderingFrameFully={()=>{fullFrame.current++;nativeReady.current=true;void proveRendering();}}>
+      onDidFailLoadingMap={()=>{if(active()){timedOut.current=true;health('failed','style-load-failed');}}}
+      onDidFinishRenderingMapFully={()=>{if(active()){nativeReady.current=true;void proveRendering();}}}
+      onDidFinishRenderingFrameFully={()=>{if(active()){nativeReady.current=true;void proveRendering();}}}>
       <Camera ref={cam} initialViewState={{...nativeCamera(props.camera),padding:props.padding}}
         minZoom={nativeZoom(props.pack.minZoom)} maxZoom={nativeZoom(props.pack.maxZoom+3)} />
       <GeoJSONSource id="bm-operational" data={data}>

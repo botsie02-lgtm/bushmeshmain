@@ -69,3 +69,14 @@ export function recordEvidenceFrame(state: {lastFrame: number; consecutive: numb
 export function meetsOverviewEvidence(e: {roads: number; labels: number; spriteFeatures: number; vehicles: number; routes: number}) {
   return e.roads > 0 && e.labels > 0 && e.spriteFeatures > 0 && e.vehicles >= 3 && e.routes > 0;
 }
+
+/** Native frame numbering is local to an instance and style epoch. Never join
+ * successes across either boundary, count a duplicate, or accept older epochs. */
+export function recordNativeEvidenceFrame(state: {instance:number;styleEpoch:number;lastFrame:number;consecutive:number}, sample: {instance:number;styleEpoch:number;frame:number}, accepted: boolean) {
+  if (sample.instance<=0 || sample.styleEpoch<=0 || sample.frame<=0 ||
+      sample.instance<state.instance || (sample.instance===state.instance && sample.styleEpoch<state.styleEpoch)) return state;
+  const same=sample.instance===state.instance && sample.styleEpoch===state.styleEpoch;
+  const previous=same?state:{lastFrame:0,consecutive:0};
+  if (sample.frame<=previous.lastFrame) return state;
+  return {instance:sample.instance,styleEpoch:sample.styleEpoch,...recordEvidenceFrame(previous,sample.frame,accepted)};
+}

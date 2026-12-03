@@ -8,7 +8,7 @@ import type {ConvoyMapPoint} from '../convoyMapModel';
 import {operationalBoundsForCoordinates} from '../operationalPicture';
 import {nativeMapPacks} from '../../native/NativeMapPacks';
 import {MapLibreConvoyRenderer} from './MapLibreConvoyRenderer';
-import type {VectorEvidence} from './MapLibreConvoyRenderer';
+import type {VectorEvidence, NativeFrameEvidence} from './MapLibreConvoyRenderer';
 import {meetsOverviewEvidence} from './rendererModel';
 import type {RendererCamera, RendererHandle, RendererScene, VerifiedRenderPackage} from './rendererContract';
 
@@ -18,6 +18,7 @@ const native = NativeModules.BushMeshVectorFixture as {
   corruptFixture(): Promise<boolean>;
   awaitDestroyed(handleId:string): Promise<boolean>;
   discardUnpublished(handleId:string): Promise<boolean>;
+  sampleOverview(handleId:string,night:boolean): Promise<NativeFrameEvidence|null>;
 };
 const home = {latitude:-37.053,longitude:146.088};
 const initialCamera: RendererCamera = {center:home,zoom:13,bearingDegrees:0,pitchDegrees:0,
@@ -69,39 +70,44 @@ function Harness() {
   const [presses,setPresses] = useState(0);
   const [reason,setReason] = useState('');
   const handle = useRef<RendererHandle>(null);
-  const token = useRef(0);
+  const token = useRef({serial:0});
   const fallback = useCallback((why:string)=>{
     setReason(why);setKind('raster');setPhase('fallback');
   },[]);
   const open = useCallback(async (id:string, corrupt=false, nextNight?:boolean)=>{
     if(transitioning.current)return;
     transitioning.current=true;
-    const request=++token.current;
+    const lifetime=token.current;
+    const request=++lifetime.serial;
     const previous=publishedPack.current;
     setKind('loading');setPhase('initialising');setEvidence(null);
     try {
       // Native post-destruction acknowledgement, not a JS delay. On timeout fail
       // closed: preserve the old handle and never mutate a live package.
       if(previous){await native.awaitDestroyed(previous.handleId);publishedPack.current=null;}
+      if(request!==lifetime.serial)return;
       if (corrupt) await native.corruptFixture();
+      if(request!==lifetime.serial)return;
       const p=await native.acquire(id);
-      if(request!==token.current){await native.discardUnpublished(p.handleId);return;}
+      if(request!==lifetime.serial){await native.discardUnpublished(p.handleId);return;}
       publishedPack.current=p;
       selectedPack.current=p.packId;
       if(nextNight!==undefined)setNight(nextNight);
       setPack(p);setCamera(currentCamera.current);
       setGeneration(x=>x+1);setKind('vector');
     } catch {
-      if (request===token.current) fallback(corrupt?'corrupt package rejected':'missing or invalid package');
+      if (request===lifetime.serial) fallback(corrupt?'corrupt package rejected':'missing or invalid package');
     } finally{transitioning.current=false;}
   },[fallback]);
   useEffect(()=>{
+    const lifetime=token.current;
+    let disposed=false;
     void nativeMapPacks.provisionBundledMaps().then(result=>{
-      if(result) setRaster([{manifest:result.manifest,artifact:result.artifact,installState:'ready',lastError:null}]);
+      if(!disposed&&result) setRaster([{manifest:result.manifest,artifact:result.artifact,installState:'ready',lastError:null}]);
     }).catch(()=>{});
     void open(fixtureId);
-    const interval=setInterval(()=>{void native.remoteAttempts().then(setAttempts);},1000);
-    return ()=>{clearInterval(interval);token.current++;};
+    const interval=setInterval(()=>{void native.remoteAttempts().then(value=>{if(!disposed)setAttempts(value);});},1000);
+    return ()=>{disposed=true;clearInterval(interval);lifetime.serial++;};
   },[open]);
   const command=(mode:RendererCamera['mode'])=>{
     let c={...currentCamera.current,mode};
@@ -167,10 +173,11 @@ function Harness() {
       {kind==='vector'&&pack?<MapLibreConvoyRenderer key={generation} generation={generation}
         scene={scene} camera={camera} padding={{top:0,right:0,bottom:0,left:0}}
         pack={pack} night={night} interactionEnabled={!blocked} handle={handle}
-        acceptEvidence={pack.layerProfile==='tippecanoe' && Math.abs(camera.zoom-initialCamera.zoom)<0.05 &&
+        qualification={pack.layerProfile==='tippecanoe' && Math.abs(camera.zoom-initialCamera.zoom)<0.05 &&
           Math.abs(camera.center.latitude-home.latitude)<0.0002 && Math.abs(camera.center.longitude-home.longitude)<0.0002 ?
-          (e,center)=>meetsOverviewEvidence(e) && Math.abs(center.latitude-home.latitude)<0.0002 &&
-            Math.abs(center.longitude-home.longitude)<0.0002 : undefined}
+          {sample:()=>native.sampleOverview(pack.handleId,night),
+            accept:e=>meetsOverviewEvidence(e) && Math.abs(e.center.latitude-home.latitude)<0.0002 &&
+              Math.abs(e.center.longitude-home.longitude)<0.0002 && Math.abs(e.nativeZoom-12)<0.05} : undefined}
         onEvidence={setEvidence} events={{
           onHealthChanged:h=>{if(h.generation===generation){setPhase(h.phase);if(h.phase==='failed')fallback(h.errorCode??'native error');}},
           onCameraChanged:e=>{if(e.rendererGeneration===generation){currentCamera.current=e.camera;setObserved(e.camera);}},

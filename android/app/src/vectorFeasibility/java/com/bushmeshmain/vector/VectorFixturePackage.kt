@@ -219,6 +219,13 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
     catch(e:Exception){promise.reject("VECTOR_LEASE_DISCARD_FAILED",e)}
   }}
   @ReactMethod
+  fun sampleOverview(id:String,night:Boolean,promise:Promise){
+    context.runOnUiQueueThread {
+      try{VectorNativeObserver.sampleOverview(id,night){promise.resolve(it)}}
+      catch(e:Exception){promise.reject("VECTOR_SAMPLE_FAILED",e)}
+    }
+  }
+  @ReactMethod
   fun remoteAttempts(promise: Promise) { promise.resolve(VectorSdkBootstrap.requests.get()) }
 
   /** Deliberate destructive test, available ONLY in the separate feasibility APK.

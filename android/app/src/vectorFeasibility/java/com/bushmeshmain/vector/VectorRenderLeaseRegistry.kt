@@ -48,6 +48,11 @@ internal object VectorRenderLeaseRegistry {
     if(e.view==null)Log.i("BushMeshVectorLease","BIND handle="+id)
     e.view=view
   }
+  /** Read-only qualification fence. No JS style or filesystem path is accepted. */
+  @Synchronized fun ownsStyle(view:MapView,id:String,night:Boolean,observedStyle:String):Boolean {
+    val e=entries[id]?:return false
+    return !e.retiring && e.view===view && observedStyle==(if(night)e.night else e.day)
+  }
   @Synchronized fun destroyed(view:MapView) {
     entries.values.singleOrNull{it.view===view}?.let{e->
       e.view=null
