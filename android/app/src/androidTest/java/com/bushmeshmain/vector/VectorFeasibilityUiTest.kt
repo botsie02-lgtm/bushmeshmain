@@ -15,10 +15,12 @@ import android.view.FrameMetrics
 import android.view.MotionEvent
 import android.view.View
 import android.view.Window
-import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import org.maplibre.android.maps.MapView
-import java.util.WeakHashMap
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.widget.TextView
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
@@ -51,28 +53,6 @@ class VectorFeasibilityUiTest {
       frames.add(metrics.getMetric(FrameMetrics.TOTAL_DURATION))
     }
     i.runOnMainSync{activity.window.addOnFrameMetricsAvailableListener(listener,Handler(thread.looper))}
-    // Listen to the actual SDK resource callbacks on every native MapView.
-    // The global-layout hook is installed before React's initial map mount.
-    data class Resources(var glyphs:Int=0,var sprites:Int=0,var errors:Int=0)
-    val resources=WeakHashMap<MapView,Resources>()
-    val nativeFrames=Collections.synchronizedList(mutableListOf<String>())
-    var instance=0
-    fun attach(v:View){
-      if(v is MapView && !resources.containsKey(v)){
-        val r=Resources();resources[v]=r
-        val id=++instance
-        v.addOnDidFinishRenderingFrameListener(MapView.OnDidFinishRenderingFrameWithStatsListener { fully,stats ->
-          if(nativeFrames.size<20000)nativeFrames.add(listOf(id,SystemClock.elapsedRealtimeNanos(),fully,stats.encodingTime,stats.renderingTime,stats.numDrawCalls,stats.memTextures,stats.memBuffers).joinToString(","))
-        })
-        v.addOnGlyphsLoadedListener { stack,start,end -> r.glyphs++;Log.i("BushMeshVectorTest","LOCAL_GLYPH_LOADED stack="+stack.joinToString()+" range="+start+"-"+end) }
-        v.addOnGlyphsErrorListener { stack,start,end -> r.errors++;Log.e("BushMeshVectorTest","LOCAL_GLYPH_ERROR stack="+stack.joinToString()+" range="+start+"-"+end) }
-        v.addOnSpriteLoadedListener { _,url -> if(url.startsWith("file://"))r.sprites++ else r.errors++;Log.i("BushMeshVectorTest","LOCAL_SPRITE_LOADED "+url) }
-        v.addOnSpriteErrorListener { _,url -> r.errors++;Log.e("BushMeshVectorTest","LOCAL_SPRITE_ERROR "+url) }
-      }
-      if(v is ViewGroup)for(j in 0 until v.childCount)attach(v.getChildAt(j))
-    }
-    val observer=ViewTreeObserver.OnGlobalLayoutListener{attach(activity.window.decorView)}
-    i.runOnMainSync{activity.window.decorView.viewTreeObserver.addOnGlobalLayoutListener(observer);attach(activity.window.decorView)}
     try {
       fun text(tag:String):String {
         var result=""
@@ -133,30 +113,106 @@ class VectorFeasibilityUiTest {
         val line=await("vector-camera"){it.startsWith("Camera:")}
         return Regex("-?[0-9]+\\.[0-9]+").findAll(line).map{it.value.toDouble()}.toList()
       }
-      fun verifyLocalResources(){
+      fun verifyLocalResources():Pair<MapView,VectorNativeObserver.Evidence>{
         val deadline=SystemClock.uptimeMillis()+15000
-        var passed=false;var details=""
-        while(SystemClock.uptimeMillis()<deadline&&!passed){
+        var found:Pair<MapView,VectorNativeObserver.Evidence>?=null
+        var details=""
+        while(SystemClock.uptimeMillis()<deadline&&found==null){
           i.runOnMainSync{
-            val active=resources.entries.filter{it.key.isAttachedToWindow}
-            details=active.joinToString{it.value.toString()}
-            passed=active.size==1&&active.single().value.let{it.glyphs>0&&it.sprites>0&&it.errors==0}
+            val active=VectorNativeObserver.active()
+            details=VectorNativeObserver.describe()
+            if(active.size==1){
+              val (v,e)=active.single()
+              val expected=org.json.JSONObject(e.styleJson.ifEmpty{"{}"}).optString("sprite")
+              if(e.styleEpoch>0&&e.glyphs>0&&e.sprites>0&&e.errors==0&&e.fullFrames>0&&
+                e.glyphRanges.any{it.contains("Noto Sans Regular")&&it.endsWith("0-255")}&&
+                expected.startsWith("file://")&&e.spriteUrl.startsWith(expected)&&
+                VectorNativeObserver.hasTexture(v))found=v to e
+            }
           }
-          if(!passed)SystemClock.sleep(100)
+          if(found==null)SystemClock.sleep(100)
         }
-        assertTrue("Actual native local glyph/sprite load callbacks required: "+details,passed)
+        assertNotNull("Actual native local glyph/sprite load callbacks required: "+details,found)
+        Log.i("BushMeshVectorTest","RESOURCE_PROOF "+details)
+        return checkNotNull(found)
+      }
+      fun verifyVisibleSymbols(name:String){
+        val (v,e)=verifyLocalResources()
+        var nativeMap:MapLibreMap?=null
+        val latch=CountDownLatch(1)
+        i.runOnMainSync{v.getMapAsync{nativeMap=it;latch.countDown()}}
+        assertTrue("Actual SDK map required",latch.await(5,TimeUnit.SECONDS))
+        val map=checkNotNull(nativeMap)
+        val rect=Rect()
+        i.runOnMainSync{assertTrue(v.getGlobalVisibleRect(rect))}
+        fun image():Bitmap{
+          val full=checkNotNull(i.uiAutomation.takeScreenshot())
+          try{return Bitmap.createBitmap(full,rect.left,rect.top,rect.width(),rect.height())}
+          finally{full.recycle()}
+        }
+        fun nextFrame(action:()->Unit){
+          var before=0
+          i.runOnMainSync{before=e.fullFrames;action()}
+          val deadline=SystemClock.uptimeMillis()+10000
+          var done=false
+          while(!done&&SystemClock.uptimeMillis()<deadline){
+            i.runOnMainSync{done=e.fullFrames>before}
+            if(!done)SystemClock.sleep(100)
+          }
+          assertTrue("Expected full native frame after layer visibility change",done)
+          SystemClock.sleep(350)
+        }
+        fun diff(a:Bitmap,b:Bitmap):Int{
+          assertEquals(a.width,b.width);assertEquals(a.height,b.height)
+          var count=0
+          for(y in 0 until a.height)for(x in 0 until a.width){
+            val p=a.getPixel(x,y);val q=b.getPixel(x,y)
+            if(maxOf(kotlin.math.abs(android.graphics.Color.red(p)-android.graphics.Color.red(q)),
+              kotlin.math.abs(android.graphics.Color.green(p)-android.graphics.Color.green(q)),
+              kotlin.math.abs(android.graphics.Color.blue(p)-android.graphics.Color.blue(q)))>=20)count++
+          }
+          return count
+        }
+        val planetiler=text("vector-status").contains("pack=openmaptiles")
+        val labelIds=if(planetiler)listOf("places","road-names","poi-names") else listOf("road-label","place-label")
+        val spriteIds=if(planetiler)listOf("camp-icons") else listOf("place-sprite")
+        for((kind,ids) in listOf("labels" to labelIds,"sprites" to spriteIds)){
+          val original=image()
+          val visibility=mutableMapOf<String,String>()
+          try{
+            nextFrame{
+              val style=checkNotNull(map.style)
+              for(id in ids){
+                val layer=checkNotNull(style.getLayer(id)){"Missing actual geographic layer "+id}
+                visibility[id]=layer.visibility.value?:Property.VISIBLE
+                layer.setProperties(PropertyFactory.visibility(Property.NONE))
+              }
+            }
+            val hidden=image()
+            val changed=try{diff(original,hidden)}finally{hidden.recycle()}
+            nextFrame{
+              val style=checkNotNull(map.style)
+              visibility.forEach{(id,value)->checkNotNull(style.getLayer(id)).setProperties(PropertyFactory.visibility(value))}
+            }
+            val restored=image()
+            val restoredDiff=try{diff(original,restored)}finally{restored.recycle()}
+            assertTrue("Actual "+kind+" pixels absent in instance "+e.instance+": changed="+changed,changed>=20)
+            assertTrue("Layer restoration failed: restored="+restoredDiff+" changed="+changed,restoredDiff<changed)
+            Log.i("BushMeshVectorTest","VISIBLE_SYMBOL_PROOF "+name+" instance="+e.instance+" kind="+kind+" changed="+changed+" restoredDiff="+restoredDiff)
+          }finally{original.recycle()}
+        }
       }
       var first=ready()
       noRemote()
       // Recreate with monitor installed so resource callbacks cannot be missed
       // during synchronous initial activity startup. This is an extra cycle.
-      tap("Cycle renderer");first=ready(first);verifyLocalResources()
+      tap("Cycle renderer");first=ready(first);verifyVisibleSymbols("tippecanoe")
       screenshot(if(online)"vector-online" else "vector-offline")
       Log.i("BushMeshVectorTest",first)
       if(online) {
         tap("Planetiler"); val second=ready(first)
         assertTrue(second.contains("pack=openmaptiles"))
-        verifyLocalResources();noRemote();screenshot("planetiler-online");Log.i("BushMeshVectorTest",second)
+        verifyVisibleSymbols("planetiler-online");noRemote();screenshot("planetiler-online");Log.i("BushMeshVectorTest",second)
         return
       }
       tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
@@ -223,7 +279,7 @@ class VectorFeasibilityUiTest {
       val bearingDelta=kotlin.math.abs(camera()[3]-rotation)
       assertTrue("Rotation did not change bearing",minOf(bearingDelta,360-bearingDelta)>10.0)
       tap("Reset camera");SystemClock.sleep(800)
-      tap("Day/night");first=ready(first);screenshot("vector-night")
+      tap("Day/night");first=ready(first);verifyVisibleSymbols("tippecanoe-night");screenshot("vector-night")
       tap("Day/night");first=ready(first)
       val measures=File(output,"vector-lifecycle.csv")
       measures.writeText("cycle,pssKb,nativeHeapBytes,status\n")
@@ -251,8 +307,8 @@ class VectorFeasibilityUiTest {
       }
       tap("Planetiler");first=ready(first)
       assertTrue(first.contains("pack=openmaptiles"))
-      verifyLocalResources();noRemote();screenshot("planetiler-offline");Log.i("BushMeshVectorTest",first)
-      tap("Day/night");first=ready(first);screenshot("planetiler-night")
+      verifyVisibleSymbols("planetiler-offline");noRemote();screenshot("planetiler-offline");Log.i("BushMeshVectorTest",first)
+      tap("Day/night");first=ready(first);verifyVisibleSymbols("planetiler-night");screenshot("planetiler-night")
       tap("Day/night");first=ready(first)
       tap("Tippecanoe");first=ready(first)
       assertTrue(first.contains("pack=tippecanoe"))
@@ -272,12 +328,13 @@ class VectorFeasibilityUiTest {
       }
       throw e
     } finally{
-      i.runOnMainSync{activity.window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(observer);activity.window.removeOnFrameMetricsAvailableListener(listener);activity.finish()}
+      i.runOnMainSync{activity.window.removeOnFrameMetricsAvailableListener(listener);activity.finish()}
       thread.quitSafely();thread.join(3000)
       val snapshot=synchronized(frames){frames.toList()}
       File(output,"window-frame-duration-nanos.csv").writeText("durationNanos\n"+snapshot.joinToString("\n"))
-      val nativeSnapshot=synchronized(nativeFrames){nativeFrames.toList()}
-      File(output,"maplibre-native-frames.csv").writeText("instance,elapsedNanos,fully,encodingSeconds,renderingSeconds,drawCalls,textureBytes,bufferBytes\n"+nativeSnapshot.joinToString("\n"))
+      var nativeCsv=""
+      i.runOnMainSync{nativeCsv=VectorNativeObserver.frameCsv()}
+      File(output,"maplibre-native-frames.csv").writeText(nativeCsv)
     }
   }
 }

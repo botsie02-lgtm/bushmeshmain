@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""Instrument the exact pinned wrapper only in the isolated feasibility build.
+No changes to map rendering, style handling, dependencies or production builds.
+"""
+from pathlib import Path
+import hashlib,json
+p=Path("node_modules/@maplibre/maplibre-react-native")
+assert json.loads((p/"package.json").read_text())["version"]=="11.5.1"
+f=p/"android/src/main/java/org/maplibre/reactnative/components/mapview/MLRNMapView.kt"
+s=f.read_text()
+before=hashlib.sha256(s.encode()).hexdigest()
+hook='''        if (context.packageName.endsWith(".vectorfeasibility")) {
+            Class.forName("com.bushmeshmain.vector.VectorNativeObserver")
+                .getMethod("attach", MapView::class.java).invoke(null, this)
+        }
+'''
+destroy='''        if (context.packageName.endsWith(".vectorfeasibility")) {
+            Class.forName("com.bushmeshmain.vector.VectorNativeObserver")
+                .getMethod("detach", MapView::class.java).invoke(null, this)
+        }
+'''
+style='''        if (context.packageName.endsWith(".vectorfeasibility") && value != null) {
+            Class.forName("com.bushmeshmain.vector.VectorNativeObserver")
+                .getMethod("style", MapView::class.java, String::class.java).invoke(null, this, value)
+        }
+'''
+for old,new in [
+ ("    init {\n        onCreate(null)", "    init {\n"+hook+"        onCreate(null)"),
+ ("    override fun onDestroy() {\n        super.onDestroy()", "    override fun onDestroy() {\n"+destroy+"        super.onDestroy()"),
+ ("    fun setReactMapStyle(value: String?) {\n", "    fun setReactMapStyle(value: String?) {\n"+style),
+]:
+    assert s.count(old)==1,old
+    s=s.replace(old,new)
+f.write_text(s)
+print("MAPLIBRE_OBSERVER_PATCH version=11.5.1 before="+before+" after="+hashlib.sha256(s.encode()).hexdigest())
