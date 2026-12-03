@@ -429,7 +429,38 @@ class VectorFeasibilityUiTest {
         first=ready(first)
         requireOverviewEvidence(first)
         noRemote()
-        val instance=verifyLocalResources().second.instance
+        val (view,proof)=verifyLocalResources()
+        val instance=proof.instance
+        // Independently read the current SDK map after JS qualification.
+        // A successful JS evidence snapshot alone cannot establish native
+        // camera identity, current style, or the continued presence of symbols.
+        val latch=CountDownLatch(1)
+        var currentMap:MapLibreMap?=null
+        i.runOnMainSync{view.getMapAsync{currentMap=it;latch.countDown()}}
+        assertTrue("Lifecycle native map readback",latch.await(5,TimeUnit.SECONDS))
+        i.runOnMainSync{
+          val active=VectorNativeObserver.active()
+          assertTrue("Lifecycle evidence must belong to the current native instance",
+            active.size==1 && active.single().first===view && active.single().second===proof)
+          val map=checkNotNull(currentMap)
+          val c=map.cameraPosition
+          val target=checkNotNull(c.target)
+          assertTrue("Lifecycle native overview camera",
+            kotlin.math.abs(target.latitude+37.053)<0.0002 &&
+              kotlin.math.abs(target.longitude-146.088)<0.0002 &&
+              kotlin.math.abs(c.zoom-12.0)<0.05)
+          val rect=android.graphics.RectF(0f,0f,view.width.toFloat(),view.height.toFloat())
+          val roads=map.queryRenderedFeatures(rect,"roads").size
+          val labels=map.queryRenderedFeatures(rect,"road-label","place-label").size
+          val sprites=map.queryRenderedFeatures(rect,"place-sprite").size
+          val vehicles=map.queryRenderedFeatures(rect,"bm-points").size
+          val routes=map.queryRenderedFeatures(rect,"bm-lines").size
+          Log.i("BushMeshVectorTest","LIFECYCLE_NATIVE_FRAME cycle="+cycle+" instance="+instance+
+            " epoch="+proof.styleEpoch+" fullFrames="+proof.fullFrames+" roads="+roads+" labels="+labels+
+            " sprites="+sprites+" vehicles="+vehicles+" routes="+routes)
+          assertTrue("Lifecycle current native overview feature evidence",
+            proof.fullFrames>0 && roads>0 && labels>0 && sprites>0 && vehicles>=3 && routes>0)
+        }
         assertTrue("Lifecycle requires new native MapView instance",instance>lastInstance)
         assertEquals("Only current renderer lease may remain",1,VectorRenderLeaseRegistry.activeCount())
         lastInstance=instance

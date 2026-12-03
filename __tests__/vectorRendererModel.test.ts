@@ -1,5 +1,5 @@
 import {buildConvoyMapScene} from '../src/maps/convoyMapModel';
-import {nativeZoom,canonicalZoom,lngLat,coordinate,overlayFeatures,bearing} from '../src/maps/vector/rendererModel';
+import {nativeZoom,canonicalZoom,lngLat,coordinate,overlayFeatures,bearing,recordEvidenceFrame,meetsOverviewEvidence} from '../src/maps/vector/rendererModel';
 import type {RendererScene} from '../src/maps/vector/rendererContract';
 test('explicit coordinate and zoom conventions round trip',()=>{
   const c={latitude:-37.053,longitude:146.088};
@@ -17,4 +17,22 @@ test('field provenance separate; invalid route cannot bridge a gap',()=>{
     overlays:[{id:'bad',kind:'route',label:'bad',points:[fix,{latitude:NaN,longitude:0},fix]}]};
   const f=overlayFeatures(scene).features;
   expect(f.map(x=>x.id)).toEqual(['self:self','authorised-vehicle:a','field-vehicle:a']);
+});
+
+test('fixture readiness rejects missing symbols and requires distinct successful full frames',()=>{
+  const good={roads:1664,labels:2,spriteFeatures:1,vehicles:3,routes:1};
+  expect(meetsOverviewEvidence({...good,spriteFeatures:0})).toBe(false);
+  expect(meetsOverviewEvidence({...good,labels:0})).toBe(false);
+  expect(meetsOverviewEvidence({...good,roads:0})).toBe(false);
+  expect(meetsOverviewEvidence({...good,vehicles:2})).toBe(false);
+  expect(meetsOverviewEvidence({...good,routes:0})).toBe(false);
+  expect(meetsOverviewEvidence(good)).toBe(true);
+  let s={lastFrame:0,consecutive:0};
+  s=recordEvidenceFrame(s,1,false);expect(s.consecutive).toBe(0);
+  s=recordEvidenceFrame(s,2,true);expect(s.consecutive).toBe(1);
+  expect(recordEvidenceFrame(s,2,true)).toBe(s);
+  s=recordEvidenceFrame(s,3,false);expect(s.consecutive).toBe(0);
+  s=recordEvidenceFrame(s,4,true);expect(s.consecutive).toBe(1);
+  s=recordEvidenceFrame(s,5,true);expect(s.consecutive).toBe(2);
+  expect(recordEvidenceFrame(s,4,false)).toBe(s);
 });

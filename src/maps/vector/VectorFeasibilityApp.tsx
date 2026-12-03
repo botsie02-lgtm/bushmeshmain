@@ -9,6 +9,7 @@ import {operationalBoundsForCoordinates} from '../operationalPicture';
 import {nativeMapPacks} from '../../native/NativeMapPacks';
 import {MapLibreConvoyRenderer} from './MapLibreConvoyRenderer';
 import type {VectorEvidence} from './MapLibreConvoyRenderer';
+import {meetsOverviewEvidence} from './rendererModel';
 import type {RendererCamera, RendererHandle, RendererScene, VerifiedRenderPackage} from './rendererContract';
 
 const native = NativeModules.BushMeshVectorFixture as {
@@ -166,6 +167,10 @@ function Harness() {
       {kind==='vector'&&pack?<MapLibreConvoyRenderer key={generation} generation={generation}
         scene={scene} camera={camera} padding={{top:0,right:0,bottom:0,left:0}}
         pack={pack} night={night} interactionEnabled={!blocked} handle={handle}
+        acceptEvidence={pack.layerProfile==='tippecanoe' && Math.abs(camera.zoom-initialCamera.zoom)<0.05 &&
+          Math.abs(camera.center.latitude-home.latitude)<0.0002 && Math.abs(camera.center.longitude-home.longitude)<0.0002 ?
+          (e,center)=>meetsOverviewEvidence(e) && Math.abs(center.latitude-home.latitude)<0.0002 &&
+            Math.abs(center.longitude-home.longitude)<0.0002 : undefined}
         onEvidence={setEvidence} events={{
           onHealthChanged:h=>{if(h.generation===generation){setPhase(h.phase);if(h.phase==='failed')fallback(h.errorCode??'native error');}},
           onCameraChanged:e=>{if(e.rendererGeneration===generation){currentCamera.current=e.camera;setObserved(e.camera);}},

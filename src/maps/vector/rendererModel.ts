@@ -58,3 +58,14 @@ export function overlayFeatures(scene: RendererScene): FeatureCollection {
   }
   return {type: 'FeatureCollection', features};
 }
+
+/** A qualification sample is attributable to one distinct native full-frame event. */
+export function recordEvidenceFrame(state: {lastFrame: number; consecutive: number}, frame: number, accepted: boolean) {
+  if (frame <= state.lastFrame) return state;
+  return {lastFrame: frame, consecutive: accepted ? state.consecutive + 1 : 0};
+}
+
+/** Deterministic fixture overview contract, not a general cartographic requirement. */
+export function meetsOverviewEvidence(e: {roads: number; labels: number; spriteFeatures: number; vehicles: number; routes: number}) {
+  return e.roads > 0 && e.labels > 0 && e.spriteFeatures > 0 && e.vehicles >= 3 && e.routes > 0;
+}

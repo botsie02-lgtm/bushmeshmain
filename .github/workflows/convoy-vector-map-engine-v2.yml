@@ -41,6 +41,8 @@ jobs:
         run: |
           npx tsc --noEmit
           npx jest --runInBand __tests__/vectorRendererModel.test.ts
+      - name: ESLint full application
+        run: npm run lint
       - name: Full application regression suite
         run: |
           set -euo pipefail
@@ -103,7 +105,7 @@ jobs:
       - name: Checkout exact Worker 2.1 canonical lease implementation
         uses: actions/checkout@v4
         with:
-          ref: f7480ca503a770e88b4b4a898fd3dfbe7d87862e
+          ref: bc5947fcbf9aedd28d2bc3e2197593a2c56691b8
           path: worker2-contract-source
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -111,17 +113,19 @@ jobs:
             android/app/src/main/java/com/bushmeshmain/regional/RegionalPackageStore.kt
             android/app/src/main/java/com/bushmeshmain/regional/RegionalVectorInspection.kt
             android/app/src/main/java/com/bushmeshmain/regional/RegionalDestinationSearch.kt
+            android/app/src/main/java/com/bushmeshmain/regional/RegionalRoutingInspection.kt
       - name: Stage exact canonical sources for feasibility-only compilation
         run: |
           set -euo pipefail
-          test "$(git -C worker2-contract-source rev-parse HEAD)" = f7480ca503a770e88b4b4a898fd3dfbe7d87862e
+          test "$(git -C worker2-contract-source rev-parse HEAD)" = bc5947fcbf9aedd28d2bc3e2197593a2c56691b8
           from=worker2-contract-source/android/app/src/main/java/com/bushmeshmain/regional
           to=android/app/build/generated/vector-worker2/java/com/bushmeshmain/regional
           mkdir -p "$to"
-          test "$(git hash-object "$from/RegionalPackageStore.kt")" = 97685b6be9632ecf762d159221c2b5fbc46ef12b
+          test "$(git hash-object "$from/RegionalPackageStore.kt")" = 9bfa2615e52e0ff74d7335a6c165b71f650ebf8e
           test "$(git hash-object "$from/RegionalVectorInspection.kt")" = bc16a5b5922997bc1ffab7d49e1ae4e83eef422e
           test "$(git hash-object "$from/RegionalDestinationSearch.kt")" = 8e9dc57233aa1745416035e21360c07167e58259
-          cp "$from/"{RegionalPackageStore,RegionalVectorInspection,RegionalDestinationSearch}.kt "$to/"
+          test "$(git hash-object "$from/RegionalRoutingInspection.kt")" = b252c9653dea4d33e6371c17de2a064325497735
+          cp "$from/"{RegionalPackageStore,RegionalVectorInspection,RegionalDestinationSearch,RegionalRoutingInspection}.kt "$to/"
           sha256sum "$to/"*.kt | tee evidence/worker2-canonical-sources.sha256
       - name: Actual Android debug and release compile
         working-directory: android
