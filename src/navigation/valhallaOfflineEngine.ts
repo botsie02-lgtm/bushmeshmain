@@ -37,6 +37,8 @@ export interface ValhallaNativeRoutingPort {
   readiness(): Promise<NativeRoutingReadiness>;
   route(request: BushMeshRouteRequest): Promise<unknown>;
   cancelDelivery(): Promise<'delivery-invalidated'>;
+  /** Owner stops submission, invalidates delivery, awaits outstanding settlement, then releases. */
+  releaseGraph?(): Promise<void>;
 }
 const revision='a919bb6b64d61d12f79ea5466d5cf599a39714ad';
 const shaPattern=/^[0-9a-f]{64}$/;

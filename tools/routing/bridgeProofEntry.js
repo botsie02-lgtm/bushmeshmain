@@ -22,9 +22,24 @@ async function run(){
   rejected=false;
   try{await native.route(JSON.stringify({...request,researchComparison:true}));}catch(e){rejected=e.code==='INVALID_REQUEST';}
   assert(rejected,'research option rejected');
+  rejected=false;
+  try{await engine.route({...request,start:{latitude:-34,longitude:150}});}catch(error){rejected=error.code==='OUTSIDE_COVERAGE';}
+  assert(rejected,'outside coverage');
+  // JS generation invalidation is deterministic even if JNI completes before cancellation reaches native.
+  const obsolete=engine.route(via).then(()=>false,error=>error.code==='CANCELLED');
+  await engine.cancelActiveRoute();
+  assert(await obsolete,'obsolete bridge request not rejected');
   const timings=[];
   for(let i=0;i<30;i++){const t=global.performance.now();const p=await engine.route(request);assert(p.geometry.length>5,'empty route');timings.push(global.performance.now()-t);}
-  return {distanceMeters:plan.distanceMeters,legs:plan.legs.length,geometry:plan.geometry.length,graph:plan.graphSha256,timings};
+  const old=JSON.parse(await native.readiness());
+  await port.releaseGraph();
+  const fresh=JSON.parse(await native.readiness());
+  assert(fresh.graphEpoch>old.graphEpoch && fresh.graphSha256===old.graphSha256,'lease reacquisition');
+  const again=await engine.route(request);
+  assert(again.distanceMeters>0,'route after release');
+  await port.releaseGraph();
+  return {distanceMeters:plan.distanceMeters,legs:plan.legs.length,geometry:plan.geometry.length,graph:plan.graphSha256,timings,
+    cancellation:true,leaseReacquired:true,outsideRejected:true,strictSnapRejected:true};
 }
 function Proof(){
   const [result,setResult]=useState('RUNNING');

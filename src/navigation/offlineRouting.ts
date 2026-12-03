@@ -132,6 +132,9 @@ export function validateRouteRequest(request: BushMeshRouteRequest): void {
   ) {
     throw new Error('Bushmesh route waypoint metadata is invalid.');
   }
+  if(new Set(request.via.map(point=>point.id)).size!==request.via.length) {
+    throw new Error('Bushmesh route waypoint identities contain duplicates.');
+  }
   if (
     !['4wd-standard', '4wd-conservative', 'car', 'walking'].includes(
       request.profile,

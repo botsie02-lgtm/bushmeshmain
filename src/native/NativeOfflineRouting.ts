@@ -7,6 +7,7 @@ type RoutingModule = {
   readiness(): Promise<string>;
   route(requestJson: string): Promise<string>;
   cancelDelivery(): Promise<'delivery-invalidated'>;
+  releaseGraph(): Promise<string>;
 };
 export function createNativeRoutingPort(): ValhallaNativeRoutingPort | null {
   const module = NativeModules.BushMeshOfflineRouting as RoutingModule | undefined;
@@ -37,5 +38,9 @@ export function createNativeRoutingPort(): ValhallaNativeRoutingPort | null {
       return JSON.parse(result);
     },
     cancelDelivery: () => module.cancelDelivery(),
+    async releaseGraph():Promise<void>{
+      const result=JSON.parse(await module.releaseGraph());
+      if(result.state!=='released')throw new OfflineRoutingError('INTERNAL_ERROR','Graph release did not settle.');
+    },
   };
 }

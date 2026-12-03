@@ -68,6 +68,7 @@ internal class RoutingBackend(private val context: Context, private val graphSou
     }
     private fun open(): Valhalla {
         actor?.let { return it }
+        check(graphLease==null) { "GRAPH_LEASE_RELEASE_REQUIRED" }
         if(graphSource!=null) {
             val lease=graphSource.acquire()
             try {
@@ -122,6 +123,10 @@ internal class RoutingBackend(private val context: Context, private val graphSou
         JSONObject().put("state","ready").put("engineCommit",REVISION).put("graphSha256",GRAPH_SHA)
             .put("graphEpoch",graphEpoch).put("packageId",graphLease?.packageId ?: "research")
             .put("manifestSha256",graphLease?.manifestSha256 ?: "")
+    },done)
+    fun releaseGraph(done:(Result<JSONObject>)->Unit):Long=submit({
+        closeActor()
+        JSONObject().put("state","released").put("graphEpoch",graphEpoch)
     },done)
     @Synchronized private fun submit(work:()->JSONObject,done:(Result<JSONObject>)->Unit):Long {
         check(!closed) { "CLOSED" }

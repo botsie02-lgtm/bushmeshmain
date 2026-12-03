@@ -22,7 +22,7 @@ internal class BushMeshRoutingModule(context:ReactApplicationContext, source:Rou
         val message=error.message ?: "Routing failed"
         val code=when {
             error is CancellationException -> "CANCELLED"
-            message in setOf("BUSY","CLOSED","GRAPH_MISSING","GRAPH_CORRUPT","GRAPH_INCOMPATIBLE","OUTSIDE_COVERAGE","ENDPOINT_DISPLACEMENT","INVALID_LOCATIONS","UNSUPPORTED_PROFILE","UNSUPPORTED_AVOIDANCE","INVALID_REQUEST") -> message
+            message in setOf("BUSY","CLOSED","GRAPH_MISSING","GRAPH_CORRUPT","GRAPH_INCOMPATIBLE","OUTSIDE_COVERAGE","ENDPOINT_DISPLACEMENT","INVALID_LOCATIONS","UNSUPPORTED_PROFILE","UNSUPPORTED_AVOIDANCE","INVALID_REQUEST","GRAPH_LEASE_RELEASE_REQUIRED") -> message
             error is org.json.JSONException -> "INVALID_REQUEST"
             error is com.valhalla.valhalla.ValhallaException.Internal && listOf(170,171,442).any { message.contains("code=$it,") } -> "NO_ROUTE"
             else -> "INTERNAL_ERROR"
@@ -61,6 +61,9 @@ internal class BushMeshRoutingModule(context:ReactApplicationContext, source:Rou
             }
             backend.routeLocations(points,false) { deliver(promise,it) }
         }catch(e:Exception){reject(promise,e)}
+    }
+    @ReactMethod fun releaseGraph(promise:Promise) {
+        try { backend.releaseGraph { deliver(promise,it) } } catch(e:Exception){reject(promise,e)}
     }
     @ReactMethod fun cancelDelivery(promise:Promise) {
         backend.cancelDelivery()

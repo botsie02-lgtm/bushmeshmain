@@ -28,6 +28,7 @@ assert len(matches)==1,matches
 value=json.loads(matches[0])
 assert value["legs"]==2 and value["geometry"]>5
 assert len(value["timings"])==30
+assert all(value[key] for key in ["cancellation","leaseReacquired","outsideRejected","strictSnapRejected"])
 assert value["graph"]=="4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e"
 v=sorted(value["timings"])
 value["medianMs"]=statistics.median(v)

@@ -12,6 +12,7 @@ if (providers.gradleProperty('routingFeasibility').isPresent()) {
 }
 
 if (providers.gradleProperty('routingBridgeProof').isPresent()) {
-    include ':routingBridge'
-    project(':routingBridge').projectDir = file('routing-bridge')
+    // React Gradle plugin configures the Java toolchain globally. Only one
+    // React application can apply it in this build.
+    project(':app').projectDir = file('routing-bridge')
 }

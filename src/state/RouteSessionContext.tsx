@@ -365,6 +365,12 @@ export function RouteSessionProvider({
     const engine = engineRef.current;
     setNavigating(false);
     setItinerary(null);
+    remainingRef.current=[];
+    setRemainingStops([]);
+    sourceRef.current=null;
+    previewSourceRef.current=null;
+    deviationRef.current=emptyDeviation;
+    retryAtRef.current=0;
     progressRef.current = null;
     setActivePlan(null);
     setProgress(null);
@@ -397,6 +403,11 @@ export function RouteSessionProvider({
         deviationRef.current=emptyDeviation;
         setProgress(null);
         setStatus('position-unavailable');
+        if(planningRef.current){
+          generationRef.current++;
+          planningRef.current=false;
+          void engineRef.current?.cancelActiveRoute().catch(()=>undefined);
+        }
         if(latestFix&&sourceRef.current&&!sameNavigationSource(sourceRef.current,latestFix)){
           generationRef.current++;
           planningRef.current=false;

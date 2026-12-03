@@ -60,7 +60,7 @@ jobs:
           cd android
           set -o pipefail
           mkdir -p ../routing-evidence
-          bash ./gradlew :routingBridge:routingFingerprints :routingBridge:assembleDebug :routingBridge:assembleRelease :routingBridge:assembleReleaseAndroidTest -ProutingBridgeProof --no-daemon 2>&1 | tee ../routing-evidence/compatible-build.txt
+          bash ./gradlew :app:routingFingerprints :app:assembleDebug :app:assembleRelease :app:assembleReleaseAndroidTest -ProutingBridgeProof --no-daemon 2>&1 | tee ../routing-evidence/compatible-build.txt
       - name: Verify APK ABI and alignment
         run: |
           set -eo pipefail
