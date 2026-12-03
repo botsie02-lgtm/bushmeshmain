@@ -8,9 +8,9 @@ if [ "$#" -ne 9 ]; then
 fi
 source_sha="$1"; apk="$2"; apk_sha="$3"; tests="$4"; tests_sha="$5"
 pkg="$6"; class="$7"; count="$8"; out="$9"
-case "$pkg" in com.bushmeshmain.radioredesign|com.bushmeshmain.routingfeasibility|com.bushmeshmain.vectorfeasibility|com.bushmeshmain.radioredesign.vectorfeasibility) ;; *) echo "unrecognised test package" >&2; exit 2;; esac
+case "$pkg" in com.bushmeshmain.radioredesign|com.bushmeshmain.routingfeasibility|com.bushmeshmain.vectorfeasibility|com.bushmeshmain.radioredesign.vectorfeasibility|com.bushmeshmain.nodegpsdiagnostic) ;; *) echo "unrecognised test package" >&2; exit 2;; esac
 [[ "$source_sha" =~ ^[a-f0-9]{40}$ && "$apk_sha" =~ ^[a-f0-9]{64}$ && "$tests_sha" =~ ^[a-f0-9]{64}$ ]]
-[[ "$class" =~ ^[A-Za-z0-9_.]+$ && "$count" =~ ^[1-9][0-9]*$ ]]
+[[ "$class" =~ ^[A-Za-z0-9_.]+(#[A-Za-z0-9_]+)?$ && "$count" =~ ^[1-9][0-9]*$ ]]
 [ "$(sha256sum "$apk" | cut -d' ' -f1)" = "$apk_sha" ]
 [ "$(sha256sum "$tests" | cut -d' ' -f1)" = "$tests_sha" ]
 case "$(adb get-serialno)" in emulator-*) ;; *) echo "disposable emulator required" >&2; exit 2;; esac
@@ -19,7 +19,11 @@ mkdir -p "$out"
 printf 'source=%s\napk=%s\ntest_apk=%s\npackage=%s\nclass=%s\nexpected=%s\n' "$source_sha" "$apk_sha" "$tests_sha" "$pkg" "$class" "$count" > "$out/identity.txt"
 adb shell getprop ro.build.version.sdk > "$out/api.txt"
 adb shell getprop ro.product.cpu.abi > "$out/abi.txt"
-adb shell getconf PAGE_SIZE > "$out/page-size.txt"
+adb shell getconf PAGE_SIZE | tr -d '\r' > "$out/page-size.txt"
+if [ -n "${REQUIRED_PAGE_SIZE:-}" ]; then
+  [[ "$REQUIRED_PAGE_SIZE" =~ ^(4096|16384)$ ]]
+  grep -qx "$REQUIRED_PAGE_SIZE" "$out/page-size.txt" || { echo "Actual runtime page size mismatch; refusing installation" >&2; exit 1; }
+fi
 adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 adb shell svc data disable
