@@ -11,6 +11,40 @@ import java.security.MessageDigest
 /** Uses actual independently generated regional artifacts, not invented geographic fixtures. */
 class RegionalDataFeasibilityTest {
   private fun sha(b: ByteArray)=MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it.toInt() and 255) }
+  @Test fun rejectedInputsAndInterruptedStaging() {
+    val i=InstrumentationRegistry.getInstrumentation()
+    val assets=i.context.assets
+    val root=File(i.targetContext.filesDir,"regional-rejection-proof").apply { deleteRecursively();mkdirs() }
+    val raw=assets.open("regional-proof/map/manifest.json").use { it.readBytes() }
+    val j=JSONObject(raw.toString(Charsets.UTF_8))
+    val id=j.getString("packageId")
+    val approved="c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1"
+    assertEquals(approved,sha(raw))
+    fun reject(block: ()->Unit) {
+      try {block();fail("Invalid package accepted")} catch(_: IllegalArgumentException){}
+    }
+    try {
+      reject { RegionalPackageStore.install(root,raw,approved,false) { error("Must not open") } }
+      reject { RegionalPackageStore.install(root,raw,"0".repeat(64),true) { error("Must not open") } }
+      j.getJSONArray("components").getJSONObject(0).put("relativePath","../escape")
+      val unsafe=j.toString().toByteArray()
+      reject { RegionalPackageStore.install(root,unsafe,sha(unsafe),true) { error("Must not open") } }
+      reject { RegionalPackageStore.install(root,raw,approved,true,storageBudgetBytes=0) { error("Must not open") } }
+      try {
+        RegionalPackageStore.install(root,raw,approved,true) { throw java.io.IOException("Interrupted source") }
+        fail("Interrupted source accepted")
+      } catch(_: java.io.IOException){}
+      assertNull(RegionalPackageStore.acquire(root,id))
+      val folder=File(root,"bushmesh-regional-v2/$id")
+      val orphan=File(folder,".stage-interrupted").apply { mkdirs() }
+      File(orphan,"partial").writeText("interrupted generation")
+      RegionalPackageStore.install(root,raw,approved,true) { assets.open("regional-proof/map/"+it) }
+      assertFalse(orphan.exists())
+      checkNotNull(RegionalPackageStore.acquire(root,id)).use { assertEquals(approved,it.receipt.manifestSha256) }
+      assertTrue(RegionalPackageStore.remove(root,id))
+    } finally {root.deleteRecursively()}
+  }
+
   @Test fun realMapSearchIntegrityAndLeaseLifecycle() {
     val i=InstrumentationRegistry.getInstrumentation()
     val assets=i.context.assets
@@ -18,7 +52,8 @@ class RegionalDataFeasibilityTest {
     fun raw(name: String)=assets.open("regional-proof/"+name+"/manifest.json").use { it.readBytes() }
     fun install(name: String): RegionalPackageStore.Receipt {
       val m=raw(name)
-      return RegionalPackageStore.install(root,m,sha(m),true) { assets.open("regional-proof/"+name+"/"+it) }
+      val expected=if(name=="map")"c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1" else sha(m)
+      return RegionalPackageStore.install(root,m,expected,true) { assets.open("regional-proof/"+name+"/"+it) }
     }
     val mapId=JSONObject(raw("map").toString(Charsets.UTF_8)).getString("packageId")
     val searchId=JSONObject(raw("search").toString(Charsets.UTF_8)).getString("packageId")
@@ -57,6 +92,25 @@ class RegionalDataFeasibilityTest {
         assertTrue(tracks.isNotEmpty());assertTrue(tracks.all { it.locationKind=="representative-point" })
         assertTrue(RegionalDestinationSearch.search(lease,"fuel",setOf("fuel")).isNotEmpty())
         assertTrue(RegionalDestinationSearch.search(lease,"campsite",setOf("campsite")).isNotEmpty())
+        val db=lease.file("destinations.sqlite")
+        android.database.sqlite.SQLiteDatabase.openDatabase(db.absolutePath,null,android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { readOnly ->
+          assertTrue(readOnly.isReadOnly)
+          try { readOnly.execSQL("DELETE FROM destinations");fail("Write accepted") }
+          catch(_: android.database.sqlite.SQLiteException){}
+        }
+        val near=RegionalDestinationSearch.Near(-36.73,146.96)
+        assertTrue(RegionalDestinationSearch.search(lease,"Blue Rag Range",setOf("track"),near=near).isNotEmpty())
+        val workloads=listOf("Bright","Dargo","Dinner Plain","Blue Rag Range","fuel","campsite","Mansfield","zzzz-no-match")
+        repeat(2) { workloads.forEach { RegionalDestinationSearch.search(lease,it,near=near) } }
+        val times=mutableListOf<Long>()
+        repeat(12) { workloads.forEach { query ->
+          val start=android.os.SystemClock.elapsedRealtimeNanos()
+          RegionalDestinationSearch.search(lease,query,near=near)
+          times.add(android.os.SystemClock.elapsedRealtimeNanos()-start)
+        } }
+        val sorted=times.sorted()
+        fun percentile(p: Double)=sorted[(kotlin.math.ceil(sorted.size*p).toInt()-1).coerceIn(sorted.indices)]/1000000.0
+        android.util.Log.i("BushMeshRegional","ANDROID_SEARCH_LATENCY samples="+times.size+" p50Ms="+percentile(0.5)+" p95Ms="+percentile(0.95)+" maxMs="+percentile(1.0))
         android.util.Log.i("BushMeshRegional","ANDROID_FTS5_AVAILABLE="+RegionalDestinationSearch.probeFts5())
         android.util.Log.i("BushMeshRegional","REAL_REGIONAL_INSTALL_SEARCH_LEASE_PROOF")
       }

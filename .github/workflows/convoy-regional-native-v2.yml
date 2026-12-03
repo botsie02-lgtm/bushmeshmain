@@ -39,13 +39,71 @@ jobs:
           path: android/app/src/androidTest/assets/regional-proof/search
       - name: Check exact archive and search hashes
         run: |
+          echo 'c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1  android/app/src/androidTest/assets/regional-proof/map/manifest.json' | sha256sum -c
+          (cd android/app/src/androidTest/assets/regional-proof/search && sha256sum -c SHA256SUMS && sha256sum manifest.json)
           echo '0d0806384083ee65f1558e833aa87a646f277febc7ac5bfe72496404f73a3e10  android/app/src/androidTest/assets/regional-proof/map/high-country.pmtiles' | sha256sum -c
           echo '6703e6a930ff4e9a80f9a32c7ef2d9c53f50e16d057de021b6269b7c2aacd58d  android/app/src/androidTest/assets/regional-proof/search/destinations.sqlite' | sha256sum -c
+      - name: Verify accepted source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/${{ github.repository }}/actions/runs/46351522554 --jq '.head_sha + " " + .conclusion' | grep -x '1d6685c96673780b9cf42a9c21a4b4a132b70bc2 success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-map-archives-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: generated-maps
+      - name: Check exact national and regional fingerprints and decode every raster
+        run: |
+          set -euo pipefail
+          python3 -m pip install Pillow==11.3.0
+          python3 - <<'PY'
+          import hashlib, io, json, sqlite3
+          from pathlib import Path
+          from PIL import Image
+          root = Path("generated-maps")
+          accepted = {
+              "australia": ("052af46c30144dce3abfcb4473c2a47240765afe1af9ce42808ab75b1b74b7ad", 3080192, 1721),
+              "melbourne": ("551d789d960a27d58308c0720388afe37fa4cfaafd4e9a158ef18ab885ded997", 90525696, 7186),
+              "high-country": ("9058991c435b30164428f0f03614b1d62ee1a294b1cfe9d2c3afbfecc6332993", 24162304, 5277),
+          }
+          manifests = {}
+          for name, (digest, size, count) in accepted.items():
+              path = root / (name + ".mbtiles")
+              manifest = json.loads((root / (name + ".manifest.json")).read_text())
+              manifests[name] = manifest
+              with path.open("rb") as stream:
+                  assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
+              assert path.stat().st_size == size == manifest["expectedBytes"] and manifest["sha256"] == digest
+              with sqlite3.connect(path.as_uri() + "?mode=ro" if path.is_absolute() else "file:" + str(path) + "?mode=ro", uri=True) as db:
+                  assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+                  n = 0
+                  for (data,) in db.execute("SELECT tile_data FROM tiles"):
+                      with Image.open(io.BytesIO(data)) as image:
+                          image.load()
+                          assert image.size == (256, 256) and image.format == "PNG"
+                      n += 1
+                  assert n == count
+              print(f"ACCEPTED_MAP_REVERIFIED {name} bytes={size} tiles={count} sha256={digest}")
+          assert json.loads((root / "regions.json").read_text()) == [manifests["melbourne"], manifests["high-country"]]
+          (root / "ACCEPTED-MAP-SOURCE.txt").write_text("1d6685c96673780b9cf42a9c21a4b4a132b70bc2 run 46351522554\n")
+          PY
+      - name: Stage unchanged verified raster assets
+        run: |
+          (cd generated-maps && sha256sum -c australia.sha256 && sha256sum -c melbourne.sha256 && sha256sum -c high-country.sha256)
+          mkdir -p android/app/src/main/assets/bushmesh-maps
+          cp generated-maps/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
       - name: Compile baseline debug app and regional instrumentation
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Compile release APK with unchanged raster integrity gate
+        working-directory: android
+        run: ./gradlew :app:assembleRelease --no-daemon
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -67,10 +125,11 @@ jobs:
             adb shell svc wifi disable
             adb shell svc data disable
             adb shell am instrument -w -r -e class com.bushmeshmain.regional.RegionalDataFeasibilityTest com.bushmeshmain.test/androidx.test.runner.AndroidJUnitRunner | tee regional-native.txt
-            grep -F 'OK (1 test)' regional-native.txt
+            grep -F 'OK (2 tests)' regional-native.txt
             adb logcat -d -s BushMeshRegional:I > regional-logcat.txt
             grep -F REAL_REGIONAL_INSTALL_SEARCH_LEASE_PROOF regional-logcat.txt
             grep -F ANDROID_FTS5_AVAILABLE= regional-logcat.txt
+            grep -F 'ANDROID_SEARCH_LATENCY samples=96' regional-logcat.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

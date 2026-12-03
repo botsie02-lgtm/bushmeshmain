@@ -36,7 +36,7 @@ export interface VerifiedRegionalPackageReceipt {
   components: Array<{componentId: string; bytes: number; sha256: string}>;
 }
 export interface VerifiedRenderPackage {
-  packId: string; version: string; handleId: string; manifestSha256: string;
+  packId: string; layerProfile: 'tippecanoe' | 'openmaptiles'; version: string; handleId: string; manifestSha256: string;
   dayStyle: string; nightStyle: string; bounds: MapBounds;
   minZoom: number; maxZoom: number; attribution: string; feasibilityOnly: true;
 }

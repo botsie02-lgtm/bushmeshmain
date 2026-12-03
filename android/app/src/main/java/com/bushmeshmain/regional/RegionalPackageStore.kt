@@ -193,6 +193,7 @@ internal object RegionalPackageStore {
     try {out.write(j.toString().toByteArray(Charsets.UTF_8));a.finishWrite(out)}
     catch(e: Exception){a.failWrite(out);throw e}
     syncDir(folder)
+    check(readPointer(folder)==pointer) { "Regional pointer publication failed" }
   }
   private fun verified(folder: File,g: Generation,expectedId: String): Active {
     val dir=path(folder,g.name);require(dir.isDirectory)
@@ -214,11 +215,15 @@ internal object RegionalPackageStore {
 
   /** A caller supplies streams, not arbitrary installed paths. All declared bytes are verified.
    * Review must occur outside this class and is not publisher authentication. */
-  @Synchronized fun install(filesDir: File,raw: ByteArray,approvedManifestSha: String,reviewConfirmed: Boolean,open: (String)->InputStream): Receipt {
+  @Synchronized fun install(filesDir: File,raw: ByteArray,approvedManifestSha: String,reviewConfirmed: Boolean,storageBudgetBytes: Long=Long.MAX_VALUE,open: (String)->InputStream): Receipt {
     require(reviewConfirmed && hashPattern.matches(approvedManifestSha) && raw.size<=MAX_MANIFEST && sha(raw)==approvedManifestSha)
     val m=decode(raw);val folder=packageFolder(filesDir,m.id);require(folder.isDirectory || folder.mkdirs())
+    // Persist newly created directory entries before publishing a generation.
+    syncDir(folder.parentFile ?: error("regional root"))
+    syncDir(filesDir.canonicalFile)
     val before=readPointer(folder);if(before!=null)clean(folder,before)
-    require(folder.usableSpace>=m.components.sumOf { it.bytes }+raw.size+RESERVE) { "Insufficient regional staging storage" }
+    else folder.listFiles().orEmpty().filter { it.name.startsWith(".stage-") && it.canonicalPath==it.absolutePath }.forEach { it.deleteRecursively() }
+    require(minOf(folder.usableSpace,storageBudgetBytes)>=m.components.sumOf { it.bytes }+raw.size+RESERVE) { "Insufficient regional staging storage" }
     val uuid=UUID.randomUUID().toString();val stage=path(folder,".stage-"+uuid);val gen=Generation("g-"+uuid,approvedManifestSha,System.currentTimeMillis())
     val target=path(folder,gen.name);require(stage.mkdir())
     try {
