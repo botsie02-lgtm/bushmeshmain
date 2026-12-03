@@ -39,8 +39,8 @@ def run(root):
 for line in worker_guard.splitlines():
     if line.startswith("    assert ") and not any(s in line for s in ("gps.latestFix.timestampMs <=", "Date.now() - gps.latestFix.timestampMs <=", "gps.latestFix.accuracyMeters <= 100")):
         require(line in new,"Worker 4 protection removed: "+line)
-b=run(baseline)
-require(b.returncode==0,b.stdout+b.stderr)
+baseline_result=run(baseline)
+require(baseline_result.returncode==0,baseline_result.stdout+baseline_result.stderr)
 r=run(candidate)
 require(r.returncode==0,r.stdout+r.stderr)
 # Negative controls only modify disposable checkout files, always restore bytes.
@@ -89,7 +89,7 @@ for name,a,b in mutations:
         p.write_bytes(original)
 print(json.dumps({"scope":"static guard equivalence and negative controls; not operational security certification",
  "baseline_guard_sha256":hashlib.sha256(old.encode()).hexdigest(),"candidate_guard_sha256":hashlib.sha256(new.encode()).hexdigest(),
- "unchanged_shared_files":files,"baseline_guard_stdout":b.stdout,"guard_stdout":r.stdout,"negative_controls":results,"passed":all(x["rejected"] for x in results)},indent=2))
+ "unchanged_shared_files":files,"baseline_guard_stdout":baseline_result.stdout,"guard_stdout":r.stdout,"negative_controls":results,"passed":all(x["rejected"] for x in results)},indent=2))
 require(run(baseline).returncode==0 and run(candidate).returncode==0,"unchanged source did not recover after negative controls")
 if not all(x["rejected"] for x in results):
     raise SystemExit(1)
