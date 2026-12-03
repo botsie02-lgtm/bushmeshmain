@@ -93,3 +93,37 @@ jobs:
         with:
           name: unapproved-gps-probes-${{ github.sha }}
           path: evidence/
+
+  regional-vector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact Worker 2 source and successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/$GITHUB_REPOSITORY/actions/runs/47000628786 --jq '.head_sha + " " + .conclusion' | grep -x 'ee6706658e231f5405f820c6202dc637ad07eb4f success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47000628786
+          name: high-country-vector-feasibility-ee6706658e231f5405f820c6202dc637ad07eb4f
+          path: region
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: source
+      - name: Independently validate genuine data and actual MVT payload
+        run: |
+          mkdir -p evidence
+          test "$(cat region/BUILD-COMMIT.txt)" = ee6706658e231f5405f820c6202dc637ad07eb4f
+          (cd region && sha256sum -c SHA256SUMS) > evidence/package-checksums.txt
+          mapfile -t clips < <(find source -type f -name 'high-country.osm.pbf')
+          test "${#clips[@]}" = 1
+          python3 tools/qualification/navigation-v2/check_worker2_vector.py region "${clips[0]}" | tee evidence/vector.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-regional-vector-${{ github.sha }}
+          path: evidence/
