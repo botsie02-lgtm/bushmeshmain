@@ -36,7 +36,8 @@ export type BushMeshManeuverType =
   | 'keep-right'
   | 'u-turn'
   | 'roundabout'
-  | 'arrive';
+  | 'arrive'
+  | 'other';
 
 export type BushMeshRouteManeuver = {
   id: string;
@@ -46,6 +47,25 @@ export type BushMeshRouteManeuver = {
   distanceFromRouteStartMeters: number;
   distanceToNextMeters: number | null;
   roadName: string | null;
+  beginShapeIndex?: number;
+  endShapeIndex?: number;
+  verbalInstruction?: string | null;
+  roundaboutExit?: number | null;
+};
+
+export type BushMeshRouteLeg = {
+  startWaypointId: string | null;
+  endWaypointId: string | null;
+  startShapeIndex: number;
+  endShapeIndex: number;
+  distanceMeters: number;
+  durationSeconds: number;
+};
+
+export type BushMeshRouteEndpoint = {
+  requested: Coordinate;
+  snapped: Coordinate;
+  displacementMeters: number;
 };
 
 export type BushMeshRoutePlan = {
@@ -59,12 +79,17 @@ export type BushMeshRoutePlan = {
   distanceMeters: number;
   estimatedDurationSeconds: number | null;
   sourceDataVersion: string | null;
+  graphSha256?: string;
+  legs?: BushMeshRouteLeg[];
+  endpoints?: BushMeshRouteEndpoint[];
 };
 
 export type BushMeshRouteEngineCapabilities = {
   profiles: BushMeshRouteProfile[];
   supportedAvoidances: BushMeshRouteAvoidance[];
   worksOffline: boolean;
+  avoidanceGuarantees?: Partial<Record<BushMeshRouteAvoidance,
+    'preference' | 'qualified-exclusion'>>;
 };
 
 export interface BushMeshOfflineRouteEngine {
@@ -114,6 +139,9 @@ export function validateRouteRequest(request: BushMeshRouteRequest): void {
   }
 
   const avoid = new Set(request.avoid);
+  if (request.avoid.some(a => !['ferry','toll','unsealed','seasonal-track','private-road'].includes(a))) {
+    throw new Error('Unknown Bushmesh route avoidance.');
+  }
   if (avoid.size !== request.avoid.length) {
     throw new Error('Bushmesh route avoidances contain duplicates.');
   }
@@ -179,6 +207,9 @@ export function routeCoveragePoints(
     throw new Error('Route coverage spacing must be positive.');
   }
 
+  if (!validCoordinate(geometry[0])) {
+    throw new Error('Route geometry contains an invalid coordinate.');
+  }
   const points: MapCoordinate[] = [{...geometry[0]}];
   let anchor = geometry[0];
 

@@ -1,0 +1,24 @@
+name: Worker 3 navigation contract tests
+on:
+  push:
+    branches: [feature/convoy-offline-navigation-v2]
+    paths:
+      - 'src/navigation/**'
+      - 'src/state/RouteSessionContext.tsx'
+      - '__tests__/offlineRoutingV2Contracts.test.ts'
+      - '.github/workflows/convoy-routing-contracts-v2.yml'
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --runInBand __tests__/offlineRoutingV2Contracts.test.ts
+      - run: npx tsc --noEmit

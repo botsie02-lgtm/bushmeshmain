@@ -28,7 +28,8 @@ import {
   TripMapCoverage,
   getTripMapCoverage,
 } from '../maps/offlineMapPacks';
-import {useLocationSession} from './LocationSessionContext';
+import {eligibleNavigationFix, type NavigationEligibilityInput} from '../navigation/navigationEligibility';
+import {routeSegmentsCovered} from '../navigation/routeSegmentCoverage';
 import {useOfflineMaps} from './OfflineMapContext';
 
 export type RouteSessionStatus =
@@ -36,6 +37,8 @@ export type RouteSessionStatus =
   | 'engine-unavailable'
   | 'planning'
   | 'ready'
+  | 'preview'
+  | 'position-unavailable'
   | 'off-route'
   | 'arrived'
   | 'error';
@@ -54,6 +57,9 @@ type RouteSessionContextValue = {
   progress: BushMeshRouteProgress | null;
   coveragePoints: MapCoordinate[];
   mapCoverage: TripMapCoverage;
+  navigating: boolean;
+  itinerary: {destination: Coordinate; via: BushMeshRouteWaypoint[]} | null;
+  startNavigation: (expectedPlanId: string) => boolean;
   profile: BushMeshRouteProfile;
   avoidances: BushMeshRouteAvoidance[];
   errorMessage: string | null;
@@ -89,10 +95,17 @@ function messageForError(error: unknown, fallback: string): string {
 
 export function RouteSessionProvider({
   children,
+  navigationEligibility,
 }: {
   children: React.ReactNode;
+  navigationEligibility?: NavigationEligibilityInput | null;
 }): React.JSX.Element {
-  const {latestFix} = useLocationSession();
+  // Worker 4 supplies canonical eligibility after central integration.
+  // No legacy latestFix fallback, and no independent provider.
+  const eligibilityRef = useRef(navigationEligibility);
+  eligibilityRef.current = navigationEligibility;
+  const getFix = useCallback(() =>
+    eligibleNavigationFix(eligibilityRef.current, Date.now(), performance.now()), []);
   const {packs} = useOfflineMaps();
   const [status, setStatus] = useState<RouteSessionStatus>('idle');
   const [engineInfo, setEngineInfo] = useState<RouteEngineInfo | null>(null);
@@ -100,23 +113,35 @@ export function RouteSessionProvider({
   const [progress, setProgress] = useState<BushMeshRouteProgress | null>(null);
   const [coveragePoints, setCoveragePoints] = useState<MapCoordinate[]>([]);
   const [profile, setProfileState] =
-    useState<BushMeshRouteProfile>('4wd-standard');
-  const [avoidances, setAvoidancesState] = useState<BushMeshRouteAvoidance[]>([
-    'private-road',
-  ]);
+    useState<BushMeshRouteProfile>('car');
+  const [avoidances, setAvoidancesState] = useState<BushMeshRouteAvoidance[]>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [navigating, setNavigating] = useState(false);
+  const [itinerary, setItinerary] = useState<RouteSessionContextValue['itinerary']>(null);
+  const progressRef = useRef<BushMeshRouteProgress | null>(null);
   const engineRef = useRef<BushMeshOfflineRouteEngine | null>(null);
   const generationRef = useRef(0);
 
   const mapCoverage = useMemo(
-    () => getTripMapCoverage(packs, coveragePoints),
-    [packs, coveragePoints],
+    () => {
+      const points = getTripMapCoverage(packs, coveragePoints);
+      return {...points, complete: points.complete &&
+        activePlan !== null && routeSegmentsCovered(activePlan.geometry, packs)};
+    },
+    [packs, coveragePoints, activePlan],
   );
 
   const attachEngine = useCallback((engine: BushMeshOfflineRouteEngine | null) => {
     generationRef.current += 1;
+    const previous = engineRef.current;
     engineRef.current = engine;
+    if (previous && previous !== engine) {
+      void previous.cancelActiveRoute().catch(() => undefined);
+    }
+    setNavigating(false);
+    setItinerary(null);
+    progressRef.current = null;
     setActivePlan(null);
     setProgress(null);
     setCoveragePoints([]);
@@ -158,9 +183,10 @@ export function RouteSessionProvider({
         );
         return null;
       }
+      const latestFix = getFix();
       if (latestFix === null) {
         setStatus('error');
-        setErrorMessage('A current GPS fix is required before planning a route.');
+        setErrorMessage('A current explicitly eligible canonical GPS fix is required before planning a route.');
         return null;
       }
       if (!engine.capabilities.profiles.includes(profile)) {
@@ -191,7 +217,19 @@ export function RouteSessionProvider({
         profile,
         avoid: [...avoidances],
       };
-      validateRouteRequest(request);
+      try {
+        validateRouteRequest(request);
+      } catch (error) {
+        setStatus('error');
+        setErrorMessage(messageForError(error, 'Invalid route request.'));
+        return null;
+      }
+      setNavigating(false);
+      setActivePlan(null);
+      setProgress(null);
+      progressRef.current = null;
+      setCoveragePoints([]);
+      setItinerary({destination: {...destination}, via: via.map(point => ({...point}))});
 
       const generation = generationRef.current + 1;
       generationRef.current = generation;
@@ -217,15 +255,15 @@ export function RouteSessionProvider({
         }
         validateRoutePlan(plan);
 
-        const nextProgress = calculateRouteProgress(
-          plan,
-          {latitude: latestFix.latitude, longitude: latestFix.longitude},
-          {horizontalAccuracyMeters: latestFix.accuracyMeters},
-        );
+        if (!getFix()) {
+          setStatus('position-unavailable');
+          setErrorMessage('Canonical position expired during route calculation.');
+          return null;
+        }
         setActivePlan(plan);
-        setProgress(nextProgress);
+        setProgress(null);
         setCoveragePoints(routeCoveragePoints(plan.geometry));
-        setStatus(statusFromProgress(nextProgress));
+        setStatus('preview');
         setErrorMessage(null);
         return plan;
       } catch (error) {
@@ -240,12 +278,33 @@ export function RouteSessionProvider({
         return null;
       }
     },
-    [avoidances, latestFix, profile],
+    [avoidances, getFix, profile],
   );
+
+  const startNavigation = useCallback((expectedPlanId: string): boolean => {
+    const fix = getFix();
+    if (status !== 'preview' || !activePlan || activePlan.id !== expectedPlanId || !fix) {
+      return false;
+    }
+    const next = calculateRouteProgress(activePlan, fix, {
+      horizontalAccuracyMeters: fix.accuracyMeters, allowArrival: false,
+    });
+    if (next.status === 'off-route' || next.distanceAlongRouteMeters > 100) {
+      return false;
+    }
+    progressRef.current = next;
+    setProgress(next);
+    setNavigating(true);
+    setStatus('ready');
+    return true;
+  }, [activePlan, getFix, status]);
 
   const clearRoute = useCallback(async (): Promise<void> => {
     generationRef.current += 1;
     const engine = engineRef.current;
+    setNavigating(false);
+    setItinerary(null);
+    progressRef.current = null;
     setActivePlan(null);
     setProgress(null);
     setCoveragePoints([]);
@@ -262,23 +321,33 @@ export function RouteSessionProvider({
   }, []);
 
   useEffect(() => {
-    if (activePlan === null || latestFix === null) {
-      return;
-    }
-
-    try {
-      const next = calculateRouteProgress(
-        activePlan,
-        {latitude: latestFix.latitude, longitude: latestFix.longitude},
-        {horizontalAccuracyMeters: latestFix.accuracyMeters},
-      );
-      setProgress(next);
-      setStatus(statusFromProgress(next));
-    } catch (error) {
-      setStatus('error');
-      setErrorMessage(messageForError(error, 'Route progress could not be updated.'));
-    }
-  }, [activePlan, latestFix]);
+    if (activePlan === null || !navigating) return;
+    const update = () => {
+      const latestFix = getFix();
+      if (!latestFix) {
+        setProgress(null);
+        setStatus('position-unavailable');
+        return;
+      }
+      try {
+        const next = calculateRouteProgress(activePlan, latestFix, {
+          horizontalAccuracyMeters: latestFix.accuracyMeters,
+          previous: progressRef.current,
+          allowArrival: progressRef.current !== null,
+        });
+        if (next.status !== 'off-route') progressRef.current = next;
+        setProgress(next);
+        setStatus(statusFromProgress(next));
+        if (next.status === 'arrived') setNavigating(false);
+      } catch (error) {
+        setStatus('error');
+        setErrorMessage(messageForError(error, 'Route progress could not be updated.'));
+      }
+    };
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [activePlan, navigating, navigationEligibility, getFix]);
 
   const value = useMemo<RouteSessionContextValue>(
     () => ({
@@ -288,6 +357,9 @@ export function RouteSessionProvider({
       progress,
       coveragePoints,
       mapCoverage,
+      navigating,
+      itinerary,
+      startNavigation,
       profile,
       avoidances,
       errorMessage,
@@ -304,6 +376,9 @@ export function RouteSessionProvider({
       progress,
       coveragePoints,
       mapCoverage,
+      navigating,
+      itinerary,
+      startNavigation,
       profile,
       avoidances,
       errorMessage,

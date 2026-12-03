@@ -2,6 +2,11 @@ name: Worker 3 native routing feasibility
 on:
   push:
     branches: [feature/convoy-offline-navigation-v2]
+    paths:
+      - 'android/routing-feasibility/**'
+      - 'android/settings.gradle'
+      - 'tools/routing/**'
+      - '.github/workflows/convoy-offline-routing-v2.yml'
   workflow_dispatch:
 concurrency:
   group: worker3-routing-${{ github.ref }}

@@ -23,6 +23,8 @@ export type RouteProgressOptions = {
   horizontalAccuracyMeters?: number | null;
   minimumOffRouteMeters?: number;
   arrivalRadiusMeters?: number;
+  previous?: BushMeshRouteProgress | null;
+  allowArrival?: boolean;
 };
 
 const EARTH_RADIUS_METERS = 6_371_000;
@@ -110,7 +112,7 @@ export function calculateRouteProgress(
       : 0;
   const offRouteThresholdMeters = Math.max(
     minimumOffRouteMeters,
-    accuracy * 2.5,
+    Math.min(accuracy, 50) * 2.5,
   );
 
   let bestSegmentIndex = 0;
@@ -125,11 +127,16 @@ export function calculateRouteProgress(
     const segmentLength = distanceMeters(start, end);
     const closest = closestPointOnSegment(position, start, end);
 
-    if (closest.distanceMeters < bestDistance) {
+    const candidateAlong = cumulativeDistance + segmentLength * closest.fraction;
+    const previous = options.previous;
+    const inWindow = !previous ||
+      (candidateAlong >= previous.distanceAlongRouteMeters - 100 &&
+       candidateAlong <= previous.distanceAlongRouteMeters + 300);
+    if (inWindow && closest.distanceMeters < bestDistance) {
       bestDistance = closest.distanceMeters;
       bestSegmentIndex = index;
       bestFraction = closest.fraction;
-      bestDistanceAlong = cumulativeDistance + segmentLength * closest.fraction;
+      bestDistanceAlong = candidateAlong;
     }
 
     cumulativeDistance += segmentLength;
@@ -137,7 +144,13 @@ export function calculateRouteProgress(
 
   const destination = plan.geometry[plan.geometry.length - 1];
   const distanceToDestinationMeters = distanceMeters(position, destination);
-  const arrived = distanceToDestinationMeters <= arrivalRadiusMeters;
+  // A nearby destination is insufficient: the final portion must be reached.
+  // Preview/initial activation may explicitly suppress arrival.
+  const remainingGeometryMeters = Math.max(0, cumulativeDistance - bestDistanceAlong);
+  const arrived = options.allowArrival !== false &&
+    bestDistance <= offRouteThresholdMeters &&
+    distanceToDestinationMeters <= arrivalRadiusMeters &&
+    remainingGeometryMeters <= arrivalRadiusMeters;
   const status: BushMeshRouteProgressStatus = arrived
     ? 'arrived'
     : bestDistance > offRouteThresholdMeters
