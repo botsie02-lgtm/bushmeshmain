@@ -40,6 +40,7 @@ jobs:
           target: google_apis_ps16k
           arch: x86_64
           ram-size: 4096M
+          profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           disable-animations: true
           script: bash tools/qualification/navigation-v2/run_page_size_diagnostic.sh
