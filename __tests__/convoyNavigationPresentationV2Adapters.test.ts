@@ -91,16 +91,17 @@ test('canonical lifecycle and guarded preview start and cancellation', () => {
   active.props.cancel.onPress();
   expect(clearRoute).toHaveBeenCalledTimes(1);
 });
-test('shared acceptance rechecks scope generation, conflict and local route independence', () => {
+test('shared acceptance rechecks exact scope, generation, conflict and local route before synchronous dispatch', () => {
+  const scope = {config: {id: 'fixture', radio: 'radio', slot: 1, name: 'Fixture', privateChannel: true},
+    incarnation: 1, revision: 2, epoch: 3};
   const proposal = {event: {kind: 'propose', planId: 'p', revision: 1, destination: point},
     conflict: false, scopeGeneration: 3, provenance: {kind: 'unverified-private-channel'}};
-  let proposals = [proposal], navigating = false;
-  const accept = jest.fn(() => ({kind: 'plan-route', provenance: 'unverified-private-channel',
-    scopeGeneration: 3, event: proposal.event}));
-  const reviewDestination = jest.fn(), saveWaypoint = jest.fn(), dismiss = jest.fn(), onFailure = jest.fn();
-  const view = projectSharedProposal(proposal, {scopeLabel: 'Fixture', compatibility: 'unknown',
+  let proposals = [proposal], navigating = false, scopeCurrent = true;
+  const accept = jest.fn((): 'dispatched' | 'rejected' => 'dispatched');
+  const dismiss = jest.fn(), onFailure = jest.fn();
+  const view = projectSharedProposal(proposal, {scope, scopeLabel: 'Fixture', compatibility: 'unknown',
     readProposals: () => proposals, mayAccept: () => true, localNavigating: () => navigating,
-    accept, now: () => 100, reviewDestination, saveWaypoint, dismiss, onFailure})!;
+    isScopeCurrent: () => scopeCurrent, accept, dismiss, onFailure})!;
   expect(accept).not.toHaveBeenCalled();
   navigating = true;
   view.acceptForReview!.onPress();
@@ -113,12 +114,19 @@ test('shared acceptance rechecks scope generation, conflict and local route inde
   view.acceptForReview!.onPress();
   expect(accept).not.toHaveBeenCalled();
   proposals = [proposal];
+  scopeCurrent = false;
   view.acceptForReview!.onPress();
-  expect(accept).toHaveBeenCalledWith('p', 1, 3, 100);
-  expect(reviewDestination).toHaveBeenCalledTimes(1);
-  expect(saveWaypoint).not.toHaveBeenCalled();
+  expect(accept).not.toHaveBeenCalled();
+  scopeCurrent = true;
+  accept.mockReturnValueOnce('rejected');
+  view.acceptForReview!.onPress();
+  expect(accept).toHaveBeenCalledWith(scope, 'p', 1, 3);
+  expect(onFailure).toHaveBeenLastCalledWith('Proposal acceptance rejected');
+  view.acceptForReview!.onPress();
+  expect(accept).toHaveBeenCalledTimes(2);
   view.decline.onPress();
   expect(dismiss).toHaveBeenCalledTimes(1);
+  expect(accept).toHaveBeenCalledTimes(2);
 });
 test('first map demonstration retains local waypoint action without routing or sharing', () => {
   const action = {onPress: jest.fn()};

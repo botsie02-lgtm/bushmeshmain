@@ -1,3 +1,4 @@
+import type {FieldLocationScope} from '../fieldLocation/fieldLocationScope';
 import type {MapCoordinate} from '../../maps/offlineMapPacks';
 import type {BushMeshRouteEngineCapabilities, BushMeshRoutePlan} from '../../navigation/offlineRouting';
 import type {BushMeshRouteProgress} from '../../navigation/routeProgress';
@@ -200,15 +201,14 @@ type ProposalProjection = {
   event: {kind: string; planId: string; revision: number; destination?: MapCoordinate};
   conflict: boolean; scopeGeneration: number; provenance: {kind: string};
 };
-type AcceptanceProjection = {
-  kind: string; provenance: string; scopeGeneration: number; event: {planId: string; revision: number};
-};
-export function projectSharedProposal<P extends ProposalProjection, I extends AcceptanceProjection>(
+/** Worker 5's trusted synchronous LocalAcceptancePort owns dispatch. The
+ * presentation never obtains or retains a reusable acceptance intent. */
+export function projectSharedProposal<P extends ProposalProjection>(
   proposal: P, options: {
-    scopeLabel: string | null; compatibility: Parameters<typeof datasetCompatibilityNotice>[0];
+    scope: FieldLocationScope; scopeLabel: string | null; compatibility: Parameters<typeof datasetCompatibilityNotice>[0];
     readProposals: () => readonly P[]; mayAccept: () => boolean; localNavigating: () => boolean;
-    accept: (planId: string, revision: number, scopeGeneration: number, nowMs: number) => I | null;
-    now: () => number; reviewDestination: (intent: I) => void; saveWaypoint: (intent: I) => void;
+    isScopeCurrent: (scope: FieldLocationScope) => boolean;
+    accept: (scope: FieldLocationScope, planId: string, revision: number, scopeGeneration: number) => 'dispatched' | 'rejected';
     dismiss: () => void; onFailure: (message: string) => void;
   }): SharedProps | null {
   const event = proposal.event;
@@ -219,22 +219,17 @@ export function projectSharedProposal<P extends ProposalProjection, I extends Ac
   const same = (p: P) => p.event.planId === event.planId && p.event.revision === event.revision &&
     p.event.kind === event.kind && p.scopeGeneration === proposal.scopeGeneration &&
     p.provenance.kind === 'unverified-private-channel' && !p.conflict;
-  const canAccept = () => !proposal.conflict && options.mayAccept() &&
-    (waypoint || !options.localNavigating()) && options.readProposals().some(same);
+  const canAccept = () => !proposal.conflict && options.isScopeCurrent(options.scope) &&
+    options.mayAccept() && (waypoint || !options.localNavigating()) && options.readProposals().some(same);
   return {scopeLabel: options.scopeLabel, kind: waypoint ? 'waypoint' : 'destination',
     coordinate: event.destination, name: null, reviewDetail: proposal.conflict ? 'Conflicting proposal; acceptance unavailable' :
       !waypoint && options.localNavigating() ? 'Finish or end your local route before reviewing a different destination' :
         datasetCompatibilityNotice(options.compatibility),
     mayAccept: canAccept(), decline: {onPress: options.dismiss}, acceptForReview: {onPress: () => {
       if (!canAccept()) {options.onFailure('Proposal is no longer eligible'); return;}
-      const intent = options.accept(event.planId, event.revision, proposal.scopeGeneration, options.now());
-      if (!intent || intent.provenance !== 'unverified-private-channel' ||
-          intent.scopeGeneration !== proposal.scopeGeneration || intent.event.planId !== event.planId ||
-          intent.event.revision !== event.revision || intent.kind !== (waypoint ? 'save-waypoint' : 'plan-route')) {
-        options.onFailure('Proposal acceptance rejected'); return;
+      if (options.accept(options.scope, event.planId, event.revision, proposal.scopeGeneration) !== 'dispatched') {
+        options.onFailure('Proposal acceptance rejected');
       }
-      if (waypoint) options.saveWaypoint(intent);
-      else options.reviewDestination(intent);
     }}};
 }
 
