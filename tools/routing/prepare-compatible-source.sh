@@ -15,6 +15,14 @@ for model in valhalla-models valhalla-models-config; do
   fetch "io/github/rallista/$model/0.6.0/$model-0.6.0-sources.jar"
   fetch "io/github/rallista/$model/0.6.0/$model-0.6.0.pom"
 done
+cat > sources.sha256 <<'EOF'
+51086745235cc40d48c7bfe578f8b0f44b373562fcbc89f7aa6b3bb6d67e0199  valhalla-models-0.6.0-sources.jar
+c1b44ed533c17b625f362cdddbb98cb89963a6ffe52dd9697b341c2a291bffd5  valhalla-models-config-0.6.0-sources.jar
+d1ada5466374d535d15432a234b65c5f3e519738b47d9f804ecb13abc005a2be  valhalla-models-0.6.0.pom
+df2333df2368b7f84aaf54641187e00813eb5fb9fe344348bf559e1effff9dc3  valhalla-models-config-0.6.0.pom
+EOF
+sha256sum -c sources.sha256
+cp *.pom *-sources.jar sources.sha256 "$root/routing-evidence/"
 sha256sum *.aar *.jar *.pom | tee "$root/routing-evidence/source-input-hashes.txt"
 git clone --no-checkout https://github.com/Rallista/valhalla-mobile.git mobile
 git -C mobile checkout --detach d03c3f51925f9e0211013a6e90a69dd216654810
@@ -48,6 +56,10 @@ with zipfile.ZipFile('valhalla-mobile-0.6.6.aar') as z:
         path.write_bytes(z.read('jni/'+abi+'/libvalhalla-wrapper.so'))
 PY
 ndk="$ANDROID_HOME/ndk/27.1.12297006/toolchains/llvm/prebuilt/linux-x86_64/bin"
+if ! test -x "$ndk/llvm-strip"; then
+  echo "Installing exact existing BushMesh NDK 27.1.12297006"
+  "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.1.12297006"
+fi
 test -x "$ndk/llvm-strip"
 for abi in arm64-v8a armeabi-v7a x86_64 x86; do
   lib="$dest/jniLibs/$abi/libvalhalla-wrapper.so"
@@ -61,6 +73,4 @@ for abi in arm64-v8a armeabi-v7a x86_64 x86; do
   sha256sum "$lib" "$root/routing-symbols/$abi/libvalhalla-wrapper.so" >> "$root/routing-evidence/native-fingerprints.txt"
 done
 find "$dest" -type f -print0 | sort -z | xargs -0 sha256sum > "$root/routing-evidence/rebuilt-input-files.txt"
-cp *.pom "$root/routing-evidence/"
-# Retain source jars as acquired inputs; never substitute compiled incompatible classes.
-cp *-sources.jar "$root/routing-evidence/"
+
