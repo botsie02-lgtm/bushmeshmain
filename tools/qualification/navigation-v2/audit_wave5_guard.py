@@ -1,0 +1,55 @@
+"""Source-equivalence check in disposable candidate and baseline checkouts."""
+import pathlib
+import subprocess
+import sys
+import json
+import hashlib
+from check_artifacts import require
+baseline,candidate=map(pathlib.Path,sys.argv[1:3])
+guard="tools/integration/wave5_security_gate.py"
+panel="src/convoy/fieldLocation/ConnectedChannelFieldLocation.tsx"
+hook="src/convoy/fieldLocation/useOperationalFieldTracking.tsx"
+old=(baseline/guard).read_text()
+new=(candidate/guard).read_text()
+# Only the delegated panel inspection block may differ.
+start='panel = read("src/convoy/fieldLocation/ConnectedChannelFieldLocation.tsx")'
+end='location = read("src/state/LocationSessionContext.tsx")'
+require(old.split(start)[0]==new.split(start)[0] and old.split(end)[1]==new.split(end)[1],"non-panel security guard changed")
+files=[panel,hook,"tools/integration/wave4_security_gate.py","src/convoy/fieldLocation/verifiedBoundary.ts","src/app/shell/AppShell.tsx","src/screens/MapScreen.tsx"]
+for f in files:
+    require((baseline/f).read_bytes()==(candidate/f).read_bytes(),"shared protected file changed: "+f)
+for condition in ('assert "useState(false)" in panel and "privacyWarningAccepted: true" in panel',
+                  'assert "if (!consent || running.current" in panel and "AppState.currentState !== \'active\'" in panel',
+                  'assert "prior?.session.dispose()" in panel',
+                  'assert "onPositions([])" in panel',
+                  'assert "startNativeGps(" not in panel and "VerifiedConvoyTelemetry" not in panel'):
+    require(condition in new,"legacy guard missing "+condition)
+def run(root):
+    return subprocess.run([sys.executable,guard],cwd=root,capture_output=True,text=True)
+r=run(candidate)
+require(r.returncode==0,r.stdout+r.stderr)
+# Negative controls only modify disposable checkout files, always restore bytes.
+mutations=[(hook,"const [consent, setConsent] = useState(false)","const [consent, setConsent] = useState(true)"),
+           (hook,"privacyWarningAccepted: true","privacyWarningAccepted: false"),
+           (hook,"verifyFieldLocationCredential(config)","skipCredential(config)"),
+           (hook,"isFieldLocationScopeCurrent(scope)","skipScope(scope)"),
+           (hook,"gps.latestFix.accuracyMeters <= 100","gps.latestFix.accuracyMeters <= 1000"),
+           (hook,"void location?.startNativeGps()","void location?.startOtherGps()"),
+           (panel,"onPositions([])","onPositions(tracking.positions)"),
+           ("src/state/LocationSessionContext.tsx","LEGACY_AUTOMATIC_LOCATION_DISCLOSURE_ALLOWED: boolean = false","LEGACY_AUTOMATIC_LOCATION_DISCLOSURE_ALLOWED: boolean = true")]
+results=[]
+for name,a,b in mutations:
+    p=candidate/name
+    original=p.read_bytes()
+    try:
+        s=original.decode()
+        require(a in s,"mutation target absent: "+a)
+        p.write_text(s.replace(a,b))
+        result=run(candidate)
+        require(result.returncode!=0,"guard allowed mutation: "+a)
+        results.append({"file":name,"mutation":a,"rejected":True})
+    finally:
+        p.write_bytes(original)
+print(json.dumps({"scope":"static guard equivalence and negative controls; not operational security certification",
+ "baseline_guard_sha256":hashlib.sha256(old.encode()).hexdigest(),"candidate_guard_sha256":hashlib.sha256(new.encode()).hexdigest(),
+ "unchanged_shared_files":files,"guard_stdout":r.stdout,"negative_controls":results,"passed":True},indent=2))
