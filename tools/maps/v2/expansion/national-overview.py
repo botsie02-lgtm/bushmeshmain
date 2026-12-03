@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Natural Earth only: bounded, generalized national overview, not street routing."""
 import collections,json,struct,subprocess,sys,tempfile,zipfile
+from datetime import datetime,timezone
 from pathlib import Path
 import shapefile
 from shapely.geometry import shape,box,mapping
@@ -17,20 +18,23 @@ with zipfile.ZipFile(z,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as 
     for name in sorted(inventory):
         info=zipfile.ZipInfo(name,date_time=(2022,1,1,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED
         archive.writestr(info,(source/name).read_bytes())
-base=dict(sourceId="natural-earth-au",provider="Natural Earth v5.1.2 retained source inventory",sourceUrl="https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2",datasetVersion=sha(z),acquiredAtUtc=m["createdAtUtc"],sha256=sha(z),expectedBytes=z.stat().st_size,licenseId="Public-domain",licenseUrl="https://www.naturalearthdata.com/about/terms-of-use/",attribution="Natural Earth")
+base=dict(sourceId="natural-earth-au",provider="Natural Earth v5.1.2 retained source inventory",sourceUrl="https://github.com/nvkelso/natural-earth-vector/tree/v5.1.2",datasetVersion=sha(z),acquiredAtUtc=datetime.now(timezone.utc).isoformat(),sha256=sha(z),expectedBytes=z.stat().st_size,licenseId="Public-domain",licenseUrl="https://www.naturalearthdata.com/about/terms-of-use/",attribution="Natural Earth")
 out.mkdir(parents=True,exist_ok=False)
 assets(vector,out)
 (out/"LICENCES.txt").write_text("Natural Earth v5.1.2 public domain: https://www.naturalearthdata.com/about/terms-of-use/\nNoto Sans glyphs: SIL OFL 1.1, see OFL.txt. BushMesh sprite/style original.\nGeneralized national overview only; no street-level, search, terrain, access or routing guarantee.\n")
 write(out/"source-inventory.json",dict(sourceZipSha256=sha(z),files=inventory,tippecanoeCommit="bdfb06cd6ab73e37319069b3a7b1e1d4e83c53d6"))
 clip=box(*AU_BOUNDS.values())
 layers={"land":"10m_physical/ne_10m_land","water":"10m_physical/ne_10m_lakes","waterway":"10m_physical/ne_10m_rivers_lake_centerlines","boundary":"10m_cultural/ne_10m_admin_1_states_provinces_lines","roads":"10m_cultural/ne_10m_roads","places":"10m_cultural/ne_10m_populated_places"}
-counts={}
+counts={};null_shapes=collections.Counter()
 with tempfile.TemporaryDirectory() as temp:
     args=[str(tippecanoe),"-o",str(out/"australia.pmtiles"),"-Z","3","-z","8","--drop-densest-as-needed","--force"]
     for layer,path in layers.items():
         p=Path(temp)/(layer+".geojsonl");count=0
         with shapefile.Reader(str(source/path),encodingErrors="replace") as reader,p.open("w") as f:
             for rec in reader.iterShapeRecords():
+                if rec.shape.shapeType==shapefile.NULL:
+                    null_shapes[layer]+=1
+                    continue
                 geom=make_valid(shape(rec.shape.__geo_interface__)).intersection(clip)
                 if geom.is_empty:continue
                 # Keep matching geometry types; intersections may leave edge-only fragments.
@@ -83,5 +87,5 @@ for night in (False,True):
     j["layers"].append(dict(id="places",type="symbol",source="region",**{"source-layer":"places"},layout={"text-field":["get","name"],"text-font":["Noto Sans Regular"],"text-size":12},paint={"text-color":text,"text-halo-color":land,"text-halo-width":1}))
     write(out/("night.json" if night else "day.json"),j)
 manifest(out,"au-national","map",[base],AU_BOUNDS,map_components(out,"australia.pmtiles",[base]),(3,8),"overview",["Natural Earth"])
-write(out/"qualification.json",dict(addressedTiles=addressed,archiveBytes=archive.stat().st_size,sha256=sha(archive),sourceFeatures=counts,tileFeatures=dict(features),detail="overview-only; not native renderer qualified"))
+write(out/"qualification.json",dict(addressedTiles=addressed,archiveBytes=archive.stat().st_size,sha256=sha(archive),sourceFeatures=counts,nullGeometryRecords=dict(null_shapes),tileFeatures=dict(features),detail="overview-only; not native renderer qualified"))
 print("NATIONAL_VECTOR_VALIDATED",addressed,archive.stat().st_size,sha(archive))
