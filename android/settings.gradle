@@ -4,3 +4,9 @@ extensions.configure(com.facebook.react.ReactSettingsExtension){ ex -> ex.autoli
 rootProject.name = 'bushmeshmain'
 include ':app'
 includeBuild('../node_modules/@react-native/gradle-plugin')
+
+// Opt-in isolated research APK; normal application builds are unchanged.
+if (providers.gradleProperty('routingFeasibility').isPresent()) {
+    include ':routingFeasibility'
+    project(':routingFeasibility').projectDir = file('routing-feasibility')
+}

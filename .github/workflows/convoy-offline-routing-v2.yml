@@ -1,0 +1,122 @@
+name: Worker 3 native routing feasibility
+on:
+  push:
+    branches: [feature/convoy-offline-navigation-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dependency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - name: Resolve dependency bytes and compile using existing toolchain
+        run: |
+          set -eo pipefail
+          mkdir -p routing-evidence
+          cd android
+          ./gradlew :routingFeasibility:routingFingerprints -ProutingFeasibility --no-daemon | tee ../routing-evidence/dependency-hashes.txt
+          ./gradlew :routingFeasibility:dependencies --configuration releaseRuntimeClasspath -ProutingFeasibility --no-daemon | tee ../routing-evidence/dependencies.txt
+          ./gradlew :routingFeasibility:assembleRelease :routingFeasibility:assembleReleaseAndroidTest -ProutingFeasibility --no-daemon | tee ../routing-evidence/build.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-dependency-evidence-${{ github.sha }}
+          path: routing-evidence/
+  graph:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
+      - run: bash tools/routing/build-high-country.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routing-high-country-${{ github.sha }}
+          path: |
+            routing-output/graph.tar
+            routing-output/config.json
+            routing-output/manifest.json
+            routing-output/high-country.osm.pbf
+            routing-output/SHA256SUMS
+            routing-output/*txt
+            routing-output/*md
+          if-no-files-found: error
+  android:
+    needs: [dependency, graph]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: routing-high-country-${{ github.sha }}
+          path: routing-output
+      - name: Stage graph and build isolated release APK
+        run: |
+          (cd routing-output && sha256sum -c SHA256SUMS)
+          mkdir -p android/routing-feasibility/src/main/assets/routing
+          cp routing-output/{graph.tar,config.json,manifest.json} android/routing-feasibility/src/main/assets/routing/
+          cd android
+          ./gradlew :routingFeasibility:assembleRelease :routingFeasibility:assembleReleaseAndroidTest -ProutingFeasibility --no-daemon
+      - name: Verify APK ABI and alignment
+        run: |
+          set -eo pipefail
+          mkdir -p routing-evidence
+          apk="$(find android/routing-feasibility/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -f "$apk"
+          unzip -l "$apk" | tee routing-evidence/apk-inventory.txt
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            grep -F "lib/$abi/libvalhalla-wrapper.so" routing-evidence/apk-inventory.txt
+          done
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk" | tee routing-evidence/zipalign.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | tee routing-evidence/signature.txt
+          sha256sum "$apk" | tee routing-evidence/APK-SHA256.txt
+          python3 tools/routing/check-elf.py "$apk" | tee routing-evidence/elf.txt
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          script: bash tools/routing/run-android-proof.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-android-evidence-${{ github.sha }}
+          path: routing-evidence/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routing-isolated-research-apk-${{ github.sha }}
+          path: android/routing-feasibility/build/outputs/apk/release/*.apk
+          if-no-files-found: error
