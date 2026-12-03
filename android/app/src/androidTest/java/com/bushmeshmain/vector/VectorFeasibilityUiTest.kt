@@ -208,11 +208,21 @@ class VectorFeasibilityUiTest {
           }finally{original.recycle()}
         }
       }
+      fun detail(){
+        tap("Symbol detail")
+        await("vector-camera"){line->line.contains("-37.05300,146.08500")&&line.contains("zoom=15.00")}
+      }
+      fun overview(){
+        tap("Reset camera")
+        await("vector-camera"){line->line.contains("-37.05300,146.08800")&&line.contains("zoom=13.00")}
+      }
       var first=ready()
       noRemote()
       // Recreate with monitor installed so resource callbacks cannot be missed
       // during synchronous initial activity startup. This is an extra cycle.
-      tap("Cycle renderer");first=ready(first);verifyVisibleSymbols("tippecanoe")
+      tap("Cycle renderer");first=ready(first);verifyLocalResources()
+      screenshot(if(online)"vector-overview-online" else "vector-overview-offline")
+      detail();verifyVisibleSymbols("tippecanoe")
       screenshot(if(online)"vector-online" else "vector-offline")
       Log.i("BushMeshVectorTest",first)
       if(online) {
@@ -221,6 +231,7 @@ class VectorFeasibilityUiTest {
         verifyVisibleSymbols("planetiler-online");noRemote();screenshot("planetiler-online");Log.i("BushMeshVectorTest",second)
         return
       }
+      overview()
       tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
       tap("Move vehicle");await("vector-counters"){it.contains("Scene: 1")}
       SystemClock.sleep(700);tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
@@ -285,8 +296,10 @@ class VectorFeasibilityUiTest {
       val bearingDelta=kotlin.math.abs(camera()[3]-rotation)
       assertTrue("Rotation did not change bearing",minOf(bearingDelta,360-bearingDelta)>10.0)
       tap("Reset camera");SystemClock.sleep(800)
+      detail()
       tap("Day/night");first=ready(first);verifyVisibleSymbols("tippecanoe-night");screenshot("vector-night")
       tap("Day/night");first=ready(first)
+      overview()
       val measures=File(output,"vector-lifecycle.csv")
       measures.writeText("cycle,nativeInstance,pssKb,nativeHeapBytes,status\n")
       var lastInstance=verifyLocalResources().second.instance
@@ -316,6 +329,7 @@ class VectorFeasibilityUiTest {
         assertTrue("Fallback requires genuinely loaded raster tile",actual)
         i.runOnMainSync{assertEquals("Raster fallback must release native map",0,VectorNativeObserver.liveCount())}
       }
+      detail()
       tap("Planetiler");first=ready(first)
       assertTrue(first.contains("pack=openmaptiles"))
       verifyVisibleSymbols("planetiler-offline");noRemote();screenshot("planetiler-offline");Log.i("BushMeshVectorTest",first)
@@ -323,6 +337,7 @@ class VectorFeasibilityUiTest {
       tap("Day/night");first=ready(first)
       tap("Tippecanoe");first=ready(first)
       assertTrue(first.contains("pack=tippecanoe"))
+      overview()
       val saved=camera()
       tap("Missing package");raster();screenshot("raster-missing-vector")
       tap("Cycle renderer");first=ready(first)

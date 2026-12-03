@@ -19,6 +19,9 @@ const native = NativeModules.BushMeshVectorFixture as {
 const home = {latitude:-37.053,longitude:146.088};
 const initialCamera: RendererCamera = {center:home,zoom:13,bearingDegrees:0,pitchDegrees:0,
   mode:'free',orientation:'north-up'};
+// Actual named Mansfield and caravan-site POI geometry decoded from the pinned archives.
+// OpenMapTiles POI tiles are populated at native zoom 14, not at overview zoom 12.
+const symbolDetailCamera: RendererCamera = {...initialCamera,center:{latitude:-37.053,longitude:146.085},zoom:15};
 const fixtureId = 'high-country-fixture-v1';
 const planetilerId = 'bushmesh-vic-high-country-vector-v2';
 function makeScene(step: number): RendererScene {
@@ -137,7 +140,8 @@ function Harness() {
       setFrameHit(pixels.length>0&&pixels.every(p=>p&&p.x>=0&&p.y>=0&&p.x<=mapSize.width&&p.y<=mapSize.height)?'PASS':'FAIL');
     }catch{setFrameHit('FAIL');}
   };
-  const reset=()=>{currentCamera.current=initialCamera;setCamera(initialCamera);setObserved(o=>({...o,mode:'free'}));handle.current?.setCamera(initialCamera,false);};
+  const setTestCamera=(next:RendererCamera)=>{currentCamera.current=next;setCamera(next);setObserved(o=>({...o,mode:next.mode}));handle.current?.setCamera(next,false);};
+  const reset=()=>setTestCamera(initialCamera);
   return <SafeAreaView style={styles.root} edges={['top','bottom']}>
     <Text style={styles.title}>BushMesh VECTOR FEASIBILITY · TEST ONLY</Text>
     <Text testID="vector-status" style={styles.status}>{kind==='vector'&&phase==='ready'&&evidence?
@@ -167,7 +171,7 @@ function Harness() {
           overlays={scene.overlays} liveFieldPositions={scene.liveFieldPositions}
           fieldChannelPositions={scene.diagnosticFieldPositions}
           restoredBrowsingCamera={{center:currentCamera.current.center,zoom:currentCamera.current.zoom}}
-          packCatalog={raster} height={420}/>:<Text>Verifying local fixture</Text>}
+          packCatalog={raster} height={Math.max(1,mapSize.height)}/>:<Text>Verifying local fixture</Text>}
       {blocked?<View style={styles.blocker}><Text>Blocking overlay test</Text>
         <Button title="Close overlay" onPress={()=>setBlocked(false)}/></View>:null}
     </View>
@@ -179,7 +183,7 @@ function Harness() {
       <Button title="Follow vehicle" onPress={()=>command('follow-vehicle')}/>
       <Button title="Frame convoy" onPress={()=>command('frame-convoy')}/></View>
     <View style={styles.row}><Button title="Check vehicle" onPress={()=>void verifyVehicle()}/><Button title="Check frame" onPress={()=>void verifyFrame()}/><Button title="Reset camera" onPress={reset}/></View>
-    <View style={styles.row}><Button title="Tippecanoe" onPress={()=>void open(fixtureId)}/><Button title="Planetiler" onPress={()=>void open(planetilerId)}/></View>
+    <View style={styles.row}><Button title="Tippecanoe" onPress={()=>void open(fixtureId)}/><Button title="Symbol detail" onPress={()=>setTestCamera(symbolDetailCamera)}/><Button title="Planetiler" onPress={()=>void open(planetilerId)}/></View>
     <View style={styles.row}><Button title="Day/night" onPress={()=>{setPhase('initialising');setEvidence(null);setCamera(currentCamera.current);setGeneration(g=>g+1);setNight(n=>!n);}}/>
       <Button title="Missing package" onPress={()=>void open('missing')}/>
       <Button title="Corrupt package" onPress={()=>void open(selectedPack.current,true)}/></View>
