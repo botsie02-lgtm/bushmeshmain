@@ -1,4 +1,4 @@
-const {ProposalState, LocalRecovery, AdmissionSimulator} =
+const {ProposalState, LocalRecovery, AdmissionSimulator, createSimulationRecoveryEpisode} =
   require('../../../src/convoy/sharedNavigation/runtime');
 const now = 1800000000000;
 const scope = {config:{privateChannel:true,radio:'radio-a',id:'config-a',name:'Private',slot:1},incarnation:1,revision:1,epoch:1};
@@ -19,7 +19,7 @@ test('W5-01 same-revision snapshot cannot extend the original expiry',()=>{
 });
 
 test('W5-02 receiver request budget cannot reset on rebinding or clock rollback',()=>{
-  const s=new AdmissionSimulator();s.bind(scope);
+  const s=new AdmissionSimulator(createSimulationRecoveryEpisode());s.bind(scope);
   expect(s.enqueue(scope,request(now),now)).toBe('queued');
   s.disconnect();s.bind(next);
   expect(s.enqueue(next,request(now+1000),now+1000)).not.toBe('queued');
@@ -28,19 +28,33 @@ test('W5-02 receiver request budget cannot reset on rebinding or clock rollback'
 });
 
 test('W5-02 publisher reply budget survives rebinding',()=>{
-  const p=new LocalRecovery();p.bind(scope);
+  const p=new LocalRecovery(createSimulationRecoveryEpisode());p.bind(scope);
   expect(p.recordLocal(scope,event,now)).toBe(true);
   expect(p.prepareResponse(scope,request(now),now,true)).not.toBeNull();
   p.disconnect();p.bind(next);
   expect(p.prepareResponse(next,request(now+1000),now+1000,true)).toBeNull();
 });
 
-test('explicit acceptance is scoped and cannot be repeated after disconnect',()=>{
-  const s=new ProposalState();s.bind(scope,now);
-  expect(s.ingest(incoming(event,scope,now),now)).toBe('proposal');
-  const old=s.proposals(now)[0];
-  expect(s.accept(event.planId,1,old.scopeGeneration,now)).not.toBeNull();
-  expect(s.accept(event.planId,1,old.scopeGeneration,now)).toBeNull();
-  s.disconnect();s.bind(next,now+1000);
-  expect(s.accept(event.planId,1,old.scopeGeneration,now+1000)).toBeNull();
+test('W5-03 final consent recheck rejects a revoked scope and never issues a reusable intent',()=>{
+  let checks=0; let time=now; const calls=[];
+  const s=new ProposalState({nowMs:()=>time,isScopeCurrent:()=>++checks===1,
+    executeLocal:op=>calls.push(op)});
+  s.bind(scope,now); s.ingest(incoming(event,scope,now),now);
+  const p=s.proposals(now)[0];
+  expect(s.accept(scope,event.planId,1,p.scopeGeneration)).toBe('rejected');
+  expect(calls).toEqual([]);
+  const trusted=new ProposalState({nowMs:()=>time,isScopeCurrent:()=>true,executeLocal:op=>calls.push(op)});
+  trusted.bind(scope,now);trusted.ingest(incoming(event,scope,now),now);
+  const q=trusted.proposals(now)[0];
+  expect(trusted.accept(scope,event.planId,1,q.scopeGeneration)).toBe('dispatched');
+  expect(trusted.accept(scope,event.planId,1,q.scopeGeneration)).toBe('rejected');
+  expect(calls).toHaveLength(1);
+  trusted.disconnect(); time+=1000; trusted.bind(next,time);
+  expect(trusted.accept(scope,event.planId,1,q.scopeGeneration)).toBe('rejected');
+});
+test('recreated adapter without explicit simulation episode cannot issue recovery',()=>{
+  const s=new AdmissionSimulator();s.bind(scope);
+  expect(s.enqueue(scope,request(now),now)).not.toBe('queued');
+  const p=new LocalRecovery();p.bind(scope);p.recordLocal(scope,event,now);
+  expect(p.prepareResponse(scope,request(now),now,true)).toBeNull();
 });
