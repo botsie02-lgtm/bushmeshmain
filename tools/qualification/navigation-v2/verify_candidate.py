@@ -31,6 +31,11 @@ def plan(m):
         require(HEX64.fullmatch(a["apk"]), "missing expected APK digest")
         require(re.fullmatch(r"com\.bushmeshmain(?:\.[a-zA-Z0-9]+)*",a["package"]), "invalid package")
         require(re.fullmatch(r"lib[A-Za-z0-9_+.-]+\.so",a["library"]), "invalid library")
+    for a in m.get("runtime", []):
+        identity(a)
+        require(a["worker"] in (3,4), "unexpected runtime evidence owner")
+        require(any(w["worker"]==a["worker"] and w["sha"]==a["sha"] for w in m["workers"]), "runtime evidence must match candidate")
+        require(any(x["worker"]==a["worker"] and x["sha"]==a["sha"] for x in m["artifacts"]), "missing corresponding APK")
     identity(m["search"])
     require(HEX64.fullmatch(m["search"]["database"]), "invalid DB fingerprint")
     if "graph" in m:
@@ -71,7 +76,7 @@ def inspect_apk(a, out):
         root=pathlib.Path(t)
         z=root/"artifact.zip"; evidence=download(a,z)
         with zipfile.ZipFile(z) as ar:
-            p=member(ar,"app-release.apk",root/"app.apk")
+            p=member(ar,a.get("apk_member","app-release.apk"),root/"app.apk")
         result=apk(p,a["apk"],[a["library"]])
         sdk=pathlib.Path(os.environ["ANDROID_HOME"])/"build-tools"/"36.0.0"
         badging=subprocess.check_output([str(sdk/"aapt"),"dump","badging",str(p)],text=True)
