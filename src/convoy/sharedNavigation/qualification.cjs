@@ -1,6 +1,6 @@
 'use strict';
 function runTests(api, test) {
-  const {encode,decode,encodeText,decodeText,ProposalState,AdmissionSimulator,newPlanId,routeIntent,compatibility} = api;
+  const {encode,decode,encodeText,decodeText,ProposalState,AdmissionSimulator,LocalRecovery,newPlanId,routeIntent,compatibility} = api;
   const equal = (a,b) => { if(JSON.stringify(a)!==JSON.stringify(b)) throw Error(`Expected ${JSON.stringify(b)}, got ${JSON.stringify(a)}`); };
   const throws = f => {let ok=false;try{f();}catch{ok=true;}if(!ok)throw Error('Expected rejection');};
   const now = 1800000000000;
@@ -33,6 +33,39 @@ function runTests(api, test) {
   test('bounded receiver capacity and waypoint intent',()=>{const s=state();for(let i=1;i<=32;i++)equal(s.ingest(incoming({...event,planId:i.toString(16).padStart(24,'0')}),now),'proposal');equal(s.ingest(incoming(),now),'capacity');const t=state();t.ingest(incoming({...event,kind:'waypoint-propose'}),now);const p=t.proposals(now)[0];equal(t.accept(event.planId,1,p.scopeGeneration,now).kind,'save-waypoint');});
   test('simulated ordinary priority, final guard, coalescing, no unknown-delivery retry',()=>{const s=sim();equal(s.enqueue(scope,event,now),'queued');equal(s.enqueue(scope,{...event,kind:'replace',revision:2},now),'queued');equal(s.snapshot().pending,1);for(const k of Object.keys(ready)){equal(s.tick(scope,now,{...ready,[k]:false},ready),'deferred');equal(s.tick(scope,now,ready,{...ready,[k]:false}),'deferred');}equal(s.snapshot().trace,[]);equal(s.tick(scope,now,ready,ready),'submitted-delivery-unknown');equal(s.tick(scope,now,ready,ready),'idle');equal(s.snapshot().trace,[{textBytes:64,commandBytes:71}]);});
   test('bounded recovery and queue capacity, invalidation',()=>{const s=sim();equal(s.enqueue(scope,control('state-request',1),now),'queued');equal(s.tick(scope,now,ready,ready),'submitted-delivery-unknown');equal(s.enqueue(scope,control('state-request',1),now+1000),'recovery-bounded');equal(s.enqueue(scope,control('state-request',1),now+30000),'queued');equal(s.tick(scope,now+30000,ready,ready),'submitted-delivery-unknown');equal(s.enqueue(scope,control('state-request',1),now+60000),'recovery-bounded');for(let i=1;i<=8;i++)equal(s.enqueue(scope,{...event,planId:i.toString(16).padStart(24,'0')},now),'queued');equal(s.enqueue(scope,event,now),'capacity');s.disconnect();equal(s.snapshot().pending,0);equal(s.tick(scope,now,ready,ready),'wrong-scope');});
+
+  test('explicit publisher recovery, fresh snapshot, bounded lifetime and no forwarding',()=>{
+    const pub=new LocalRecovery();pub.bind(scope);
+    equal(pub.prepareResponse(scope,control('state-request',1),now,true),null);
+    equal(pub.recordLocal(scope,event,now),true);
+    const next={...scope,epoch:2};pub.disconnect();pub.bind(next);
+    const request={...control('state-request',1),issuedAtSeconds:now/1000+60};
+    equal(pub.prepareResponse(scope,request,now+60000,true),null);
+    equal(pub.prepareResponse(next,request,now+60000,false),null);
+    const snap=pub.prepareResponse(next,request,now+60000,true);
+    equal(snap.kind,'state-snapshot');equal(snap.validitySeconds,540);
+    equal(snap.issuedAtSeconds,now/1000+60);
+    equal(pub.prepareResponse(next,request,now+90000,true),null);
+    const s=state();s.ingest(incoming(),now);s.disconnect();s.bind(next,now+60000);
+    equal(s.ingest(incoming(snap,next,now+60000),now+60000),'recovered');
+    const p=s.proposals(now+60000)[0];equal(s.accept(event.planId,1,p.scopeGeneration,now+60000).kind,'plan-route');
+    s.disconnect();const third={...scope,epoch:3};s.bind(third,now+90000);
+    const req2={...request,issuedAtSeconds:now/1000+90};
+    const snap2=pub.prepareResponse(next,req2,now+90000,true);
+    equal(s.ingest(incoming(snap2,third,now+90000),now+90000),'duplicate');
+    equal(s.proposals(now+90000),[]);
+    equal(pub.prepareResponse(next,{...request,issuedAtSeconds:now/1000+120},now+120000,true),null);
+    pub.bind({...next,incarnation:2});
+    equal(pub.prepareResponse({...next,incarnation:2},request,now+60000,true),null);
+  });
+  test('100 ordinary traffic opportunities preempt eight pending navigation publications',()=>{
+    const s=sim();for(let i=1;i<=8;i++)equal(s.enqueue(scope,{...event,planId:i.toString(16).padStart(24,'0')},now),'queued');
+    let ordinary=0;
+    for(let i=0;i<100;i++){ordinary++;equal(s.tick(scope,now+i,{...ready,ordinaryIdle:false},ready),'deferred');}
+    equal(ordinary,100);equal(s.snapshot().pending,8);equal(s.snapshot().trace.length,0);
+    for(let i=0;i<8;i++)equal(s.tick(scope,now+100+i,ready,ready),'submitted-delivery-unknown');
+    equal(s.snapshot().trace.length,8);equal(s.snapshot().pending,0);
+  });
 }
-const {test} = require('node:test');
-runTests(require('./runtime'), test);
+module.exports = runTests;
+if (require.main === module) runTests(require('./runtime'), require('node:test').test);

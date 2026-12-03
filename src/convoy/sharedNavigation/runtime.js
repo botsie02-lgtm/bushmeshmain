@@ -159,10 +159,15 @@ function createSharedNavigation() {
             (dataKinds.has(e.kind) && dataKinds.has(old.event.kind) &&
              e.kind !== 'waypoint-propose' && old.event.kind !== 'waypoint-propose' &&
              (e.kind === 'state-snapshot' || old.event.kind === 'state-snapshot') &&
-             encodeText({...e, kind:'state-snapshot'}) === encodeText({...old.event, kind:'state-snapshot'}));
+             encodeText({...e, kind:'state-snapshot', issuedAtSeconds:1, validitySeconds:1}) ===
+             encodeText({...old.event, kind:'state-snapshot', issuedAtSeconds:1, validitySeconds:1}));
           if (equivalent) {
-            if (!old.visible && e.kind === 'state-snapshot' && !old.conflict) {
-              old.visible = true; old.generation = this.generation; return 'recovered';
+            if (!old.visible && !old.consumed && e.kind === 'state-snapshot' && !old.conflict) {
+              old.event = e; old.canonical = canonical; old.visible = true;
+              old.generation = this.generation;
+              old.receivedAtMs = input.provenance.receivedAtMs;
+              old.retainUntil = Math.max(old.retainUntil, (e.issuedAtSeconds + MAX_AGE + FUTURE)*1000);
+              return 'recovered';
             }
             return 'duplicate';
           }
@@ -170,7 +175,7 @@ function createSharedNavigation() {
         }
       } else if (this.records.size >= 32) return 'capacity';
       // A plan ID is not sender identity. Never modify an accepted route.
-      this.records.set(e.planId, {event:e, canonical, conflict:false, visible:true, generation:this.generation,
+      this.records.set(e.planId, {event:e, canonical, conflict:false, visible:true, consumed:false, generation:this.generation,
         retainUntil: Math.max(old?.retainUntil ?? 0, (e.issuedAtSeconds + MAX_AGE + FUTURE)*1000),
         receivedAtMs:input.provenance.receivedAtMs});
       return e.kind === 'cancel' ? 'withdrawn' : 'proposal';
@@ -187,10 +192,47 @@ function createSharedNavigation() {
       if (!this.scope || !r || !r.visible || r.conflict || r.generation !== scopeGeneration ||
           scopeGeneration !== this.generation || r.event.revision !== revision ||
           r.event.kind === 'cancel' || !fresh(r.event,nowMs)) return null;
-      r.visible = false;
+      r.visible = false; r.consumed = true;
       const e = cloneEvent(r.event);
       return {kind:e.kind === 'waypoint-propose' ? 'save-waypoint' : 'plan-route', event:e,
         provenance:'unverified-private-channel', scopeGeneration};
+    }
+  }
+
+  // Explicit recovery response preparation, restricted to the local publisher's plan.
+  // No automatic network sends, no forwarding of received proposals, no lifetime extension.
+  class LocalRecovery {
+    constructor() { this.scope = null; this.stable = null; this.local = null; this.count = 0; this.last = -Infinity; this.requests = new Set(); }
+    bind(scope) {
+      const stable = scopeKey(scope,false);
+      if (stable !== this.stable) this.local = null;
+      this.stable = stable; this.scope = scopeKey(scope);
+      this.count = 0; this.last = -Infinity; this.requests.clear();
+    }
+    disconnect() { this.scope = null; }
+    recordLocal(scope,event,nowMs) {
+      if (!this.scope || scopeKey(scope) !== this.scope) return false;
+      const e = cloneEvent(event);
+      if (!['propose','replace','cancel'].includes(e.kind) || !fresh(e,nowMs)) return false;
+      if (this.local && this.local.planId === e.planId &&
+          (this.local.revision >= e.revision || this.local.kind === 'cancel')) return false;
+      this.local = e; return true;
+    }
+    prepareResponse(scope,request,nowMs,explicitConsent) {
+      if (!this.scope || scopeKey(scope) !== this.scope || explicitConsent !== true ||
+          !this.local || !fresh(this.local,nowMs) || this.count >= 2 || nowMs-this.last < 30000) return null;
+      const req = cloneEvent(request);
+      if (req.kind !== 'state-request' || !fresh(req,nowMs) || req.planId !== this.local.planId ||
+          req.revision > this.local.revision) return null;
+      const key = encodeText(req);
+      if (this.requests.has(key)) return null;
+      const issuedAtSeconds = Math.floor(nowMs/1000);
+      const validitySeconds = this.local.issuedAtSeconds + this.local.validitySeconds - issuedAtSeconds;
+      if (validitySeconds < 1 || validitySeconds > MAX_AGE) return null;
+      const response = cloneEvent({...this.local,
+        kind:this.local.kind === 'cancel' ? 'cancel' : 'state-snapshot',issuedAtSeconds,validitySeconds});
+      this.requests.add(key); this.count++; this.last = nowMs;
+      return response;
     }
   }
   // Simulator only; caller supplies final readiness checks. No production transport object.
@@ -233,6 +275,6 @@ function createSharedNavigation() {
     const e = intent.event;
     return {destination:{...e.destination}, via:e.stops.map((p,i)=>({...p,id:`${e.planId}-${i+1}`,label:null}))};
   }
-  return {PREFIX,TEXT_MAX,BINARY_MAX,newPlanId,encode,decode,encodeText,decodeText,scopeKey,compatibility,ProposalState,AdmissionSimulator,routeIntent};
+  return {PREFIX,TEXT_MAX,BINARY_MAX,newPlanId,encode,decode,encodeText,decodeText,scopeKey,compatibility,ProposalState,AdmissionSimulator,LocalRecovery,routeIntent};
 }
 module.exports = createSharedNavigation();

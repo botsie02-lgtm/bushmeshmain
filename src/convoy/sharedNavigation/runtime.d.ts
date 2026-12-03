@@ -4,15 +4,23 @@ import type {BushMeshRouteWaypoint, BushMeshRouteRequest} from '../../navigation
 export type Coordinate = Readonly<{latitude: number; longitude: number}>;
 type Header = Readonly<{version: 1; planId: string; revision: number; issuedAtSeconds: number; validitySeconds: number}>;
 type Plan = Readonly<{destination: Coordinate; stops: readonly Coordinate[]; datasetFingerprint: string | null; profile: 0|1|2|3; avoidanceMask: number}>;
-export type NavigationEvent =
-  | (Header & Plan & {kind: 'propose' | 'replace' | 'state-snapshot'})
-  | (Header & Omit<Plan,'stops'> & {kind: 'waypoint-propose'; stops: readonly []})
-  | (Header & {kind: 'cancel' | 'state-request'});
+export type DestinationEvent =
+  | (Header & Plan & {kind: 'propose'})
+  | (Header & Plan & {kind: 'replace'})
+  | (Header & Plan & {kind: 'state-snapshot'});
+export type WaypointEvent = Header & Omit<Plan,'stops'> & {kind: 'waypoint-propose'; stops: readonly []};
+export type NavigationEvent = DestinationEvent | WaypointEvent
+  | (Header & {kind: 'cancel'})
+  | (Header & {kind: 'state-request'});
 export type UnverifiedProvenance = Readonly<{kind: 'unverified-private-channel'; receivedAtMs: number}>;
 export type ScopedNavigationEvent = Readonly<{scope: FieldLocationScope; event: NavigationEvent; provenance: UnverifiedProvenance}>;
 // No verified constructor or authority variant is exported by this restricted module.
 export type Proposal = Readonly<{event: NavigationEvent; conflict: boolean; scopeGeneration: number; provenance: UnverifiedProvenance}>;
-export type AcceptanceIntent = Readonly<{kind: 'save-waypoint' | 'plan-route'; event: NavigationEvent; provenance: 'unverified-private-channel'; scopeGeneration: number}>;
+type AcceptanceBase = Readonly<{provenance: 'unverified-private-channel'; scopeGeneration: number}>;
+export type AcceptanceIntent = AcceptanceBase & (
+  | Readonly<{kind: 'save-waypoint'; event: WaypointEvent}>
+  | Readonly<{kind: 'plan-route'; event: DestinationEvent}>
+);
 export type SimulatedGuard = Readonly<{ordinaryIdle: boolean; inboxEmpty: boolean; credentialVerified: boolean; consentCurrent: boolean; commandQueueIdle: boolean; scopeCurrent: boolean}>;
 export type CompatibilityHint = 'missing-dataset' | 'unknown' | 'matching-hint' | 'different-dataset';
 export const PREFIX: 'BMN1:';
@@ -31,6 +39,12 @@ export class ProposalState {
   ingest(input: ScopedNavigationEvent, nowMs: number): 'wrong-scope'|'invalid'|'expired'|'request-only'|'obsolete'|'withdrawn'|'recovered'|'duplicate'|'conflict'|'capacity'|'proposal';
   proposals(nowMs: number): Proposal[];
   accept(planId: string, revision: number, scopeGeneration: number, nowMs: number): AcceptanceIntent | null;
+}
+export class LocalRecovery {
+  bind(scope: FieldLocationScope): void;
+  disconnect(): void;
+  recordLocal(scope: FieldLocationScope,event: NavigationEvent,nowMs: number): boolean;
+  prepareResponse(scope: FieldLocationScope,request: NavigationEvent,nowMs: number,explicitConsent: boolean): NavigationEvent | null;
 }
 export class AdmissionSimulator {
   bind(scope: FieldLocationScope): void;
