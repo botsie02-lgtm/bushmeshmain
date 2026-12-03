@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p routing-evidence
+adb shell cmd connectivity airplane-mode enable
+adb shell svc wifi disable
+adb shell svc data disable
+adb shell settings get global airplane_mode_on | grep -x 1
+adb shell getconf PAGE_SIZE | tee routing-evidence/runtime-page-size.txt
+adb install -r "$(find android/routing-bridge/build/outputs/apk/release -name '*.apk' -print -quit)"
+adb install -r "$(find android/routing-bridge/build/outputs/apk/androidTest/release -name '*.apk' -print -quit)"
+adb shell am force-stop com.bushmeshmain.routingbridge
+adb logcat -c
+set +e
+adb shell am instrument -w -r com.bushmeshmain.routingbridge.test/androidx.test.runner.AndroidJUnitRunner | tee routing-evidence/bridge-instrumentation.txt
+rc=${PIPESTATUS[0]}
+set -e
+adb logcat -d > routing-evidence/bridge-logcat.txt
+adb shell dumpsys meminfo com.bushmeshmain.routingbridge > routing-evidence/bridge-meminfo.txt
+test "$rc" -eq 0
+grep -F 'OK (1 test)' routing-evidence/bridge-instrumentation.txt
+python3 - <<'PY'
+import json,pathlib,statistics,math
+p=pathlib.Path("routing-evidence")
+lines=(p/"bridge-logcat.txt").read_text().splitlines()
+marker="BUSHMESH_RN_ROUTING_PROOF "
+matches=[l.split(marker,1)[1] for l in lines if marker in l]
+assert len(matches)==1,matches
+value=json.loads(matches[0])
+assert value["legs"]==2 and value["geometry"]>5
+assert len(value["timings"])==30
+assert value["graph"]=="4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e"
+v=sorted(value["timings"])
+value["medianMs"]=statistics.median(v)
+value["p95Ms"]=v[math.ceil(len(v)*.95)-1]
+(p/"bridge-proof.json").write_text(json.dumps(value,indent=2))
+print(value)
+PY
