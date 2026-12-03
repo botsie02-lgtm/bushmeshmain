@@ -5,20 +5,31 @@ import com.valhalla.valhalla.Valhalla
 import org.json.JSONObject
 import org.json.JSONArray
 import java.io.File
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.*
 
-/** All actor operations are serialised. Cancellation invalidates delivery only. */
+/** Research-only actor. One admitted request, one actor, all operations on its worker.
+ * Cancellation invalidates delivery, but every admitted operation settles exactly once
+ * after native completion. It never claims that JNI execution was interrupted. */
 internal class RoutingBackend(private val context: Context): AutoCloseable {
+    companion object {
+        const val GRAPH_SHA = "4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e"
+        const val REVISION = "a919bb6b64d61d12f79ea5466d5cf599a39714ad"
+    }
     private val executor = ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,ArrayBlockingQueue<Runnable>(1))
-    private val generation = AtomicLong()
-    @Volatile private var closed = false
+    private var generation = 0L
+    private var busy = false
+    private var closed = false
+    // These are worker-owned, never accessed from the UI thread.
     private var actor: Valhalla? = null
-    private var graphHash = ""
+    private var graphEpoch = 0L
+    private val dir = File(context.filesDir,"routing-research")
+    private val graph get() = File(dir,"$GRAPH_SHA.tar")
     private fun hash(file: File): String {
         val md = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -31,86 +42,159 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
         }
         return md.digest().joinToString("") { "%02x".format(it) }
     }
+    private fun stage(input: () -> InputStream): File {
+        check(dir.isDirectory || dir.mkdirs())
+        val tmp = File.createTempFile("graph-", ".tmp",dir)
+        try {
+            input().use { i -> tmp.outputStream().use { o ->
+                val buffer=ByteArray(65536)
+                var total=0L
+                while (true) {
+                    val n=i.read(buffer)
+                    if(n<0)break
+                    total+=n
+                    require(total<=5283840L) { "GRAPH_CORRUPT" }
+                    o.write(buffer,0,n)
+                }
+                o.fd.sync()
+            } }
+            require(tmp.length()==5283840L && hash(tmp)==GRAPH_SHA) { "GRAPH_CORRUPT" }
+            return tmp
+        } catch(e:Throwable) { tmp.delete(); throw e }
+    }
     private fun open(): Valhalla {
         actor?.let { return it }
         val manifest = context.assets.open("routing/manifest.json").bufferedReader().use { JSONObject(it.readText()) }
-        require(manifest.getString("engineCommit") == "a919bb6b64d61d12f79ea5466d5cf599a39714ad")
-        val digest = manifest.getString("graphSha256")
-        require(digest.matches(Regex("[0-9a-f]{64}")))
-        val dir = File(context.filesDir,"routing-research").apply { mkdirs() }
-        val graph = File(dir,"$digest.tar")
-        if (!graph.isFile || hash(graph)!=digest) {
-            val tmp = File(dir,"$digest.tmp")
-            try {
-                context.assets.open("routing/graph.tar").use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
-                require(hash(tmp)==digest) { "GRAPH_CORRUPT" }
-                check(tmp.renameTo(graph))
-            } finally { tmp.delete() }
+        require(manifest.getString("engineCommit") == REVISION && manifest.getString("graphSha256")==GRAPH_SHA)
+        if (!graph.isFile || hash(graph)!=GRAPH_SHA) {
+            val tmp=stage { context.assets.open("routing/graph.tar") }
+            try { check(tmp.renameTo(graph)) } finally { tmp.delete() }
         }
         val config = context.assets.open("routing/config.json").bufferedReader().use { JSONObject(it.readText()) }
         val m = config.getJSONObject("mjolnir")
         m.put("tile_extract",graph.absolutePath)
-        m.put("tile_dir",File(dir,"empty").absolutePath)
-        for (k in listOf("tile_url","traffic_extract","admin","timezone")) m.remove(k)
+        m.put("tile_dir",File(dir,"empty").apply { mkdirs() }.absolutePath)
+        m.put("max_cache_size",32*1024*1024)
+        m.put("use_lru_mem_cache",true)
+        for (k in listOf("tile_url","traffic_extract","admin","timezone","landmarks","transit_dir","transit_feeds_dir")) m.remove(k)
         val configFile = File(dir,"config.json")
         configFile.writeText(config.toString())
-        return Valhalla(configFile.absolutePath).also { actor=it; graphHash=digest }
+        return Valhalla(configFile.absolutePath).also { actor=it; graphEpoch++ }
     }
-    @Synchronized fun route(a:Double,b:Double,c:Double,d:Double,done:(Result<JSONObject>)->Unit):Long {
-        check(!closed)
-        check(executor.queue.remainingCapacity()>0) { "BUSY" }
-        val id = generation.incrementAndGet()
+    @Synchronized private fun submit(work:()->JSONObject,done:(Result<JSONObject>)->Unit):Long {
+        check(!closed) { "CLOSED" }
+        check(!busy) { "BUSY" }
+        busy=true
+        val id=++generation
         executor.execute {
-            val result = runCatching {
-                fun covered(y:Double,x:Double)=y in -37.55..-36.65 && x in 146.05..147.65
-                require(covered(a,b)&&covered(c,d)) { "OUTSIDE_COVERAGE" }
-                val started=android.os.SystemClock.elapsedRealtime()
-                val v=open()
-                fun point(y:Double,x:Double)=JSONObject().put("lat",y).put("lon",x).put("type","break").put("radius",100)
-                val request=JSONObject().put("locations",JSONArray().put(point(a,b)).put(point(c,d))).put("costing","auto").put("units","kilometers").put("format","json")
-                val raw=JSONObject(v.routeRaw(request.toString()))
-                val trip=raw.getJSONObject("trip")
-                val summary=trip.getJSONObject("summary")
-                val leg=trip.getJSONArray("legs").getJSONObject(0)
-                require(trip.getJSONArray("legs").length()==1)
-                val geometry=decode(leg.getString("shape"))
-                require(geometry.size in 2..200000 && geometry.all { covered(it.first,it.second) })
-                val start=distance(a,b,geometry.first().first,geometry.first().second)
-                val end=distance(c,d,geometry.last().first,geometry.last().second)
-                require(start<=100 && end<=100) { "ENDPOINT_DISPLACEMENT" }
-                val distance=summary.getDouble("length")*1000
-                val duration=summary.getDouble("time")
-                require(distance.isFinite() && distance>0 && duration.isFinite() && duration>0)
-                val maneuvers=leg.getJSONArray("maneuvers")
-                require(maneuvers.length()>=2)
-                for(i in 0 until maneuvers.length()) {
-                    val m=maneuvers.getJSONObject(i)
-                    require(m.getString("instruction").isNotBlank())
-                    require(m.getInt("begin_shape_index") in geometry.indices && m.getInt("end_shape_index") in geometry.indices)
-                }
-                val points=JSONArray()
-                geometry.forEach { points.put(JSONObject().put("latitude",it.first).put("longitude",it.second)) }
-                JSONObject().put("graphSha256",graphHash).put("engineVersion","3.9.2").put("distanceMeters",distance)
-                    .put("estimatedDurationSeconds",duration).put("geometry",points).put("maneuvers",maneuvers)
-                    .put("startSnapMeters",start).put("endSnapMeters",end).put("elapsedMs",android.os.SystemClock.elapsedRealtime()-started)
-                    .put("pssKb",android.os.Debug.getPss()).put("raw",raw)
+            val result=runCatching { work() }
+            val settled=synchronized(this) {
+                busy=false
+                if(closed || generation!=id) Result.failure(CancellationException("DELIVERY_INVALIDATED"))
+                else result
             }
-            if(!closed && generation.get()==id) done(result)
+            done(settled)
         }
         return id
     }
-    fun cancelDelivery(): String {
-        generation.incrementAndGet()
+    fun route(a:Double,b:Double,c:Double,d:Double,done:(Result<JSONObject>)->Unit):Long =
+        routeLocations(listOf(Pair(a,b),Pair(c,d)),false,done)
+
+    /** The 300m comparison is explicitly research-only; ordinary routes retain 100m. */
+    fun routeLocations(locations:List<Pair<Double,Double>>, researchComparison:Boolean=false,
+                       done:(Result<JSONObject>)->Unit):Long {
+        val immutable=locations.toList()
+        return submit({calculate(immutable,if(researchComparison)300.0 else 100.0)},done)
+    }
+    private fun calculate(locations:List<Pair<Double,Double>>, snapLimit:Double):JSONObject {
+        fun covered(y:Double,x:Double)=y in -37.55..-36.65 && x in 146.05..147.65
+        require(locations.size in 2..20) { "INVALID_LOCATIONS" }
+        require(locations.all { covered(it.first,it.second) }) { "OUTSIDE_COVERAGE" }
+        val started=android.os.SystemClock.elapsedRealtime()
+        val pssBefore=android.os.Debug.getPss()
+        val v=open()
+        val nativeStart=android.os.SystemClock.elapsedRealtime()
+        val inputs=JSONArray()
+        locations.forEach { p -> inputs.put(JSONObject().put("lat",p.first).put("lon",p.second).put("type","break").put("radius",300)) }
+        val request=JSONObject().put("locations",inputs).put("costing","auto").put("units","kilometers").put("format","json")
+        val raw=JSONObject(v.routeRaw(request.toString()))
+        val nativeMs=android.os.SystemClock.elapsedRealtime()-nativeStart
+        val trip=raw.getJSONObject("trip")
+        val summary=trip.getJSONObject("summary")
+        val nativeLegs=trip.getJSONArray("legs")
+        require(nativeLegs.length()==locations.size-1)
+        val allPoints=mutableListOf<Pair<Double,Double>>()
+        val allManeuvers=JSONArray()
+        val legs=JSONArray()
+        val snaps=JSONArray()
+        var startSnap=0.0
+        var endSnap=0.0
+        for(k in 0 until nativeLegs.length()) {
+            val leg=nativeLegs.getJSONObject(k)
+            val shape=decode(leg.getString("shape"))
+            require(shape.size>=2 && shape.all { covered(it.first,it.second) }) { "INVALID_GEOMETRY" }
+            val a=locations[k]; val b=locations[k+1]
+            val start=distance(a.first,a.second,shape.first().first,shape.first().second)
+            val end=distance(b.first,b.second,shape.last().first,shape.last().second)
+            require(start<=snapLimit && end<=snapLimit) { "ENDPOINT_DISPLACEMENT" }
+            if(k==0)startSnap=start
+            endSnap=end
+            snaps.put(JSONObject().put("leg",k).put("startMeters",start).put("endMeters",end))
+            if(k>0) require(allPoints.last()==shape.first()) { "DISCONTINUOUS_LEGS" }
+            val offset=if(k==0)0 else allPoints.size-1
+            allPoints.addAll(if(k==0)shape else shape.drop(1))
+            require(allPoints.size<=200000)
+            val maneuvers=leg.getJSONArray("maneuvers")
+            require(maneuvers.length()>=2)
+            for(i in 0 until maneuvers.length()) {
+                val m=JSONObject(maneuvers.getJSONObject(i).toString())
+                require(m.getString("instruction").isNotBlank())
+                val begin=m.getInt("begin_shape_index");val finish=m.getInt("end_shape_index")
+                require(begin in shape.indices && finish in begin until shape.size)
+                m.put("begin_shape_index",begin+offset).put("end_shape_index",finish+offset).put("legIndex",k)
+                allManeuvers.put(m)
+            }
+            val legSummary=leg.getJSONObject("summary")
+            legs.put(JSONObject().put("startShapeIndex",offset).put("endShapeIndex",allPoints.size-1)
+                .put("distanceMeters",legSummary.getDouble("length")*1000).put("durationSeconds",legSummary.getDouble("time")))
+        }
+        val distance=summary.getDouble("length")*1000
+        val duration=summary.getDouble("time")
+        require(distance.isFinite() && distance>0 && duration.isFinite() && duration>0)
+        val points=JSONArray()
+        allPoints.forEach { points.put(JSONObject().put("latitude",it.first).put("longitude",it.second)) }
+        return JSONObject().put("graphSha256",GRAPH_SHA).put("engineVersion","3.9.2").put("graphEpoch",graphEpoch)
+            .put("distanceMeters",distance).put("estimatedDurationSeconds",duration).put("geometry",points).put("maneuvers",allManeuvers)
+            .put("legs",legs).put("endpointDisplacements",snaps).put("startSnapMeters",startSnap).put("endSnapMeters",endSnap)
+            .put("snapLimitMeters",snapLimit).put("researchComparison",snapLimit>100)
+            .put("elapsedMs",android.os.SystemClock.elapsedRealtime()-started).put("nativeMs",nativeMs)
+            .put("pssBeforeKb",pssBefore).put("pssKb",android.os.Debug.getPss()).put("raw",raw)
+    }
+    /** Reinstall the exact approved bytes; a corrupt candidate never displaces the active actor. */
+    fun replaceApprovedGraph(input:()->InputStream,done:(Result<JSONObject>)->Unit):Long =
+        submit({
+            val tmp=stage(input)
+            try {
+                actor?.close()
+                actor=null
+                check(tmp.renameTo(graph)) { "GRAPH_REPLACEMENT_FAILED" }
+                open()
+                JSONObject().put("graphSha256",GRAPH_SHA).put("graphEpoch",graphEpoch)
+            } finally { tmp.delete() }
+        },done)
+
+    @Synchronized fun cancelDelivery(): String {
+        generation++
         return "delivery invalidated; native execution not interrupted"
     }
     @Synchronized override fun close() {
         if(closed) return
         closed=true
-        generation.incrementAndGet()
-        executor.queue.clear()
+        generation++
         executor.execute { actor?.close(); actor=null }
         executor.shutdown()
     }
+    fun awaitClosed(timeoutMs:Long):Boolean = executor.awaitTermination(timeoutMs,TimeUnit.MILLISECONDS)
     private fun decode(s:String):List<Pair<Double,Double>> {
         require(s.length<=2400000)
         var i=0

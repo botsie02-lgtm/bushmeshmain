@@ -25,6 +25,7 @@ count=int(parts[0][1])
 assert len(parts)==count and [int(x[0]) for x in parts]==list(range(count)) and all(int(x[1])==count for x in parts)
 raw=base64.b64decode("".join(x[2] for x in parts),validate=True)
 route=json.loads(raw)
-assert route["distanceMeters"]>0 and len(route["geometry"])>5 and route["maneuvers"]
+assert route["comparison"]["distanceMeters"]>0 and len(route["comparison"]["geometry"])>5 and route["comparison"]["maneuvers"]
+assert route["strictDisplacementRejected"] and route["outsideCoverageRejected"] and len(route["via"]["legs"])==2
 (p/"routing-proof.json").write_bytes(raw)
 PY
