@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 concurrency:
   group: worker3-routing-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read

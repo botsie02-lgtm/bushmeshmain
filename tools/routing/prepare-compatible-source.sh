@@ -29,7 +29,10 @@ git -C mobile checkout --detach d03c3f51925f9e0211013a6e90a69dd216654810
 test "$(git -C mobile rev-parse HEAD)" = d03c3f51925f9e0211013a6e90a69dd216654810
 test "$(git -C mobile ls-tree HEAD src/valhalla | awk '{print $3}')" = a919bb6b64d61d12f79ea5466d5cf599a39714ad
 cp -r mobile/android/valhalla/src/main/java/. "$dest/wrapper/"
-cp -r mobile/android/valhalla/src/main/resources/. "$dest/resources/"
+cp -Lr mobile/android/valhalla/src/main/resources/. "$dest/resources/"
+# Preserve exact upstream resource contents rather than a broken relative symlink.
+test -f "$dest/resources/com/valhalla/valhalla/default.json"
+cmp mobile/apple/Sources/Valhalla/SupportData/default.json "$dest/resources/com/valhalla/valhalla/default.json"
 cp mobile/LICENSE.md "$root/routing-evidence/VALHALLA-MOBILE-LICENSE.md"
 curl -fLsS https://raw.githubusercontent.com/valhalla/valhalla/a919bb6b64d61d12f79ea5466d5cf599a39714ad/COPYING -o "$root/routing-evidence/VALHALLA-COPYING"
 cp "$root"/routing-output/LICENCES.txt "$root/routing-evidence/OSM-LICENCES.txt"
