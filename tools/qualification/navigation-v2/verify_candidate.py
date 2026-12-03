@@ -105,7 +105,7 @@ def inspect_search(a):
             total=db.execute("SELECT count(*) FROM destinations").fetchone()[0]
             results={}
             for query in ["bright","dargo","dinner plain","blue rag range","mansfield"]:
-                rows=db.execute("SELECT name,category,latitude,longitude FROM destinations WHERE normalized_name=? LIMIT 10",(query,)).fetchall()
+                rows=db.execute("SELECT name,category,latitude,longitude FROM destinations WHERE normalized_name>=? AND normalized_name<? LIMIT 10",(query,query+"\uffff")).fetchall()
                 require(rows,"missing actual destination: "+query)
                 require(all(-38<r[2]<-36 and 145<r[3]<148 for r in rows),"out-of-region result")
                 results[query]=rows
