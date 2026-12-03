@@ -31,10 +31,39 @@ adb shell svc data disable
 adb install -r "$apk"
 adb install -r "$tests"
 adb shell am force-stop "$pkg"
-adb logcat -c
-trap 'adb logcat -d > "$out/logcat.txt" || true; adb shell dumpsys meminfo "$pkg" > "$out/meminfo.txt" || true; adb shell dumpsys gfxinfo "$pkg" framestats > "$out/framestats.txt" || true' EXIT
+# Record pre-test context; collect failure evidence even if instrumentation dies.
+adb shell cat /proc/meminfo > "$out/memory-before.txt"
+adb shell dumpsys activity exit-info "$pkg" > "$out/exit-info-before.txt" 2>&1 || true
+adb shell pm list instrumentation > "$out/instrumentation-registry.txt"
+adb logcat -b all -c
+monitor=""
+collect() {
+  local rc=$?
+  trap - EXIT
+  if [ -n "$monitor" ]; then kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true; fi
+  adb logcat -b all -d -v threadtime > "$out/logcat.txt" 2>&1 || true
+  adb logcat -b crash -d -v threadtime > "$out/crash.txt" 2>&1 || true
+  adb shell dumpsys activity exit-info "$pkg" > "$out/exit-info-after.txt" 2>&1 || true
+  adb shell cat /proc/meminfo > "$out/memory-after.txt" 2>&1 || true
+  adb shell dumpsys meminfo "$pkg" > "$out/meminfo.txt" 2>&1 || true
+  adb shell dumpsys gfxinfo "$pkg" framestats > "$out/framestats.txt" 2>&1 || true
+  adb shell dumpsys dropbox --print data_app_native_crash > "$out/native-crash-dropbox.txt" 2>&1 || true
+  adb shell dumpsys dropbox --print data_app_crash > "$out/java-crash-dropbox.txt" 2>&1 || true
+  adb shell ls -l /data/tombstones > "$out/tombstone-list.txt" 2>&1 || true
+  printf '%s\n' "$rc" > "$out/probe-exit-code.txt"
+  exit "$rc"
+}
+trap collect EXIT
+(
+  while :; do
+    date -u +%FT%TZ
+    adb shell "grep -E '^(MemTotal|MemAvailable|MemFree|SwapTotal|SwapFree):' /proc/meminfo; pidof $pkg || true"
+    sleep 1
+  done
+) > "$out/memory-samples.txt" 2>&1 &
+monitor=$!
 adb shell am instrument -w -r -e class "$class" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrumentation.txt"
 grep -Eq "OK \($count tests?\)" "$out/instrumentation.txt"
-if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' "$out/instrumentation.txt"; then exit 1; fi
+if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|INSTRUMENTATION_ABORTED' "$out/instrumentation.txt"; then exit 1; fi
 # The test runner's successful exit is not a benchmark or proof of zero network access.
 # Scenario-specific assertions, traces and packet accounting must be reviewed separately.
