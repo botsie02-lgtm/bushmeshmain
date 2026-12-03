@@ -48,7 +48,7 @@ internal object RegionalDestinationSearch {
     val filter=if(categories.isEmpty())"" else {
       args.addAll(categories.sorted());" WHERE d.category IN ("+categories.joinToString(",") { "?" }+")"
     }
-    args.add(normalized);args.add(normalized+" ");args.add(normalized+" "+maxChar)
+    args.add(normalized);args.add(normalized);args.add(normalized+maxChar)
     // Name matches precede category/alias-only matches. Proximity breaks ties
     // using a local equirectangular approximation, not a routing distance.
     val proximity=if(near==null)"" else {

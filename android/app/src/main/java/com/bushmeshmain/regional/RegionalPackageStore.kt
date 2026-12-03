@@ -272,6 +272,13 @@ internal object RegionalPackageStore {
     if(folder.exists())return folder.deleteRecursively()
     return true
   }
+  /** Canonical renderer-facing values; styles and files belong to the same live lease.
+   * No React Native registration, network source or production activation here. */
+  internal data class RenderResources(val packId: String,val version: String,val handleId: String,
+    val manifestSha256: String,val layerProfile: String,val dayStyle: String,val nightStyle: String,
+    val bounds: Bounds,val minZoom: Int,val maxZoom: Int,val attribution: String,
+    val feasibilityOnly: Boolean = true)
+
   internal class Lease internal constructor(val handleId: String,val receipt: Receipt,val manifest: Manifest): Closeable {
     fun file(componentId: String): File = resolve(handleId,componentId)
     fun localStyle(componentKind: String): String {
@@ -283,6 +290,21 @@ internal object RegionalPackageStore {
       require(style.path==f.name)
       return f.inputStream().use { bounded(it,MAX_MANIFEST).toString(Charsets.UTF_8) }
         .replace("/__BUSHMESH_VERIFIED_ROOT__",root.absolutePath)
+    }
+    fun renderResources(): RenderResources {
+      val coverage=manifest.coverage.single { it.capability=="map" }
+      val day=localStyle("style-day");val night=localStyle("style-night")
+      for(style in listOf(day,night)) {
+        val layers=JSONObject(style).getJSONArray("layers")
+        val sourceLayers=(0 until layers.length()).map { layers.getJSONObject(it).optString("source-layer") }.toSet()
+        require(sourceLayers.containsAll(setOf("transportation","transportation_name","place","poi","water"))) {
+          "Unqualified vector semantic layer profile"
+        }
+      }
+      // Worker 1's public camera uses a 256px Mercator convention.
+      return RenderResources(receipt.packageId,receipt.packageVersion,handleId,receipt.manifestSha256,
+        "openmaptiles",day,night,coverage.bounds,requireNotNull(coverage.minZoom)+1,
+        requireNotNull(coverage.maxZoom)+1,manifest.attribution)
     }
     override fun close()=release(handleId)
   }

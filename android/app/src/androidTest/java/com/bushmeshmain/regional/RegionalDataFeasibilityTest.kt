@@ -40,7 +40,23 @@ class RegionalDataFeasibilityTest {
       File(orphan,"partial").writeText("interrupted generation")
       RegionalPackageStore.install(root,raw,approved,true) { assets.open("regional-proof/map/"+it) }
       assertFalse(orphan.exists())
-      checkNotNull(RegionalPackageStore.acquire(root,id)).use { assertEquals(approved,it.receipt.manifestSha256) }
+      checkNotNull(RegionalPackageStore.acquire(root,id)).use { lease ->
+        assertEquals(approved,lease.receipt.manifestSha256)
+        val original=lease.file("high-country.pmtiles")
+        // Matching checksums are insufficient: a deliberately approved test
+        // manifest points to bytes that are not a PMTiles archive.
+        val malformed=JSONObject(raw.toString(Charsets.UTF_8))
+        val components=malformed.getJSONArray("components")
+        val vector=(0 until components.length()).map { components.getJSONObject(it) }.single { it.getString("kind")=="vector-map" }
+        val bad=ByteArray(127)
+        val relative=vector.getString("relativePath")
+        vector.put("expectedBytes",bad.size).put("sha256",sha(bad))
+        val manifest=malformed.toString().toByteArray()
+        reject { RegionalPackageStore.install(root,manifest,sha(manifest),true) {
+          if(it==relative)ByteArrayInputStream(bad) else assets.open("regional-proof/map/"+it)
+        } }
+        checkNotNull(RegionalPackageStore.acquire(root,id)).use { assertEquals(original,it.file("high-country.pmtiles")) }
+      }
       assertTrue(RegionalPackageStore.remove(root,id))
     } finally {root.deleteRecursively()}
   }
@@ -65,6 +81,13 @@ class RegionalDataFeasibilityTest {
         val old=first.file("high-country.pmtiles");assertTrue(old.isFile)
         assertTrue(first.localStyle("style-day").contains("pmtiles://file://"))
         assertFalse(first.localStyle("style-night").contains("__BUSHMESH_VERIFIED_ROOT__"))
+        val render=first.renderResources()
+        assertEquals(first.handleId,render.handleId)
+        assertEquals("openmaptiles",render.layerProfile)
+        assertEquals(10,render.minZoom);assertEquals(15,render.maxZoom)
+        assertTrue(render.dayStyle.contains("/sprites/bushmesh"))
+        assertTrue(render.nightStyle.contains("/glyphs/{fontstack}/{range}.pbf"))
+        assertEquals(first.receipt.manifestSha256,render.manifestSha256)
         try {
           val m=raw("map")
           RegionalPackageStore.install(root,m,sha(m),true) { ByteArrayInputStream(byteArrayOf(1)) }
@@ -95,6 +118,9 @@ class RegionalDataFeasibilityTest {
         val db=lease.file("destinations.sqlite")
         android.database.sqlite.SQLiteDatabase.openDatabase(db.absolutePath,null,android.database.sqlite.SQLiteDatabase.OPEN_READONLY).use { readOnly ->
           assertTrue(readOnly.isReadOnly)
+          readOnly.rawQuery("SELECT COUNT(*) FROM destinations",null).use { count ->
+            assertTrue(count.moveToFirst());assertEquals(20031,count.getInt(0))
+          }
           try { readOnly.execSQL("DELETE FROM destinations");fail("Write accepted") }
           catch(_: android.database.sqlite.SQLiteException){}
         }
