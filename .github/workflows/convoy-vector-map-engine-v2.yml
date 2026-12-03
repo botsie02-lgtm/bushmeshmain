@@ -7,7 +7,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: bushmesh-vector-feasibility-${{ github.ref }}
+  group: bushmesh-vector-feasibility-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   build:
@@ -41,6 +41,10 @@ jobs:
         run: |
           npx tsc --noEmit
           npx jest --runInBand __tests__/vectorRendererModel.test.ts
+      - name: Full application regression suite
+        run: |
+          set -euo pipefail
+          npx jest --runInBand --json --outputFile=evidence/full-jest.json 2>&1 | tee evidence/full-jest.log
       - name: Verify immutable accepted source workflow
         env:
           GH_TOKEN: ${{ github.token }}
@@ -76,6 +80,22 @@ jobs:
           echo '052af46c30144dce3abfcb4473c2a47240765afe1af9ce42808ab75b1b74b7ad  accepted-raster/australia.mbtiles' | sha256sum -c
           mkdir -p android/app/src/main/assets/bushmesh-maps
           cp accepted-raster/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
+      - name: Verify exact Worker 2 artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/artifacts/15670091545 --jq '.digest + " " + .workflow_run.head_sha' | grep -x 'sha256:2b999a738740329ba914be06f62dd7ee98ee16e9daa88f635b98f8be8afcd8c4 ee6706658e231f5405f820c6202dc637ad07eb4f'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47000628786
+          name: high-country-vector-feasibility-ee6706658e231f5405f820c6202dc637ad07eb4f
+          path: worker2-source
+      - name: Stage original Worker 2 components without repackaging the manifest
+        run: |
+          python tools/maps/vector_feasibility/stage_worker2.py worker2-source android/app/src/main/assets/vector-worker2 | tee evidence/worker2-verification.txt
+          cp worker2-source/manifest.json evidence/worker2-manifest.json
       - name: Actual Android debug and release compile
         working-directory: android
         run: |
@@ -118,7 +138,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: vector-feasibility-regional-fixture-${{ github.sha }}
-          path: android/app/src/main/assets/vector-feasibility/
+          path: |
+            android/app/src/main/assets/vector-feasibility/
+            android/app/src/main/assets/vector-worker2/
           if-no-files-found: error
           retention-days: 30
   instrument:

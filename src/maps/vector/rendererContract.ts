@@ -54,6 +54,7 @@ export interface RendererHealth {
 }
 export interface VerifiedRenderPackage {
   packId: string;
+  layerProfile: 'tippecanoe' | 'openmaptiles';
   version: string;
   handleId: string;
   manifestSha256: string;

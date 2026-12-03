@@ -111,10 +111,29 @@ class VectorFeasibilityUiTest {
       noRemote()
       screenshot(if(online)"vector-online" else "vector-offline")
       Log.i("BushMeshVectorTest",first)
-      if(online) return
+      if(online) {
+        tap("Planetiler"); val second=ready(first)
+        assertTrue(second.contains("pack=openmaptiles"))
+        noRemote();screenshot("planetiler-online");Log.i("BushMeshVectorTest",second)
+        return
+      }
       tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
       tap("Move vehicle");await("vector-counters"){it.contains("Scene: 1")}
       SystemClock.sleep(700);tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
+      fun at(latitude:Double,longitude:Double,mode:String){
+        await("vector-camera"){ line->
+          val p=Regex("-?[0-9]+\\.[0-9]+").findAll(line).map{it.value.toDouble()}.toList()
+          p.size>=4 && kotlin.math.abs(p[0]-latitude)<0.0002 &&
+            kotlin.math.abs(p[1]-longitude)<0.0002 && line.endsWith("mode="+mode)
+        }
+      }
+      tap("Follow self");at(-37.053,146.088,"follow-self")
+      tap("Follow vehicle");at(-37.045,146.096,"follow-vehicle")
+      tap("Move vehicle");await("vector-counters"){it.contains("Scene: 2")}
+      at(-37.041,146.096,"follow-vehicle")
+      tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
+      tap("Frame convoy");await("vector-camera"){it.endsWith("mode=frame-convoy")}
+      tap("Reset camera");at(-37.053,146.088,"free")
       val oldPresses=text("vector-counters").substringBefore(" · Scene:")
       tap("Overlay")
       val b=bounds("vector-map-host")
@@ -187,8 +206,20 @@ class VectorFeasibilityUiTest {
         }
         assertTrue("Fallback requires genuinely loaded raster tile",actual)
       }
+      tap("Planetiler");first=ready(first)
+      assertTrue(first.contains("pack=openmaptiles"))
+      noRemote();screenshot("planetiler-offline");Log.i("BushMeshVectorTest",first)
+      tap("Day/night");first=ready(first);screenshot("planetiler-night")
+      tap("Day/night");first=ready(first)
+      tap("Tippecanoe");first=ready(first)
+      assertTrue(first.contains("pack=tippecanoe"))
+      val saved=camera()
       tap("Missing package");raster();screenshot("raster-missing-vector")
       tap("Cycle renderer");first=ready(first)
+      val restored=camera()
+      assertTrue("Camera centre lost during fallback",kotlin.math.abs(saved[0]-restored[0])<0.0002 && kotlin.math.abs(saved[1]-restored[1])<0.0002)
+      assertTrue("Camera zoom lost during fallback",kotlin.math.abs(saved[2]-restored[2])<0.05)
+      assertTrue(text("vector-counters").contains("Scene: 2"))
       tap("Corrupt package");raster();screenshot("raster-corrupt-vector")
       noRemote()
       Log.i("BushMeshVectorTest","VECTOR_FEASIBILITY_INSTRUMENTATION_PASS cycles=50")

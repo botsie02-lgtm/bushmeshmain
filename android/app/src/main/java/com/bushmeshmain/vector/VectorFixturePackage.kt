@@ -54,7 +54,9 @@ internal object VectorSdkBootstrap {
 class VectorFixtureModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   private val executor = Executors.newSingleThreadExecutor()
   private val fixtureId = "high-country-fixture-v1"
-  private val assetRoot = "vector-feasibility"
+  private val planetilerId = "bushmesh-vic-high-country-vector-v2"
+  private val planetilerManifestSha = "c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1"
+  private var activeArchive = "region.pmtiles"
   private var activeDirectory: File? = null
   override fun getName() = "BushMeshVectorFixture"
 
@@ -91,16 +93,27 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
   fun acquire(packId: String, promise: Promise) {
     executor.execute {
       try {
-        require(packId == fixtureId) { "Fixture not installed" }
+        require(packId == fixtureId || packId == planetilerId) { "Fixture not installed" }
+        val planetiler = packId == planetilerId
+        val assetRoot = if (planetiler) "vector-worker2" else "vector-feasibility"
+        val archive = if (planetiler) "high-country.pmtiles" else "region.pmtiles"
+        val sprite = if (planetiler) "bushmesh" else "sprite"
+        val sourceId = if (planetiler) "region" else "basemap"
+        val placeholder = if (planetiler) "__BUSHMESH_VERIFIED_ROOT__" else "__BUSHMESH_ROOT__"
         val raw = context.assets.open("$assetRoot/manifest.json").use { it.readBytes() }
         require(raw.size <= 512 * 1024)
         val manifest = JSONObject(raw.toString(Charsets.UTF_8))
-        require(manifest.getString("packId") == fixtureId &&
-          manifest.getString("format") == "pmtiles-v3-mvt")
         val digest = sha(raw)
+        if (planetiler) {
+          require(digest == planetilerManifestSha && manifest.getInt("schemaVersion") == 2 &&
+            manifest.getString("packageId") == planetilerId) { "Unapproved Worker 2 feasibility manifest" }
+        } else {
+          require(manifest.getString("packId") == fixtureId && manifest.getString("format") == "pmtiles-v3-mvt")
+        }
+        val coverage = if (planetiler) manifest.getJSONArray("coverage").getJSONObject(0) else manifest
         val root = File(context.filesDir.canonicalFile, "vector-feasibility/$digest")
         require(root.canonicalPath == root.absolutePath)
-        val inventory = manifest.getJSONArray("resources")
+        val inventory = manifest.getJSONArray(if (planetiler) "components" else "resources")
         require(inventory.length() in 1..400)
         val seen = HashSet<String>()
         var total = 0L
@@ -114,9 +127,10 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
         try {
           for (i in 0 until inventory.length()) {
             val row = inventory.getJSONObject(i)
-            val path = row.getString("path")
+            val path = row.getString(if (planetiler) "relativePath" else "path")
             require(seen.add(path))
-            val bytes = row.getLong("bytes")
+            val bytes = row.getLong(if (planetiler) "expectedBytes" else "bytes")
+            if (planetiler && path == archive) require(row.getString("format") == "pmtiles-mvt" && row.getString("formatVersion") == "3")
             val expected = row.getString("sha256")
             require(bytes in 1..(128L * 1024 * 1024) && expected.matches(Regex("[a-f0-9]{64}")))
             total += bytes
@@ -142,10 +156,11 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
               "Fixture checksum mismatch: $path"
             }
           }
-          require(seen.containsAll(listOf("region.pmtiles","day.json","night.json",
-            "sprites/sprite.json","sprites/sprite.png","sprites/sprite@2x.json","sprites/sprite@2x.png")))
+          require(seen.containsAll(listOf(archive,"day.json","night.json",
+            "sprites/$sprite.json","sprites/$sprite.png","sprites/$sprite@2x.json","sprites/$sprite@2x.png",
+            "glyphs/Noto Sans Regular/0-255.pbf")))
           val header = ByteArray(127)
-          java.io.DataInputStream(resolve(target, "region.pmtiles").inputStream()).use { it.readFully(header) }
+          java.io.DataInputStream(resolve(target, archive).inputStream()).use { it.readFully(header) }
           require(header.size == 127 && String(header,0,7,Charsets.US_ASCII) == "PMTiles" &&
             header[7].toInt() == 3 && header[99].toInt() == 1) { "Not PMTiles V3 MVT" }
           if (!existing) require(staging.renameTo(root)) { "Fixture promotion failed" }
@@ -158,31 +173,33 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
           // The hash-trusted generator emits the only supported source graph.
           val parsed = JSONObject(template)
           val sources = parsed.getJSONObject("sources")
-          require(sources.length() == 1 && sources.getJSONObject("basemap").getString("type") == "vector" &&
-            sources.getJSONObject("basemap").getString("url") == "pmtiles://file:///__BUSHMESH_ROOT__/region.pmtiles")
-          require(parsed.getString("glyphs") == "file:///__BUSHMESH_ROOT__/glyphs/{fontstack}/{range}.pbf")
-          require(parsed.getString("sprite") == "file:///__BUSHMESH_ROOT__/sprites/sprite")
+          require(sources.length() == 1 && sources.getJSONObject(sourceId).getString("type") == "vector" &&
+            sources.getJSONObject(sourceId).getString("url") == "pmtiles://file:///$placeholder/$archive")
+          require(parsed.getString("glyphs") == "file:///$placeholder/glyphs/{fontstack}/{range}.pbf")
+          require(parsed.getString("sprite") == "file:///$placeholder/sprites/$sprite")
           require(!template.contains("http:", true) && !template.contains("https:", true))
-          return template.replace("/__BUSHMESH_ROOT__", root.absolutePath)
+          return template.replace("/$placeholder", root.absolutePath)
         }
         activeDirectory = root
+        activeArchive = archive
         val result = Arguments.createMap().apply {
-          putString("packId", fixtureId)
+          putString("packId", packId)
+          putString("layerProfile", if (planetiler) "openmaptiles" else "tippecanoe")
           putString("version", digest)
           putString("handleId", digest)
           putString("manifestSha256", digest)
           putString("dayStyle", style("day.json"))
           putString("nightStyle", style("night.json"))
-          putInt("minZoom", manifest.getInt("minZoom"))
-          putInt("maxZoom", manifest.getInt("maxZoom"))
-          putString("attribution", "© OpenStreetMap contributors · ODbL")
+          putInt("minZoom", coverage.getInt("minZoom") + if (planetiler) 1 else 0)
+          putInt("maxZoom", coverage.getInt("maxZoom") + if (planetiler) 1 else 0)
+          putString("attribution", if (planetiler) "© OpenStreetMap contributors · © OpenMapTiles · ODbL" else "© OpenStreetMap contributors · ODbL")
           putBoolean("feasibilityOnly", true)
           putMap("bounds", Arguments.createMap().apply {
-            val b = manifest.getJSONObject("bounds")
+            val b = coverage.getJSONObject("bounds")
             for (key in listOf("south","west","north","east")) putDouble(key,b.getDouble(key))
           })
         }
-        Log.i("BushMeshVector", "FIXTURE_VERIFIED sha256=$digest bytes=$total")
+        Log.i("BushMeshVector", "FIXTURE_VERIFIED pack=$packId sha256=$digest bytes=$total")
         promise.resolve(result)
       } catch (e: Exception) {
         Log.e("BushMeshVector", "FIXTURE_REJECTED " + e.message)
@@ -200,7 +217,7 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
   fun corruptFixture(promise: Promise) {
     executor.execute {
       try {
-        val file = resolve(requireNotNull(activeDirectory), "region.pmtiles")
+        val file = resolve(requireNotNull(activeDirectory), activeArchive)
         java.io.RandomAccessFile(file,"rw").use { it.seek(0); it.write(0) }
         promise.resolve(true)
       } catch (e: Exception) { promise.reject("CORRUPT_TEST_FAILED",e) }

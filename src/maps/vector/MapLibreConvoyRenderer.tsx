@@ -11,6 +11,12 @@ import {bearing, canonicalZoom, coordinate, lngLat, nativeCamera, nativeZoom, ov
 
 const capabilities = {rotation: true, pitch: false, featureQueries: true, vectorLabels: true};
 const operationalLayers = ['bm-lines', 'bm-points', 'bm-labels'];
+const layerProfiles = {
+  tippecanoe: {roads:['roads'], labels:['road-label','place-label'],
+    sprites:['place-sprite'], roadHits:['roads','road-label'], placeHits:['place-label','place-sprite']},
+  openmaptiles: {roads:['roads','major-roads','tracks'],labels:['places','road-names','poi-names'],
+    sprites:['camp-icons'],roadHits:['roads','major-roads','tracks','road-names'],placeHits:['places','camp-icons','poi-names']},
+};
 
 export interface VectorEvidence {
   roads: number;
@@ -48,6 +54,7 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   const generation = props.generation;
   const data = useMemo(() => overlayFeatures(props.scene), [props.scene]);
   const style = props.night ? props.pack.nightStyle : props.pack.dayStyle;
+  const profile = layerProfiles[props.pack.layerProfile];
   function health(phase: 'initialising' | 'ready' | 'failed', errorCode?: string) {
     if (mounted.current) live.current.events.onHealthChanged({
       generation, kind: 'vector', phase, packId: props.pack.packId,
@@ -76,8 +83,8 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     const c = coordinate(await m.unproject(p));
     const [ops, roads, places] = await Promise.all([
       m.queryRenderedFeatures(p, {layers: operationalLayers}),
-      m.queryRenderedFeatures(p, {layers: ['roads', 'road-label']}),
-      m.queryRenderedFeatures(p, {layers: ['place-label', 'place-sprite']}),
+      m.queryRenderedFeatures(p, {layers: profile.roadHits}),
+      m.queryRenderedFeatures(p, {layers: profile.placeHits}),
     ]);
     if (!active()) return [];
     const result: RendererFeatureHit[] = [];
@@ -128,9 +135,9 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     checking.current = true;
     try {
       const [roads, labels, sprites, vehicles, routes, center] = await Promise.all([
-        m.queryRenderedFeatures({layers:['roads']}),
-        m.queryRenderedFeatures({layers:['road-label','place-label']}),
-        m.queryRenderedFeatures({layers:['place-sprite']}),
+        m.queryRenderedFeatures({layers:profile.roads}),
+        m.queryRenderedFeatures({layers:profile.labels}),
+        m.queryRenderedFeatures({layers:profile.sprites}),
         m.queryRenderedFeatures({layers:['bm-points']}),
         m.queryRenderedFeatures({layers:['bm-lines']}),
         m.getCenter(),

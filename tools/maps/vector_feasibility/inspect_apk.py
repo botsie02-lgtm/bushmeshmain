@@ -19,6 +19,12 @@ with zipfile.ZipFile(apk) as z,tempfile.TemporaryDirectory() as tmp:
     for r in manifest["resources"]:
         b=z.read("assets/vector-feasibility/"+r["path"])
         assert len(b)==r["bytes"] and hashlib.sha256(b).hexdigest()==r["sha256"],r["path"]
+    w2raw=z.read("assets/vector-worker2/manifest.json")
+    assert hashlib.sha256(w2raw).hexdigest()=="c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1"
+    w2=json.loads(w2raw)
+    for r in w2["components"]:
+        b=z.read("assets/vector-worker2/"+r["relativePath"])
+        assert len(b)==r["expectedBytes"] and hashlib.sha256(b).hexdigest()==r["sha256"],r["relativePath"]
     for abi in sorted(abis):
         libs=[n for n in names if n.startswith("lib/"+abi+"/") and n.endswith(".so")]
         assert any("maplibre" in n.lower() for n in libs),(abi,libs)
@@ -29,8 +35,9 @@ with zipfile.ZipFile(apk) as z,tempfile.TemporaryDirectory() as tmp:
             loads=[int(l.split()[-1],16) for l in ph.splitlines() if l.strip().startswith("LOAD ")]
             needed=re.findall(r"Shared library: \[(.*?)\]",subprocess.check_output(["readelf","-dW",str(p)],text=True))
             details.append({"name":Path(name).name,"sha256":hashlib.sha256(data).hexdigest(),"loadAlignments":loads,"needed":needed})
-            if "libmaplibre" in name.lower() and abi in ("arm64-v8a","x86_64"):
-                assert loads and min(loads)>=16384,(abi,name,loads)
+            required=16384 if abi in ("arm64-v8a","x86_64") else 4096
+            assert loads and min(loads)>=required,(abi,name,loads)
+            assert all(a&(a-1)==0 for a in loads),(abi,name,loads)
             if "libc++_shared.so" in needed:assert "lib/"+abi+"/libc++_shared.so" in names,(abi,name,"missing C++ runtime")
         report["abis"][abi]=details
 out.write_text(json.dumps(report,indent=2))

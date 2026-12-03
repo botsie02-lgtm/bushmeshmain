@@ -20,6 +20,7 @@ const home = {latitude:-37.053,longitude:146.088};
 const initialCamera: RendererCamera = {center:home,zoom:13,bearingDegrees:0,pitchDegrees:0,
   mode:'free',orientation:'north-up'};
 const fixtureId = 'high-country-fixture-v1';
+const planetilerId = 'bushmesh-vic-high-country-vector-v2';
 function makeScene(step: number): RendererScene {
   const now = Date.now();
   const fix = (latitude:number,longitude:number) => ({latitude,longitude,receivedAtMs:now,headingDegrees:45});
@@ -35,6 +36,7 @@ function rasterFix(point: ConvoyMapPoint, observedAtMs: number) {
     accuracyMeters:point.accuracyMeters, receivedAtMs:Math.max(0,observedAtMs-point.ageSeconds*1000)};
 }
 function Harness() {
+  const selectedPack = useRef(fixtureId);
   const [pack,setPack] = useState<VerifiedRenderPackage|null>(null);
   const [raster,setRaster] = useState<BushMeshMapPackCatalogEntry[]>([]);
   const [kind,setKind] = useState<'loading'|'vector'|'raster'>('loading');
@@ -66,6 +68,7 @@ function Harness() {
       if (corrupt) await native.corruptFixture();
       const p=await native.acquire(id);
       if (request!==token.current) return;
+      selectedPack.current=p.packId;
       setPack(p);setCamera(currentCamera.current);
       setGeneration(x=>x+1);setKind('vector');
     } catch {
@@ -120,11 +123,11 @@ function Harness() {
   return <SafeAreaView style={styles.root} edges={['top','bottom']}>
     <Text style={styles.title}>BushMesh VECTOR FEASIBILITY · TEST ONLY</Text>
     <Text testID="vector-status" style={styles.status}>{kind==='vector'&&phase==='ready'&&evidence?
-      'VECTOR_READY generation='+generation+' roads='+evidence.roads+' labels='+evidence.labels+
+      'VECTOR_READY generation='+generation+' pack='+pack?.layerProfile+' roads='+evidence.roads+' labels='+evidence.labels+
       ' sprites='+evidence.spriteFeatures+' vehicles='+evidence.vehicles+' routes='+evidence.routes+' projection='+evidence.projectionErrorPx.toFixed(3)+' renderMs='+evidence.elapsedMs:
       kind==='raster'?'RASTER_FALLBACK '+reason:'VECTOR_'+phase}</Text>
     <Text testID="vector-counters">Remote attempts: {attempts} · Map presses: {presses} · Scene: {scene.revision}</Text>
-    <Text testID="vector-camera">Camera: {observed.center.latitude.toFixed(5)},{observed.center.longitude.toFixed(5)} zoom={observed.zoom.toFixed(2)} bearing={observed.bearingDegrees.toFixed(2)}</Text>
+    <Text testID="vector-camera">Camera: {observed.center.latitude.toFixed(5)},{observed.center.longitude.toFixed(5)} zoom={observed.zoom.toFixed(2)} bearing={observed.bearingDegrees.toFixed(2)} mode={observed.mode}</Text>
     <Text testID="vector-hit">Vehicle hit: {hit}</Text>
     <View testID="vector-map-host" style={styles.map}>
       {kind==='vector'&&pack?<MapLibreConvoyRenderer key={generation} generation={generation}
@@ -144,21 +147,23 @@ function Harness() {
           selfFix={scene.authorisedScene.self?rasterFix(scene.authorisedScene.self,sceneObservedAt.current):null}
           overlays={scene.overlays} liveFieldPositions={scene.liveFieldPositions}
           fieldChannelPositions={scene.diagnosticFieldPositions}
+          restoredBrowsingCamera={{center:currentCamera.current.center,zoom:currentCamera.current.zoom}}
           packCatalog={raster} height={420}/>:<Text>Verifying local fixture</Text>}
       {blocked?<View style={styles.blocker}><Text>Blocking overlay test</Text>
         <Button title="Close overlay" onPress={()=>setBlocked(false)}/></View>:null}
     </View>
-    <Text>© OpenStreetMap contributors · ODbL · simulated operational overlays</Text>
-    <View style={styles.row}><Button title="Cycle renderer" onPress={()=>void open(fixtureId)}/>
+    <Text>{pack?.attribution??'© OpenStreetMap contributors · ODbL'} · TEST overlays</Text>
+    <View style={styles.row}><Button title="Cycle renderer" onPress={()=>void open(selectedPack.current)}/>
       <Button title="Move vehicle" onPress={move}/>
       <Button title="Overlay" onPress={()=>setBlocked(true)}/></View>
     <View style={styles.row}><Button title="Follow self" onPress={()=>command('follow-self')}/>
       <Button title="Follow vehicle" onPress={()=>command('follow-vehicle')}/>
       <Button title="Frame convoy" onPress={()=>command('frame-convoy')}/></View>
     <View style={styles.row}><Button title="Check vehicle" onPress={()=>void verifyVehicle()}/><Button title="Reset camera" onPress={reset}/></View>
+    <View style={styles.row}><Button title="Tippecanoe" onPress={()=>void open(fixtureId)}/><Button title="Planetiler" onPress={()=>void open(planetilerId)}/></View>
     <View style={styles.row}><Button title="Day/night" onPress={()=>{setPhase('initialising');setEvidence(null);setCamera(currentCamera.current);setGeneration(g=>g+1);setNight(n=>!n);}}/>
       <Button title="Missing package" onPress={()=>void open('missing')}/>
-      <Button title="Corrupt package" onPress={()=>void open(fixtureId,true)}/></View>
+      <Button title="Corrupt package" onPress={()=>void open(selectedPack.current,true)}/></View>
   </SafeAreaView>;
 }
 export default function VectorFeasibilityApp(){return <SafeAreaProvider><Harness/></SafeAreaProvider>;}

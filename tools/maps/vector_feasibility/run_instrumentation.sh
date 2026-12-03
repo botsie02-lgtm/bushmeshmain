@@ -40,5 +40,7 @@ adb logcat -c
 adb shell am instrument -w -r -e class com.bushmeshmain.vector.VectorFeasibilityUiTest -e onlineOnly true "$runner" | tee "$out/instrumentation-online.txt"
 collect online
 grep -F 'OK (1 test)' "$out/instrumentation-online.txt"
+grep -F 'pack=openmaptiles' "$out/logcat-online.txt"
+grep -F 'pack=openmaptiles' "$out/logcat-offline.txt"
 ! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
 trap - EXIT
