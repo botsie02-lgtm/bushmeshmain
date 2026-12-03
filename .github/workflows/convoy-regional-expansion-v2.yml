@@ -1,0 +1,130 @@
+name: Australian vector geographic expansion V2
+on:
+  push:
+    branches: [feature/convoy-australian-map-data-v2]
+    paths: ['tools/maps/v2/expansion/**', '.github/workflows/convoy-regional-expansion-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  melbourne-vector:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.12'
+      - name: Require independently qualified High Country Android evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/${{ github.repository }}/actions/runs/47028017095 --jq '.head_sha + " " + .conclusion' | grep -x '66bd505561ea760678ae7f32b04bede075119488 success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47000628786
+          name: high-country-vector-feasibility-ee6706658e231f5405f820c6202dc637ad07eb4f
+          path: retained-vector
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47000628786
+          name: high-country-vector-source-snapshot-ee6706658e231f5405f820c6202dc637ad07eb4f
+          path: retained-snapshot
+      - name: Generate genuine Melbourne OpenMapTiles vector archive
+        run: python3 tools/maps/v2/expansion/melbourne-vector.py accepted-source/melbourne.osm.pbf retained-snapshot retained-vector melbourne-vector
+      - uses: actions/upload-artifact@v4
+        with:
+          name: melbourne-vector-${{ github.sha }}
+          path: melbourne-vector/
+          if-no-files-found: error
+          retention-days: 30
+  melbourne-search:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.12'
+      - name: Require independently qualified High Country Android evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/${{ github.repository }}/actions/runs/47028017095 --jq '.head_sha + " " + .conclusion' | grep -x '66bd505561ea760678ae7f32b04bede075119488 success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
+      - name: Install pinned search generator dependency
+        run: |
+          python -m pip download --no-deps --only-binary=:all: --require-hashes -r tools/maps/v2/search/requirements.lock.txt -d wheelhouse
+          python -m pip install --no-index --no-deps --require-hashes --find-links wheelhouse -r tools/maps/v2/search/requirements.lock.txt
+      - name: Generate actual Melbourne destination database
+        run: python3 tools/maps/v2/expansion/melbourne-search.py accepted-source/melbourne.osm.pbf melbourne-search
+      - uses: actions/upload-artifact@v4
+        with:
+          name: melbourne-search-${{ github.sha }}
+          path: melbourne-search/
+          if-no-files-found: error
+          retention-days: 30
+  national-overview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.12'
+      - name: Require independently qualified High Country Android evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/${{ github.repository }}/actions/runs/47028017095 --jq '.head_sha + " " + .conclusion' | grep -x '66bd505561ea760678ae7f32b04bede075119488 success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47000628786
+          name: high-country-vector-feasibility-ee6706658e231f5405f820c6202dc637ad07eb4f
+          path: retained-vector
+      - name: Acquire exact Natural Earth source release and pinned vector tool
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev zlib1g-dev
+          git clone --depth 1 --branch 2.72.0 https://github.com/felt/tippecanoe.git /tmp/tippecanoe
+          test "$(git -C /tmp/tippecanoe rev-parse HEAD)" = bdfb06cd6ab73e37319069b3a7b1e1d4e83c53d6
+          make -C /tmp/tippecanoe -j2
+          python -m pip install shapely==2.1.1 pyshp==2.3.1
+          bash tools/maps/build_australian_offline_maps.sh "$RUNNER_TEMP/national" "$RUNNER_TEMP/unused" natural-earth
+      - name: Generate and inspect actual generalized national vector tiles
+        run: python3 tools/maps/v2/expansion/national-overview.py "$RUNNER_TEMP/national/natural-earth" retained-vector national-vector /tmp/tippecanoe/tippecanoe national-source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: national-vector-${{ github.sha }}
+          path: national-vector/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: national-vector-source-${{ github.sha }}
+          path: national-source/
+          if-no-files-found: error
+          retention-days: 30

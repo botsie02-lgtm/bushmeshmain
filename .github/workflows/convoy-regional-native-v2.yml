@@ -2,7 +2,7 @@ name: Regional native feasibility V2
 on:
   push:
     branches: [feature/convoy-australian-map-data-v2]
-    paths: ['android/app/src/main/java/com/bushmeshmain/regional/**', 'android/app/src/androidTest/java/com/bushmeshmain/regional/**', '.github/workflows/convoy-regional-native-v2.yml', 'tools/maps/v2/run-native-proof.sh', 'tools/maps/v2/gradle-preflight.sh', 'tools/maps/v2/stage-routing-proof.py', 'tools/maps/v2/regional-gradle-plugin.init.gradle']
+    paths: ['android/app/src/main/java/com/bushmeshmain/regional/**', 'android/app/src/androidTest/java/com/bushmeshmain/regional/**', '.github/workflows/convoy-regional-native-v2.yml', 'tools/maps/v2/run-native-proof.sh', 'tools/maps/v2/gradle-preflight.sh', 'tools/maps/v2/stage-routing-proof.py', 'tools/maps/v2/regional-gradle-plugin.init.gradle', 'tools/maps/v2/expansion/**', '.github/workflows/convoy-regional-expansion-v2.yml']
   workflow_dispatch:
 permissions:
   contents: read
