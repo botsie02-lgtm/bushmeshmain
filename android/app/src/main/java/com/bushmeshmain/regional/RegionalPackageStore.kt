@@ -238,12 +238,14 @@ internal object RegionalPackageStore {
       val token=UUID.randomUUID().toString();leases[token]=a;Lease(token,receipt(a),a.manifest)
     } catch(_: Exception){null}
   }
-  @Synchronized fun restorePrevious(filesDir: File,id: String): Boolean = try {
+  @Synchronized fun restorePrevious(filesDir: File,id: String): Boolean {
+    return try {
     val folder=packageFolder(filesDir,id);val p=readPointer(folder)?:return false
     val previous=p.previous?:return false
     verified(folder,previous,id)
     val next=Pointer(previous,null);writePointer(folder,next);clean(folder,next);true
-  } catch(_: Exception){false}
+    } catch(_: Exception){false}
+  }
   @Synchronized private fun resolve(token: String,id: String): File {
     val a=requireNotNull(leases[token]) { "Released regional resource handle" }
     val c=a.manifest.components.single { it.id==id }
