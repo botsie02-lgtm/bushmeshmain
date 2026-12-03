@@ -26,17 +26,17 @@ class VectorFixturePackage : ReactPackage {
   override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
 }
 
-/** APK-trusted, isolated fixture. No production installer APIs, no arbitrary paths. */
-class VectorFixtureModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
-  private val executor = Executors.newSingleThreadExecutor()
-  private companion object {
+internal object VectorSdkBootstrap {
     val requests = AtomicInteger(0)
-    var guardInstalled = false
+    @Volatile var guardInstalled = false
+      private set
 
-    @Synchronized fun initialise(context: ReactApplicationContext) {
+    @Synchronized fun initialise(context: android.content.Context) {
       // SDK context must exist before HttpRequestImpl static initialisation.
-      MapLibre.getInstance(context.applicationContext)
+      check(context.packageName.endsWith(".vectorfeasibility"))
+      check(android.os.Looper.myLooper() == android.os.Looper.getMainLooper())
       if (guardInstalled) return
+      MapLibre.getInstance(context.applicationContext)
       val deny = OkHttpClient.Builder().addInterceptor {
         throw IOException("BushMesh feasibility: remote map requests prohibited")
       }.build()
@@ -49,6 +49,10 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
       Log.i("BushMeshVector", "SDK_INITIALISED_NETWORK_GUARD_INSTALLED")
     }
   }
+
+/** APK-trusted, isolated fixture. No production installer APIs, no arbitrary paths. */
+class VectorFixtureModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  private val executor = Executors.newSingleThreadExecutor()
   private val fixtureId = "high-country-fixture-v1"
   private val assetRoot = "vector-feasibility"
   private var activeDirectory: File? = null
@@ -56,7 +60,7 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
 
   init {
     require(context.packageName.endsWith(".vectorfeasibility"))
-    initialise(context)
+    check(VectorSdkBootstrap.guardInstalled && MapLibre.hasInstance()) { "MapLibre guard must be installed in Application.onCreate" }
   }
 
   private fun sha(bytes: ByteArray): String =
@@ -188,7 +192,7 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
   }
 
   @ReactMethod
-  fun remoteAttempts(promise: Promise) { promise.resolve(requests.get()) }
+  fun remoteAttempts(promise: Promise) { promise.resolve(VectorSdkBootstrap.requests.get()) }
 
   /** Deliberate destructive test, available ONLY in the separate feasibility APK.
    * Caller must unmount its renderer first. Never operates on raster packs. */

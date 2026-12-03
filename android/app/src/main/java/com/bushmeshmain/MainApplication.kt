@@ -25,6 +25,9 @@ class MainApplication : Application(), ReactApplication {
 
   override fun onCreate() {
     super.onCreate()
+    if (packageName.endsWith(".vectorfeasibility")) {
+      com.bushmeshmain.vector.VectorSdkBootstrap.initialise(this)
+    }
     loadReactNative(this)
   }
 }
