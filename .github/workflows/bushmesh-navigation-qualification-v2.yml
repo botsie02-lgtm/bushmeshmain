@@ -1,0 +1,65 @@
+name: Independent navigation V2 feasibility (unapproved)
+on:
+  push:
+    branches: [feature/convoy-navigation-qualification-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  tooling:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Independent validator unit tests and runner syntax
+        run: |
+          python3 -m unittest discover -s tools/qualification/navigation-v2 -p 'test_*.py' -v
+          bash -n tools/qualification/navigation-v2/run_native_probe.sh
+  baseline-native-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact historical source and successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/46802871240 --jq '.head_sha + " " + .conclusion' | grep -x 'e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46802871240
+          name: bushmesh-convoy-complete-v1-approved-field-test-e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b
+          path: baseline
+      - name: Static APK and 16 KiB ELF inspection (not a runtime claim)
+        shell: bash
+        run: |
+          mkdir -p evidence
+          test "$(cat baseline/SOURCE-COMMIT.txt)" = e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b
+          (cd baseline && sha256sum -c SHA256SUMS) | tee evidence/apk-checksum.txt
+          sha=$(sha256sum baseline/bushmesh-radio-redesign.apk | cut -d' ' -f1)
+          echo "$sha" > evidence/apk-sha256.txt
+          unzip -l baseline/bushmesh-radio-redesign.apk | tee evidence/apk-entries.txt
+          python3 tools/qualification/navigation-v2/check_artifacts.py apk baseline/bushmesh-radio-redesign.apk "$sha" --require-lib libreactnative.so | tee evidence/elf.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-baseline-static-navigation-v2-${{ github.sha }}
+          path: evidence/
+  adversarial-route:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+      - run: npm ci
+      - name: Execute independent counterexamples (failures are evidence, not waived)
+        run: |
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/source.txt
+          npx jest --runInBand --testMatch '**/routeProbe.ts' --json --outputFile=evidence/route-probes.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-route-probes-${{ github.sha }}
+          path: evidence/
