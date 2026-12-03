@@ -1,0 +1,47 @@
+{
+  "workers": [
+    {
+      "worker": 1,
+      "sha": "376e6de6bbedd2b82ae151b3921d9bfb618ee1ba"
+    },
+    {
+      "worker": 2,
+      "sha": "65aec4d775b8af84d0bd861adf572fa78b4c62f5"
+    },
+    {
+      "worker": 3,
+      "sha": "8fd8a6c83b9e9bad29186ff9b4f93363c9402fb7"
+    },
+    {
+      "worker": 4,
+      "sha": "5dc592378a8cf0426c0ff2c9fcdbc8960b7910e4"
+    },
+    {
+      "worker": 5,
+      "sha": "007e4552754fc3ab11f6bf83d74ce11a3e20af99"
+    },
+    {
+      "worker": 6,
+      "sha": "a8f2cdb39535ff11800167df2d6b95ef0aa37917"
+    }
+  ],
+  "artifacts": [
+    {
+      "worker": 4,
+      "sha": "3a15ccd9b721f98c6a56712561d1e04397c2ae2b",
+      "run": 47001637952,
+      "id": 15670362097,
+      "digest": "c539e29e815cc6d02198b0318267306a84e6d97fb23765a690ad98eecc4a7e10",
+      "apk": "da7ac86d12798614e8dd42b75e4ecf16c332ab0864c09fa5231de14c8303e084",
+      "package": "com.bushmeshmain",
+      "library": "libreactnative.so"
+    }
+  ],
+  "search": {
+    "sha": "91fd27a27774b91235a834a81c23aaf15c7c5b14",
+    "run": 47001999432,
+    "id": 15669592714,
+    "digest": "17e3d5ec533c8d0a307a07d9aa229e9fd6b5031f146f82e61de6af4c83d85796",
+    "database": "6703e6a930ff4e9a80f9a32c7ef2d9c53f50e16d057de021b6269b7c2aacd58d"
+  }
+}
