@@ -50,6 +50,18 @@ collect() {
   adb shell dumpsys dropbox --print data_app_native_crash > "$out/native-crash-dropbox.txt" 2>&1 || true
   adb shell dumpsys dropbox --print data_app_crash > "$out/java-crash-dropbox.txt" 2>&1 || true
   adb shell ls -l /data/tombstones > "$out/tombstone-list.txt" 2>&1 || true
+  # Preserve test-generated screenshots before any next invocation or emulator
+  # shutdown. A post-test hierarchy is not the hierarchy at assertion failure.
+  if [ "$pkg" = com.bushmeshmain.nodegpsdiagnostic ]; then
+    for name in node-gps-failure.png node-gps-disabled-gates.png node-gps-export.png node-gps-redacted-export.json; do
+      adb pull "/sdcard/Android/data/$pkg/files/$name" "$out/$name" >> "$out/pull-diagnostics.txt" 2>&1 || true
+    done
+  fi
+  if [ "$rc" -ne 0 ]; then
+    adb exec-out screencap -p > "$out/post-test-screen.png" 2>/dev/null || true
+    timeout 15s adb shell uiautomator dump /sdcard/worker7-post-test.xml > "$out/post-test-hierarchy-status.txt" 2>&1 && adb pull /sdcard/worker7-post-test.xml "$out/post-test-hierarchy.xml" >> "$out/post-test-hierarchy-status.txt" 2>&1 || true
+    adb shell dumpsys window > "$out/post-test-window.txt" 2>&1 || true
+  fi
   printf '%s\n' "$rc" > "$out/probe-exit-code.txt"
   exit "$rc"
 }
