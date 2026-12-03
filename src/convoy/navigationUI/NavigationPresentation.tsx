@@ -265,14 +265,14 @@ export function ResumeNavigation({appearance, reason, resume, cancel}: {
 // Caller supplies only the authorised or explicitly consented presentation
 // projection; this view never derives identity or freshness from coordinates.
 export function VehicleInformation({appearance, name, provenanceLabel, freshnessLabel, current,
-  accuracyMeters, separationMeters, speedMetersPerSecond, headingDegrees, follow, close}: {
+  accuracyMeters, separationMeters, speedKmh, headingDegrees, follow, close}: {
   appearance: Appearance; name: string; provenanceLabel: string; freshnessLabel: string; current: boolean;
-  accuracyMeters: number | null; separationMeters: number | null; speedMetersPerSecond: number | null;
+  accuracyMeters: number | null; separationMeters: number | null; speedKmh: number | null;
   headingDegrees: number | null; follow?: PresentationAction; close: PresentationAction;
 }) {
   const palette = palettes[appearance];
-  const speed = speedMetersPerSecond != null && Number.isFinite(speedMetersPerSecond) &&
-    speedMetersPerSecond >= 0 ? Math.round(speedMetersPerSecond * 3.6) + ' km/h' : 'Unknown';
+  const speed = speedKmh != null && Number.isFinite(speedKmh) &&
+    speedKmh >= 0 ? Math.round(speedKmh) + ' km/h' : 'Unknown';
   const heading = headingDegrees != null && Number.isFinite(headingDegrees) &&
     headingDegrees >= 0 && headingDegrees < 360 ? Math.floor(headingDegrees) + '°' : 'Unknown';
   return <Section appearance={appearance} title={name}>
@@ -306,21 +306,23 @@ export function MapPresentationControls({appearance, recentre, frameConvoy, foll
 }
 
 /** Remote proposal state is deliberately separate from local route state. */
-export function SharedDestinationReview({appearance, senderLabel, verified, coordinate, name,
+export function SharedDestinationReview({appearance, scopeLabel, kind, coordinate, name,
   reviewDetail, mayAccept, acceptForReview, decline}: {
-  appearance: Appearance; senderLabel: string; verified: boolean; coordinate: MapCoordinate;
-  name: string | null; reviewDetail?: string | null; mayAccept: boolean;
+  appearance: Appearance; scopeLabel?: string | null; kind: 'destination' | 'waypoint';
+  coordinate: MapCoordinate; name: string | null; reviewDetail?: string | null; mayAccept: boolean;
   acceptForReview?: PresentationAction; decline: PresentationAction;
 }) {
   const palette = palettes[appearance];
   const valid = validCoordinate(coordinate);
-  return <Section appearance={appearance} title="Shared destination proposal">
-    <Copy palette={palette} warning={!verified}>{verified ? 'Authenticated proposal' : 'Unverified proposal'} · {senderLabel}</Copy>
+  return <Section appearance={appearance} title={kind === 'waypoint' ? 'Shared waypoint proposal' : 'Shared destination proposal'}>
+    <Copy palette={palette} warning>Unverified private-channel proposal</Copy>
+    {scopeLabel ? <Copy palette={palette}>Channel: {scopeLabel}</Copy> : null}
     <Copy palette={palette}>{valid ? name?.trim() || 'Selected coordinate' : 'Invalid destination'}</Copy>
     {valid ? <Copy palette={palette}>{coordinate.latitude.toFixed(5)}, {coordinate.longitude.toFixed(5)}</Copy> : null}
     {reviewDetail ? <Copy palette={palette}>{reviewDetail}</Copy> : null}
-    <Copy palette={palette}>Review this destination before starting local navigation.</Copy>
-    <Action label="Accept destination for review" action={acceptForReview} palette={palette}
+    <Copy palette={palette}>{kind === 'waypoint' ? 'Review before saving this waypoint locally.'
+      : 'Review this destination before starting local navigation.'}</Copy>
+    <Action label={kind === 'waypoint' ? 'Save proposed waypoint' : 'Accept destination for review'} action={acceptForReview} palette={palette}
       blocked={!valid ? 'Invalid destination' : !mayAccept ? 'Proposal acceptance unavailable' : null}/>
     <Action label="Decline proposal" action={decline} palette={palette}/>
   </Section>;

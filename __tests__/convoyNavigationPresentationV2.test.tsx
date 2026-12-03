@@ -186,7 +186,7 @@ test('position and stale vehicle details retain provenance, with unknown speed a
   await mount(<><PositionIndicator appearance="night" sourceLabel="Vehicle GPS" freshnessLabel="Stale" eligible={false}/>
     <VehicleInformation appearance="night" name="Fixture vehicle" provenanceLabel="Unverified field position"
       freshnessLabel="Stale" current={false} accuracyMeters={null} separationMeters={100}
-      speedMetersPerSecond={12} headingDegrees={45} follow={follow} close={close}/></>);
+      speedKmh={43} headingDegrees={45} follow={follow} close={close}/></>);
   expect(text()).toContain('Vehicle GPS');
   expect(text()).toContain('Position not suitable for navigation');
   expect(text()).toContain('Unverified field position');
@@ -201,11 +201,11 @@ test('unverified proposal never activates navigation and declining does not canc
   const view = (mayAccept: boolean, visible: boolean) => <>
     <ActiveDrivingGuidance appearance="night" progress={progress} positionEligible routingAvailable
       remainingDurationSeconds={null} cancel={cancel}/>
-    {visible ? <SharedDestinationReview appearance="night" senderLabel="Fixture sender" verified={false}
+    {visible ? <SharedDestinationReview appearance="night" scopeLabel="Fixture channel" kind="destination"
       coordinate={coordinate} name={null} mayAccept={mayAccept} acceptForReview={accept} decline={decline}/> : null}
   </>;
   await mount(view(false, true));
-  expect(text()).toContain('Unverified proposal');
+  expect(text()).toContain('Unverified private-channel proposal');
   blocked('Accept destination for review');
   expect(accept.onPress).not.toHaveBeenCalled();
   await update(view(true, true));
@@ -237,4 +237,16 @@ test('navigation panel retains existing microphone outside scroll content and ac
   expect(button('Day style')!.props.accessibilityState.selected).toBe(true);
   await press('Existing microphone');
   expect(microphone.onPress).toHaveBeenCalledTimes(1);
+});
+
+test('waypoint proposals explicitly save locally rather than start a route', async () => {
+  const save = action(), decline = action();
+  await mount(<SharedDestinationReview appearance="day" kind="waypoint" coordinate={coordinate}
+    name={null} mayAccept acceptForReview={save} decline={decline}/>);
+  expect(text()).toContain('Unverified private-channel proposal');
+  expect(button('Accept destination for review')).toBeUndefined();
+  expect(button('Start navigation')).toBeUndefined();
+  expect(save.onPress).not.toHaveBeenCalled();
+  await press('Save proposed waypoint');
+  expect(save.onPress).toHaveBeenCalledTimes(1);
 });
