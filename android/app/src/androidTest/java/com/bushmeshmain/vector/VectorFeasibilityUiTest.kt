@@ -18,7 +18,7 @@ import android.view.Window
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import org.maplibre.android.maps.MapView
-import java.util.IdentityHashMap
+import java.util.WeakHashMap
 import android.widget.TextView
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
@@ -54,13 +54,19 @@ class VectorFeasibilityUiTest {
     // Listen to the actual SDK resource callbacks on every native MapView.
     // The global-layout hook is installed before React's initial map mount.
     data class Resources(var glyphs:Int=0,var sprites:Int=0,var errors:Int=0)
-    val resources=IdentityHashMap<MapView,Resources>()
+    val resources=WeakHashMap<MapView,Resources>()
+    val nativeFrames=Collections.synchronizedList(mutableListOf<String>())
+    var instance=0
     fun attach(v:View){
       if(v is MapView && !resources.containsKey(v)){
         val r=Resources();resources[v]=r
+        val id=++instance
+        v.addOnDidFinishRenderingFrameListener(MapView.OnDidFinishRenderingFrameWithStatsListener { fully,stats ->
+          if(nativeFrames.size<20000)nativeFrames.add(listOf(id,SystemClock.elapsedRealtimeNanos(),fully,stats.encodingTime,stats.renderingTime,stats.numDrawCalls,stats.memTextures,stats.memBuffers).joinToString(","))
+        })
         v.addOnGlyphsLoadedListener { stack,start,end -> r.glyphs++;Log.i("BushMeshVectorTest","LOCAL_GLYPH_LOADED stack="+stack.joinToString()+" range="+start+"-"+end) }
         v.addOnGlyphsErrorListener { stack,start,end -> r.errors++;Log.e("BushMeshVectorTest","LOCAL_GLYPH_ERROR stack="+stack.joinToString()+" range="+start+"-"+end) }
-        v.addOnSpriteLoadedListener { _,url -> r.sprites++;Log.i("BushMeshVectorTest","LOCAL_SPRITE_LOADED "+url) }
+        v.addOnSpriteLoadedListener { _,url -> if(url.startsWith("file://"))r.sprites++ else r.errors++;Log.i("BushMeshVectorTest","LOCAL_SPRITE_LOADED "+url) }
         v.addOnSpriteErrorListener { _,url -> r.errors++;Log.e("BushMeshVectorTest","LOCAL_SPRITE_ERROR "+url) }
       }
       if(v is ViewGroup)for(j in 0 until v.childCount)attach(v.getChildAt(j))
@@ -270,6 +276,8 @@ class VectorFeasibilityUiTest {
       thread.quitSafely();thread.join(3000)
       val snapshot=synchronized(frames){frames.toList()}
       File(output,"window-frame-duration-nanos.csv").writeText("durationNanos\n"+snapshot.joinToString("\n"))
+      val nativeSnapshot=synchronized(nativeFrames){nativeFrames.toList()}
+      File(output,"maplibre-native-frames.csv").writeText("instance,elapsedNanos,fully,encodingSeconds,renderingSeconds,drawCalls,textureBytes,bufferBytes\n"+nativeSnapshot.joinToString("\n"))
     }
   }
 }
