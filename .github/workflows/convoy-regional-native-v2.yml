@@ -1,0 +1,81 @@
+name: Regional native feasibility V2
+on:
+  push:
+    branches: [feature/convoy-australian-map-data-v2]
+    paths: ['android/app/src/main/java/com/bushmeshmain/regional/**', 'android/app/src/androidTest/java/com/bushmeshmain/regional/**', '.github/workflows/convoy-regional-native-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47000628786
+          name: high-country-vector-feasibility-ee6706658e231f5405f820c6202dc637ad07eb4f
+          path: android/app/src/androidTest/assets/regional-proof/map
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47001999432
+          name: high-country-search-feasibility-91fd27a27774b91235a834a81c23aaf15c7c5b14
+          path: android/app/src/androidTest/assets/regional-proof/search
+      - name: Check exact archive and search hashes
+        run: |
+          echo '0d0806384083ee65f1558e833aa87a646f277febc7ac5bfe72496404f73a3e10  android/app/src/androidTest/assets/regional-proof/map/high-country.pmtiles' | sha256sum -c
+          echo '6703e6a930ff4e9a80f9a32c7ef2d9c53f50e16d057de021b6269b7c2aacd58d  android/app/src/androidTest/assets/regional-proof/search/destinations.sqlite' | sha256sum -c
+      - name: Compile baseline debug app and regional instrumentation
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 16 actual regional verification and local search
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: |
+            set -euo pipefail
+            adb install android/app/build/outputs/apk/debug/app-debug.apk
+            adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell cmd connectivity airplane-mode enable
+            adb shell svc wifi disable
+            adb shell svc data disable
+            adb shell am instrument -w -r -e class com.bushmeshmain.regional.RegionalDataFeasibilityTest com.bushmeshmain.test/androidx.test.runner.AndroidJUnitRunner | tee regional-native.txt
+            grep -F 'OK (1 test)' regional-native.txt
+            adb logcat -d -s BushMeshRegional:I > regional-logcat.txt
+            grep -F REAL_REGIONAL_INSTALL_SEARCH_LEASE_PROOF regional-logcat.txt
+            grep -F ANDROID_FTS5_AVAILABLE= regional-logcat.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regional-native-proof-${{ github.sha }}
+          path: |
+            regional-native.txt
+            regional-logcat.txt
+          if-no-files-found: ignore
