@@ -43,5 +43,12 @@
     "id": 15669592714,
     "digest": "17e3d5ec533c8d0a307a07d9aa229e9fd6b5031f146f82e61de6af4c83d85796",
     "database": "6703e6a930ff4e9a80f9a32c7ef2d9c53f50e16d057de021b6269b7c2aacd58d"
+  },
+  "graph": {
+    "sha": "5264dbd709d296fcdebc4e0fd2abd06fd774a61f",
+    "run": 47001359684,
+    "id": 15669529194,
+    "digest": "e6f86ac19d743a625c6569422399e5b9d7dc30e3bb7bcbcb28fb194e4462fb57",
+    "graph": "4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e"
   }
 }
