@@ -1,0 +1,21 @@
+{
+  "generationCommit": "ee6706658e231f5405f820c6202dc637ad07eb4f",
+  "runId": 47000628786,
+  "sourceArtifactId": 15668209366,
+  "mapArtifactId": 15670091545,
+  "regionalManifestSha256": "c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1",
+  "pmtilesSha256": "0d0806384083ee65f1558e833aa87a646f277febc7ac5bfe72496404f73a3e10",
+  "sourcePbfSha256": "b271c01b7197858d908058b749a62f43bb9d0a0c663186707d0dc24a2ced76a3",
+  "upstreamSource": {
+    "url": "https://download.geofabrik.de/australia-oceania/australia/victoria-latest.osm.pbf",
+    "supplierMd5": "c22be29da07f439e305185acd0bce2ad",
+    "note": "Supplier MD5 is recorded provenance, not an independently retained statewide SHA-256."
+  },
+  "auxiliarySha256": {
+    "lake_centerline.shp.zip": "56dd891eb6d23315c8176ef4f23f9ae6e152386403d7c7ab0aa54537c8ab16b1",
+    "water-polygons-split-3857.zip": "b7201688791afef483cd3554d63c83c035c438bf2f10eb832a1608d3eb351dbd",
+    "natural_earth_vector.sqlite.zip": "bd9420e7303f6abd4df5245be57107eec3ed4fa0246d31fa63bbc6ec95aaeb56"
+  },
+  "routingReviewedCommit": "5264dbd709d296fcdebc4e0fd2abd06fd774a61f",
+  "routingNote": "Worker 3 build-high-country.sh uses the same exact retained clip. Routing readiness and edge coverage are independent; larger buffered extracts require separate identity."
+}

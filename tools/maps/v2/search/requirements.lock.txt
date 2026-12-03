@@ -1,0 +1,1 @@
+osmium==4.0.2 --hash=sha256:ba88f4efacda13f9c9b6acfb6e3336085f46c8253485e9d1797d7560bae0e4f5

@@ -2,7 +2,7 @@ name: High Country vector data feasibility V2
 on:
   push:
     branches: [feature/convoy-australian-map-data-v2]
-    paths: ['tools/maps/v2/**', '.github/workflows/convoy-australian-vector-data-v2.yml']
+    paths: ['tools/maps/v2/acquire.py', 'tools/maps/v2/build-regional-pack.sh', 'tools/maps/v2/verify-snapshot.py', 'tools/maps/v2/package.py', 'tools/maps/v2/validate.py', 'tools/maps/v2/sources.lock.json', 'tools/maps/v2/toolchain.lock.json']
   workflow_dispatch:
 permissions:
   contents: read
