@@ -1,5 +1,5 @@
 import React, {useEffect, useImperativeHandle, useMemo, useRef} from 'react';
-import {View} from 'react-native';
+import {PixelRatio, View} from 'react-native';
 import {Map as NativeMap, Camera, GeoJSONSource, Layer} from '@maplibre/maplibre-react-native';
 import type {CameraRef, MapRef, PressEvent, ViewStateChangeEvent} from '@maplibre/maplibre-react-native';
 import type {Feature} from 'geojson';
@@ -50,6 +50,7 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   const live = useRef(props);
   live.current = props;
   const mounted = useRef(false);
+  const nativeReady = useRef(false);
   const sequence = useRef(0);
   const checking = useRef(false);
   const proved = useRef(false);
@@ -70,11 +71,11 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     checking.current = false;
     start.current = Date.now();
     health('initialising');
-    const retry = setInterval(()=>{void proveRendering();},500);
+    const retry = setInterval(()=>{if(nativeReady.current)void proveRendering();},500);
     const timeout = setTimeout(() => {
       if (!proved.current) health('failed', 'meaningful-render-timeout');
     }, 30000);
-    return () => {mounted.current = false; clearTimeout(timeout); clearInterval(retry);};
+    return () => {mounted.current = false; nativeReady.current=false; clearTimeout(timeout); clearInterval(retry);};
     // Each renderer instance is mounted for exactly one generation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generation, style]);
@@ -82,9 +83,10 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   function active() {return mounted.current && live.current.generation === generation;}
   async function query(point: ScreenPoint): Promise<RendererFeatureHit[]> {
     const m = map.current;
-    if (!m || !active()) return [];
+    if (!m || !active() || !nativeReady.current) return [];
     const p: [number, number] = [point.x, point.y];
     const c = coordinate(await m.unproject(p));
+    if(!active()) return [];
     const [ops, roads, places] = await Promise.all([
       m.queryRenderedFeatures(p, {layers: operationalLayers}),
       m.queryRenderedFeatures(p, {layers: profile.roadHits}),
@@ -116,19 +118,21 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     setCamera(c, animated) {
       intent.current=c;
       commandPending.current=true;
-      if (active()) cam.current?.setStop({...nativeCamera(c), duration: animated ? 400 : 0})
+      if (active() && nativeReady.current) cam.current?.setStop({...nativeCamera(c), duration: animated ? 400 : 0})
         .catch(() => health('failed', 'camera-command'));
     },
     fitBounds(b, padding) {
       intent.current={...intent.current,mode:'frame-convoy'};
       commandPending.current=true;
-      if (active()) cam.current?.fitBounds([b.west,b.south,b.east,b.north], {padding,duration:400});
+      if (active() && nativeReady.current) cam.current?.fitBounds([b.west,b.south,b.east,b.north], {padding,duration:400});
     },
     async project(c) {
+      if(!active() || !nativeReady.current)return null;
       const result = await map.current?.project(lngLat(c));
       return result && active() ? {x:result[0],y:result[1]} : null;
     },
     async unproject(p) {
+      if(!active() || !nativeReady.current)return null;
       const result = await map.current?.unproject([p.x,p.y]);
       return result && active() ? coordinate(result) : null;
     },
@@ -137,7 +141,7 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
 
   async function proveRendering() {
     const m = map.current;
-    if (!m || !active() || proved.current || checking.current) return;
+    if (!m || !active() || !nativeReady.current || proved.current || checking.current) return;
     checking.current = true;
     try {
       const [roads, labels, sprites, vehicles, routes, center] = await Promise.all([
@@ -148,14 +152,17 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
         m.queryRenderedFeatures({layers:['bm-lines']}),
         m.getCenter(),
       ]);
+      if(!active())return;
       const p = await m.project(center);
+      if(!active())return;
       // Verify the centre and four distinct screen points, not just the centre.
       const offsets: [number,number][]=[[0,0],[50,0],[-50,0],[0,50],[0,-50]];
       const errors=await Promise.all(offsets.map(async ([dx,dy])=>{
         const original:[number,number]=[p[0]+dx,p[1]+dy];
         const back=await m.unproject(original);
+        if(!active())return Infinity;
         const again=await m.project(back);
-        return Math.hypot(original[0]-again[0],original[1]-again[1]);
+        return Math.hypot(original[0]-again[0],original[1]-again[1])*PixelRatio.get();
       }));
       const error=Math.max(...errors);
       if (!active() || !roads.length || !labels.length || !sprites.length || !vehicles.length || !routes.length ||
@@ -200,8 +207,8 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
       onPress={e=>{void press(e.nativeEvent,false);}}
       onLongPress={e=>{void press(e.nativeEvent,true);}}
       onDidFailLoadingMap={()=>health('failed','style-load-failed')}
-      onDidFinishRenderingMapFully={()=>{void proveRendering();}}
-      onDidFinishRenderingFrameFully={()=>{void proveRendering();}}>
+      onDidFinishRenderingMapFully={()=>{nativeReady.current=true;void proveRendering();}}
+      onDidFinishRenderingFrameFully={()=>{nativeReady.current=true;void proveRendering();}}>
       <Camera ref={cam} initialViewState={{...nativeCamera(props.camera),padding:props.padding}}
         minZoom={nativeZoom(props.pack.minZoom)} maxZoom={nativeZoom(props.pack.maxZoom+3)} />
       <GeoJSONSource id="bm-operational" data={data}>
