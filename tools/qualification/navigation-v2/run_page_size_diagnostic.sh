@@ -12,7 +12,26 @@ adb shell getprop ro.build.version.sdk | tr -d '\r' | tee "$out/actual-api.txt"
 adb shell getprop ro.product.cpu.abi | tr -d '\r' | tee "$out/actual-abi.txt"
 grep -qx x86_64 "$out/actual-abi.txt"
 adb shell getprop ro.build.fingerprint > "$out/build-fingerprint.txt"
+# A boot-completed flag alone did not guarantee a stable guest on the
+# previous run. Require adequate observed free memory, not altered LMK rules.
+adb shell cat /proc/meminfo > "$out/guest-memory-initial.txt"
+adb shell getprop sys.boot_completed | tr -d '\r' | grep -qx 1
 adb shell input keyevent 82
+stable=0
+for attempt in $(seq 1 30); do
+  available=$(adb shell cat /proc/meminfo | tr -d '\r' | awk '/^MemAvailable:/ {print $2}')
+  total=$(adb shell cat /proc/meminfo | tr -d '\r' | awk '/^MemTotal:/ {print $2}')
+  [[ "$available" =~ ^[0-9]+$ && "$total" =~ ^[0-9]+$ ]]
+  printf '%s total_kib=%s available_kib=%s\n' "$(date -u +%FT%TZ)" "$total" "$available" | tee -a "$out/boot-memory-samples.txt"
+  # Reject unexpectedly undersized images rather than certify an unfit host.
+  [ "$total" -ge 3500000 ]
+  if [ "$available" -ge 1048576 ]; then stable=$((stable+1)); else stable=0; fi
+  if [ "$stable" -ge 3 ]; then break; fi
+  sleep 3
+done
+[ "$stable" -ge 3 ] || { echo "Guest did not reach stable memory headroom" >&2; exit 1; }
+adb shell cat /proc/meminfo > "$out/guest-memory-ready.txt"
+adb logcat -b all -d -v threadtime > "$out/boot-logcat.txt" 2>&1 || true
 # No permission grants and no physical device access.
 for class in 'NodeGpsDiagnosticUiTest#realSettingsDisabledGatesAndRedactedExportOffline' 'HistoryNativeStorageTest#independentTripArchiveNativeCapacityAndReadback'; do
   bash tools/qualification/navigation-v2/run_native_probe.sh \
