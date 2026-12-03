@@ -129,12 +129,53 @@ function createSharedNavigation() {
     if (!remote) return 'unknown';
     return remote === local ? 'matching-hint' : 'different-dataset';
   }
-  // No radio, route or storage side effects. Explicit acceptance returns a detached intent.
+
+  // Worker 3 readiness/plan graphSha256 is a full verified-local hash.
+  // A transmitted 64-bit prefix is only a compatibility hint, not proof.
+  function graphCompatibilityHint(graphSha256) {
+    return typeof graphSha256 === 'string' && /^[0-9a-f]{64}$/.test(graphSha256) &&
+      graphSha256.slice(0,16) !== '0000000000000000' ? graphSha256.slice(0,16) : null;
+  }
+  const expiry = e => (e.issuedAtSeconds + e.validitySeconds)*1000;
+  // No production recovery grant exists. A simulator episode is opaque, finite,
+  // shared across reconstructed adapters and never recreated by bind/disconnect.
+  const episodes = new WeakMap();
+  const prepared = new WeakMap();
+  function createSimulationRecoveryEpisode() {
+    const token = Object.freeze({});
+    episodes.set(token,{highWater:0, request:{count:0,last:-Infinity, sent:-Infinity},
+      response:{count:0,last:-Infinity,sent:-Infinity},requests:new Set()});
+    return token;
+  }
+  function observeEpisode(episode,nowMs) {
+    if (!episode || !int(nowMs,1,Number.MAX_SAFE_INTEGER) || nowMs < episode.highWater) return false;
+    episode.highWater = nowMs; return true;
+  }
+  function reserve(episode,kind,nowMs) {
+    if (!observeEpisode(episode,nowMs)) return false;
+    const b=episode[kind];
+    if (b.count>=2 || nowMs-b.last<30000) return false;
+    b.count++; b.last=nowMs; return true;
+  }
+  const localPorts = new WeakMap();
+  // This state is owned by the trusted local UI composition root. The only
+  // execution entry point consumes a current proposal and invokes its injected
+  // local operation synchronously. It returns a status, never a bearer intent.
   class ProposalState {
-    constructor() { this.records = new Map(); this.scope = null; this.stable = null; this.consent = 0; this.generation = 0; }
+    constructor(port) {
+      this.records = new Map(); this.scope = null; this.stable = null; this.consent = 0; this.generation = 0;
+      this.highWater = 0;
+      if (port && typeof port.nowMs==='function' && typeof port.isScopeCurrent==='function' &&
+          typeof port.executeLocal==='function') localPorts.set(this,{nowMs:port.nowMs.bind(port),
+        isScopeCurrent:port.isScopeCurrent.bind(port),executeLocal:port.executeLocal.bind(port)});
+    }
+    observeTime(nowMs) {
+      if (!int(nowMs,1,Number.MAX_SAFE_INTEGER) || nowMs<this.highWater) return false;
+      this.highWater=nowMs; return true;
+    }
     bind(scope, consentAtMs) {
       const key = scopeKey(scope), stable = scopeKey(scope,false);
-      if (!int(consentAtMs,1,Number.MAX_SAFE_INTEGER)) throw Error('Invalid consent');
+      if (!this.observeTime(consentAtMs)) throw Error('Invalid or rolled back consent clock');
       if (stable !== this.stable) this.records.clear();
       else for (const r of this.records.values()) r.visible = false;
       this.scope = key; this.stable = stable; this.consent = consentAtMs; this.generation++;
@@ -144,6 +185,7 @@ function createSharedNavigation() {
       for (const [id,r] of this.records) if (now >= r.retainUntil) this.records.delete(id);
     }
     ingest(input, nowMs) {
+      if (!this.observeTime(nowMs)) return 'expired';
       if (!this.scope || !input || input.provenance?.kind !== 'unverified-private-channel' ||
           !int(input.provenance.receivedAtMs,this.consent,nowMs)) return 'wrong-scope';
       try { if (scopeKey(input.scope) !== this.scope) return 'wrong-scope'; } catch { return 'wrong-scope'; }
@@ -153,6 +195,8 @@ function createSharedNavigation() {
       if (e.kind === 'state-request') return 'request-only';
       this.prune(nowMs);
       const old = this.records.get(e.planId);
+      // Unknown snapshots cannot revive forgotten or post-restart state.
+      if (e.kind === 'state-snapshot' && !old) return 'unknown-recovery';
       if (old) {
         if (e.revision < old.event.revision) return 'obsolete';
         if (old.event.kind === 'cancel' && e.kind !== 'cancel') return 'withdrawn';
@@ -165,6 +209,8 @@ function createSharedNavigation() {
              encodeText({...e, kind:'state-snapshot', issuedAtSeconds:1, validitySeconds:1}) ===
              encodeText({...old.event, kind:'state-snapshot', issuedAtSeconds:1, validitySeconds:1}));
           if (equivalent) {
+            if (e.kind === 'state-snapshot' &&
+                (nowMs >= old.expiryCeiling || expiry(e) > old.expiryCeiling)) return 'expired';
             if (!old.visible && !old.consumed && e.kind === 'state-snapshot' && !old.conflict) {
               old.event = e; old.canonical = canonical; old.visible = true;
               old.generation = this.generation;
@@ -178,39 +224,60 @@ function createSharedNavigation() {
         }
       } else if (this.records.size >= 32) return 'capacity';
       // A plan ID is not sender identity. Never modify an accepted route.
-      this.records.set(e.planId, {event:e, canonical, conflict:false, visible:true, consumed:false, generation:this.generation,
+      this.records.set(e.planId, {event:e, canonical, conflict:false, visible:true, consumed:false,
+        expiryCeiling:expiry(e), generation:this.generation,
         retainUntil: Math.max(old?.retainUntil ?? 0, (e.issuedAtSeconds + MAX_AGE + FUTURE)*1000),
         receivedAtMs:input.provenance.receivedAtMs});
       return e.kind === 'cancel' ? 'withdrawn' : 'proposal';
     }
     proposals(nowMs) {
+      if (!this.observeTime(nowMs)) return [];
       this.prune(nowMs);
       if (!this.scope) return [];
       return Array.from(this.records.values()).filter(r => r.visible && fresh(r.event,nowMs) && r.event.kind !== 'cancel')
         .map(r => ({event:cloneEvent(r.event), conflict:r.conflict, scopeGeneration:r.generation,
           provenance:{kind:'unverified-private-channel', receivedAtMs:r.receivedAtMs}}));
     }
-    accept(planId, revision, scopeGeneration, nowMs) {
-      const r = this.records.get(planId);
-      if (!this.scope || !r || !r.visible || r.conflict || r.generation !== scopeGeneration ||
-          scopeGeneration !== this.generation || r.event.revision !== revision ||
-          r.event.kind === 'cancel' || !fresh(r.event,nowMs)) return null;
-      r.visible = false; r.consumed = true;
-      const e = cloneEvent(r.event);
-      return {kind:e.kind === 'waypoint-propose' ? 'save-waypoint' : 'plan-route', event:e,
-        provenance:'unverified-private-channel', scopeGeneration};
+    accept(scope,planId,revision,scopeGeneration) {
+      const port=localPorts.get(this);
+      if (!port || !matchesScope(scope,this.scope)) return 'rejected';
+      try {
+        const r=this.records.get(planId);
+        const valid = now => this.observeTime(now) && matchesScope(scope,this.scope) &&
+          r && this.records.get(planId)===r && r.visible && !r.consumed && !r.conflict &&
+          r.generation===scopeGeneration && scopeGeneration===this.generation &&
+          r.event.revision===revision && r.event.kind!=='cancel' &&
+          now<r.expiryCeiling && fresh(r.event,now);
+        if (!valid(port.nowMs()) || port.isScopeCurrent(scope)!==true) return 'rejected';
+        const e=cloneEvent(r.event);
+        const operation=e.kind==='waypoint-propose' ?
+          {kind:'save-waypoint',coordinate:waypointCoordinate(e.destination)} :
+          {kind:'plan-route',destination:{...e.destination},
+            via:e.stops.map((p,i)=>({...p,id:`${e.planId}-${i+1}`,label:null}))};
+        if (operation.kind==='save-waypoint' && !operation.coordinate) return 'rejected';
+        // Final current-owner check and clock/state check after all preparation.
+        // Consume before invoking the trusted synchronous dispatcher; no retry on
+        // uncertain outcome and no public conversion of fabricated intents.
+        if (port.isScopeCurrent(scope)!==true || !valid(port.nowMs())) return 'rejected';
+        r.visible=false; r.consumed=true;
+        port.executeLocal(operation);
+        return 'dispatched';
+      } catch { return 'rejected'; }
     }
   }
 
   // Explicit recovery response preparation, restricted to the local publisher's plan.
   // No automatic network sends, no forwarding of received proposals, no lifetime extension.
   class LocalRecovery {
-    constructor() { this.scope = null; this.stable = null; this.local = null; this.count = 0; this.last = -Infinity; this.requests = new Set(); }
+    constructor(episodeToken) {
+      this.scope=null; this.stable=null; this.local=null;
+      this.episode=episodes.get(episodeToken);
+    }
     bind(scope) {
       const stable = scopeKey(scope,false);
       if (stable !== this.stable) this.local = null;
       this.stable = stable; this.scope = scopeKey(scope);
-      this.count = 0; this.last = -Infinity; this.requests.clear();
+      // Binding does not create a recovery episode or replenish its budget.
     }
     disconnect() { this.scope = null; }
     recordLocal(scope,event,nowMs) {
@@ -223,27 +290,31 @@ function createSharedNavigation() {
       this.local = e; return true;
     }
     prepareResponse(scope,request,nowMs,explicitConsent) {
-      if (!matchesScope(scope, this.scope) || explicitConsent !== true ||
-          !this.local || !fresh(this.local,nowMs) || this.count >= 2 || nowMs-this.last < 30000) return null;
+      if (!observeEpisode(this.episode,nowMs) || !matchesScope(scope,this.scope) ||
+          explicitConsent!==true || !this.local || !fresh(this.local,nowMs)) return null;
       let req;
       try { req = cloneEvent(request); } catch { return null; }
       if (!req || req.kind !== 'state-request' || !fresh(req,nowMs) || req.planId !== this.local.planId ||
           req.revision > this.local.revision) return null;
       const key = encodeText(req);
-      if (this.requests.has(key)) return null;
+      if (this.episode.requests.has(key)) return null;
       const issuedAtSeconds = Math.floor(nowMs/1000);
       const validitySeconds = this.local.issuedAtSeconds + this.local.validitySeconds - issuedAtSeconds;
       if (validitySeconds < 1 || validitySeconds > MAX_AGE) return null;
       const response = cloneEvent({...this.local,
         kind:this.local.kind === 'cancel' ? 'cancel' : 'state-snapshot',issuedAtSeconds,validitySeconds});
-      this.requests.add(key); this.count++; this.last = nowMs;
+      if (!reserve(this.episode,'response',nowMs)) return null;
+      this.episode.requests.add(key);
+      prepared.set(response,{episode:this.episode,scope:this.scope});
       return response;
     }
   }
   // Simulator only; caller supplies final readiness checks. No production transport object.
   class AdmissionSimulator {
-    constructor() { this.pending = new Map(); this.scope = null; this.recoveryCount = 0; this.lastRecovery = -Infinity; this.trace = []; }
-    bind(scope) { this.scope = scopeKey(scope); this.pending.clear(); this.recoveryCount = 0; this.lastRecovery = -Infinity; }
+    constructor(episodeToken) {
+      this.pending=new Map(); this.scope=null; this.trace=[]; this.episode=episodes.get(episodeToken);
+    }
+    bind(scope) { this.scope=scopeKey(scope); this.pending.clear(); }
     disconnect() { this.scope = null; this.pending.clear(); }
     enqueue(scope,event,nowMs) {
       if (!matchesScope(scope, this.scope)) return 'wrong-scope';
@@ -251,15 +322,18 @@ function createSharedNavigation() {
       try { text = encodeText(event); e = decodeText(text); } catch { return 'invalid'; }
       if (!e || !fresh(e,nowMs)) return 'expired';
       for (const [k,r] of this.pending) if (!fresh(r.event,nowMs)) this.pending.delete(k);
-      const key = e.kind === 'state-request' ? 'request' : e.planId;
-      if (e.kind === 'state-request') {
-        if (this.recoveryCount >= 2 || nowMs - this.lastRecovery < 30000) return 'recovery-bounded';
-      }
+      const response=prepared.get(event);
+      const kind=e.kind==='state-request'?'request':response?'response':null;
+      if (e.kind==='state-snapshot' && !response) return 'recovery-bounded';
+      if (kind && (!observeEpisode(this.episode,nowMs) ||
+          (response && (response.episode!==this.episode || response.scope!==this.scope)))) return 'recovery-bounded';
+      const key=e.kind==='state-request'?'request':e.planId;
       const old = this.pending.get(key);
       if (old && (old.event.revision >= e.revision || old.event.kind === 'cancel')) return 'obsolete';
       if (!old && this.pending.size >= 8) return 'capacity';
-      this.pending.set(key,{event:e,text});
-      if (e.kind === 'state-request') { this.recoveryCount++; this.lastRecovery = nowMs; }
+      if (kind==='request' && !reserve(this.episode,'request',nowMs)) return 'recovery-bounded';
+      if (response) prepared.delete(event);
+      this.pending.set(key,{event:e,text,kind});
       return 'queued';
     }
     tick(scope, nowMs, initial, final) {
@@ -270,26 +344,24 @@ function createSharedNavigation() {
         g.consentCurrent === true && g.commandQueueIdle === true && g.scopeCurrent === true;
       if (!eligible(initial) || !eligible(final)) return 'deferred';
       const [key,r] = this.pending.entries().next().value;
+      if (r.kind) {
+        if (!observeEpisode(this.episode,nowMs) || nowMs-this.episode[r.kind].sent<30000) return 'deferred';
+        this.episode[r.kind].sent=nowMs;
+      }
       this.pending.delete(key);
       this.trace.push({textBytes:r.text.length, commandBytes:r.text.length+7});
       if (this.trace.length > 128) this.trace.shift();
       return 'submitted-delivery-unknown';
     }
-    snapshot() { return {pending:this.pending.size, recoveryCount:this.recoveryCount, trace:this.trace.map(t=>({...t}))}; }
+    snapshot() { return {pending:this.pending.size, recoveryCount:this.episode?.request.count ?? 0, trace:this.trace.map(t=>({...t}))}; }
   }
-  function waypointIntent(intent) {
-    if (intent?.kind !== 'save-waypoint' || intent.event?.kind !== 'waypoint-propose') return null;
-    const p = intent.event.destination;
+  function waypointCoordinate(p) {
     // Same bounds as the canonical Web Mercator waypoint store.
     if (!p || !Number.isFinite(p.latitude) || Math.abs(p.latitude) > 85.05112878 ||
         !Number.isFinite(p.longitude) || Math.abs(p.longitude) > 180) return null;
     return {...p};
   }
-  function routeIntent(intent) {
-    if (intent?.kind !== 'plan-route') return null;
-    const e = intent.event;
-    return {destination:{...e.destination}, via:e.stops.map((p,i)=>({...p,id:`${e.planId}-${i+1}`,label:null}))};
-  }
-  return {PREFIX,TEXT_MAX,BINARY_MAX,newPlanId,encode,decode,encodeText,decodeText,scopeKey,compatibility,ProposalState,AdmissionSimulator,LocalRecovery,routeIntent,waypointIntent};
+  return {PREFIX,TEXT_MAX,BINARY_MAX,newPlanId,encode,decode,encodeText,decodeText,scopeKey,
+    compatibility,graphCompatibilityHint,createSimulationRecoveryEpisode,ProposalState,AdmissionSimulator,LocalRecovery};
 }
 module.exports = createSharedNavigation();
