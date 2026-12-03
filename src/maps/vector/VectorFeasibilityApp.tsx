@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Button, NativeModules, StyleSheet, Text, View} from 'react-native';
+import {NativeModules, Pressable, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {ConvoyMap} from '../ConvoyMap';
 import type {BushMeshMapPackCatalogEntry} from '../mapPackCatalog';
@@ -34,6 +34,10 @@ function makeScene(step: number): RendererScene {
 function rasterFix(point: ConvoyMapPoint, observedAtMs: number) {
   return {...point.coordinate, headingDegrees:point.headingDegrees,
     accuracyMeters:point.accuracyMeters, receivedAtMs:Math.max(0,observedAtMs-point.ageSeconds*1000)};
+}
+function Button({title,onPress}:{title:string;onPress:()=>void}){
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress}
+    style={styles.control}><Text style={styles.controlText}>{title}</Text></Pressable>;
 }
 function Harness() {
   const selectedPack = useRef(fixtureId);
@@ -119,7 +123,9 @@ function Harness() {
         previousGone=!oldHits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id);
       }
       const route=hits.some(x=>x.kind==='route'&&x.featureId==='fixture-line');
-      setHit(hits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id)&&previousGone&&route?'PASS':'FAIL');
+      const currentFound=hits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id);
+      // Report all three independent geometry assertions; no silent retry or relaxed threshold.
+      setHit(currentFound&&previousGone&&route?'PASS':`FAIL current=${currentFound} oldGone=${previousGone} route=${route}`);
     }catch{setHit('FAIL');}
   };
   const verifyFrame=async()=>{
@@ -182,5 +188,7 @@ function Harness() {
 export default function VectorFeasibilityApp(){return <SafeAreaProvider><Harness/></SafeAreaProvider>;}
 const styles=StyleSheet.create({root:{flex:1,backgroundColor:'#eef2f2'},title:{fontSize:16,fontWeight:'bold'},
   status:{fontSize:13,color:'#174b38'},map:{flex:1,overflow:'hidden'},
-  row:{flexDirection:'row',justifyContent:'space-evenly'},
+  row:{flexDirection:'row',gap:2,marginTop:2},
+  control:{flex:1,minWidth:0,minHeight:34,justifyContent:'center',alignItems:'center',paddingHorizontal:2,backgroundColor:'#2268a5',borderRadius:3},
+  controlText:{color:'#ffffff',fontSize:11,fontWeight:'600',textAlign:'center'},
   blocker:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:'#e1e7e8',alignItems:'center',justifyContent:'center'}});

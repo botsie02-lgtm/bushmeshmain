@@ -10,7 +10,9 @@ import type {
 import {bearing, canonicalZoom, coordinate, lngLat, nativeCamera, nativeZoom, overlayFeatures} from './rendererModel';
 
 const capabilities = {rotation: true, pitch: false, featureQueries: true, vectorLabels: true};
-const operationalLayers = ['bm-lines', 'bm-points', 'bm-labels'];
+// Selection is geographic geometry, not displaced symbol-label collision boxes.
+// A marker moved away from an old coordinate must not be selected via its text.
+const operationalLayers = ['bm-lines', 'bm-points'];
 const layerProfiles = {
   tippecanoe: {roads:['roads'], labels:['road-label','place-label'],
     sprites:['place-sprite'], roadHits:['roads','road-label'], placeHits:['place-label','place-sprite']},
