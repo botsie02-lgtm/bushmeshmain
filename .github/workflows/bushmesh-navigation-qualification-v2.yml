@@ -116,7 +116,7 @@ jobs:
           case "$WORKER" in
             1) pattern='**/vectorRendererModel.test.ts';;
             2) pattern='**/regionalPackageManifestV2.test.ts';;
-            3) cp ../qualification/tools/qualification/navigation-v2/routeFinalProbe.ts tools/qualification/navigation-v2/; pattern='**/{routeFinalProbe.ts,offlineRoutingV2Contracts.test.ts}';;
+            3) cp ../qualification/tools/qualification/navigation-v2/routeFinalProbe.js tools/qualification/navigation-v2/; pattern='**/{routeFinalProbe.js,offlineRoutingV2Contracts.test.ts}';;
             4) cp ../qualification/tools/qualification/navigation-v2/gpsProbe.js tools/qualification/navigation-v2/; pattern='**/{gpsProbe.js,nodeGpsV2.test.ts,nativeNodeGpsDiagnostics.test.ts}';;
             5) cp ../qualification/tools/qualification/navigation-v2/sharedFinalProbe.js tools/qualification/navigation-v2/; pattern='**/{sharedFinalProbe.js,sharedNavigation.test.js}';;
             6) pattern='**/convoyNavigationPresentationV2.test.tsx';;
