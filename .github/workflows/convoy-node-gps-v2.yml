@@ -1,0 +1,261 @@
+name: Worker 4 node GPS isolated qualification
+
+on:
+  push:
+    branches:
+      - feature/convoy-node-gps-v2
+  workflow_dispatch:
+
+concurrency:
+  group: node-gps-v2-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Wave 4 pre-activation security and ownership guard
+        if: github.ref == 'refs/heads/integration/bushmesh-wave4-staging' || github.ref == 'refs/heads/integration/bushmesh-wave5-staging'
+        run: python3 tools/integration/wave4_security_gate.py
+
+      - name: Wave 5 explicit channel-only and excluded security guard
+        if: github.ref == 'refs/heads/integration/bushmesh-wave5-staging'
+        run: python3 tools/integration/wave5_security_gate.py
+
+      - name: Unit tests
+        run: npm test -- --runInBand
+
+      - name: Wave 4 critical regression suites
+        if: github.ref == 'refs/heads/integration/bushmesh-wave4-staging' || github.ref == 'refs/heads/integration/bushmesh-wave5-staging'
+        run: |
+          npx jest --runInBand \
+            __tests__/radioSessionNativeLifecycleAuthority.test.tsx \
+            __tests__/appShellNavigation.test.tsx \
+            __tests__/gpsFieldDiagnostics.test.ts \
+            __tests__/convoyMapRendering.test.tsx \
+            __tests__/wave2AuthenticatedPositionIngress.test.ts \
+            __tests__/wave3SecurityActivationGate.test.ts \
+            __tests__/convoyEnrolmentSecurityV3.test.ts
+
+      - name: TypeScript
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Isolated deterministic simulator compile
+        run: npx tsc -p tsconfig.network-simulator-v1.json --noEmit
+
+      - name: Publish Wave 5 deterministic traces and host benchmarks
+        if: github.ref == 'refs/heads/integration/bushmesh-wave5-staging'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bushmesh-wave5-field-reliability-${{ github.sha }}
+          path: artifacts/wave5-field-reliability/*.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Install synthetic MBTiles fixture dependencies
+        run: python -m pip install "Pillow>=11,<14"
+
+      - name: Generate and inspect deterministic MBTiles raster fixture
+        run: python -m unittest discover -s tools/maps -p 'test_*.py'
+
+  android-debug:
+    if: github.ref == 'refs/heads/feature/convoy-node-gps-v2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify accepted source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/${{ github.repository }}/actions/runs/46351522554 --jq '.head_sha + " " + .conclusion' | grep -x '1d6685c96673780b9cf42a9c21a4b4a132b70bc2 success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-map-archives-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: generated-maps
+      - name: Check exact national and regional fingerprints and decode every raster
+        run: |
+          set -euo pipefail
+          python3 -m pip install Pillow==11.3.0
+          python3 - <<'PY'
+          import hashlib, io, json, sqlite3
+          from pathlib import Path
+          from PIL import Image
+          root = Path("generated-maps")
+          accepted = {
+              "australia": ("052af46c30144dce3abfcb4473c2a47240765afe1af9ce42808ab75b1b74b7ad", 3080192, 1721),
+              "melbourne": ("551d789d960a27d58308c0720388afe37fa4cfaafd4e9a158ef18ab885ded997", 90525696, 7186),
+              "high-country": ("9058991c435b30164428f0f03614b1d62ee1a294b1cfe9d2c3afbfecc6332993", 24162304, 5277),
+          }
+          manifests = {}
+          for name, (digest, size, count) in accepted.items():
+              path = root / (name + ".mbtiles")
+              manifest = json.loads((root / (name + ".manifest.json")).read_text())
+              manifests[name] = manifest
+              with path.open("rb") as stream:
+                  assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
+              assert path.stat().st_size == size == manifest["expectedBytes"] and manifest["sha256"] == digest
+              with sqlite3.connect(path.as_uri() + "?mode=ro" if path.is_absolute() else "file:" + str(path) + "?mode=ro", uri=True) as db:
+                  assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+                  n = 0
+                  for (data,) in db.execute("SELECT tile_data FROM tiles"):
+                      with Image.open(io.BytesIO(data)) as image:
+                          image.load()
+                          assert image.size == (256, 256) and image.format == "PNG"
+                      n += 1
+                  assert n == count
+              print(f"ACCEPTED_MAP_REVERIFIED {name} bytes={size} tiles={count} sha256={digest}")
+          assert json.loads((root / "regions.json").read_text()) == [manifests["melbourne"], manifests["high-country"]]
+          (root / "ACCEPTED-MAP-SOURCE.txt").write_text("1d6685c96673780b9cf42a9c21a4b4a132b70bc2 run 46351522554\n")
+          PY
+      - name: Stage verified bundled Australia archive and region manifests
+        run: |
+          set -euo pipefail
+          (cd generated-maps && sha256sum -c australia.sha256 && sha256sum -c melbourne.sha256 && sha256sum -c high-country.sha256)
+          mkdir -p android/app/src/main/assets/bushmesh-maps
+          cp generated-maps/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
+
+      - name: Android debug compile
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Native JVM fixtures (raster; future security providers must add tests)
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Record debug APK SHA-256
+        working-directory: android/app/build/outputs/apk/debug
+        run: sha256sum app-debug.apk | tee SHA256SUMS
+
+      - name: Publish Wave 5 staging debug APK
+        if: github.ref == 'refs/heads/integration/bushmesh-wave5-staging'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bushmesh-wave5-debug-${{ github.sha }}
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/debug/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+      # React Native debug variants omit the JS bundle and need Metro.
+      # This separate debug-key-signed RELEASE variant carries offline JS
+      # for Galaxy S22+ testing; it is NOT production signed or certified.
+      - name: Assemble self-contained release validation APK (not field approval)
+        working-directory: android
+        run: |
+          if [[ "$GITHUB_REF" == 'refs/heads/integration/bushmesh-convoy-complete-v1' || "$GITHUB_REF" == 'refs/heads/feature/unified-application-settings-v1' ]]; then
+            ./gradlew :app:assembleRelease -PradioRedesignFieldTest --no-daemon
+          else
+            ./gradlew assembleRelease --no-daemon
+          fi
+
+      - name: Verify VIEW PACK is embedded in standalone APK bytecode
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          apk = Path('android/app/build/outputs/apk/release/app-release.apk')
+          assert apk.is_file(), 'Standalone field-test APK missing'
+          with ZipFile(apk) as archive:
+              assert archive.testzip() is None, 'APK ZIP entry corrupted'
+              assert 'assets/index.android.bundle' in archive.namelist(), 'Missing embedded React Native JS bundle'
+              bundle = archive.read('assets/index.android.bundle')
+              assert len(bundle) > 10000, 'Unexpectedly tiny JS bundle'
+              assert b'VIEW PACK' in bundle or 'VIEW PACK'.encode('utf-16-le') in bundle, (
+                  'Map VIEW PACK control not found in bundled Hermes JavaScript'
+              )
+              assert any(name.endswith('.dex') for name in archive.namelist()), 'Missing Android bytecode'
+              print(f'Validated standalone APK: {apk.stat().st_size} bytes; embedded JS: {len(bundle)} bytes; VIEW PACK present')
+          PY
+
+      - name: Verify node diagnostics UI is embedded in standalone APK
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile('android/app/build/outputs/apk/release/app-release.apk') as apk:
+              bundle = apk.read('assets/index.android.bundle')
+              label = 'Read local GPS telemetry'
+              assert label.encode() in bundle or label.encode('utf-16-le') in bundle
+          PY
+
+      - name: Verify exact bundled map archive in release validation APK
+        run: |
+          python3 - <<'PY'
+          import hashlib, zipfile
+          from pathlib import Path
+          root = Path("generated-maps")
+          with zipfile.ZipFile("android/app/build/outputs/apk/release/app-release.apk") as apk:
+              for name in ("australia.manifest.json", "regions.json"):
+                  assert apk.read("assets/bushmesh-maps/" + name) == (root / name).read_bytes()
+              with apk.open("assets/bushmesh-maps/australia.mbtiles") as source:
+                  assert hashlib.file_digest(source, "sha256").hexdigest() == "052af46c30144dce3abfcb4473c2a47240765afe1af9ce42808ab75b1b74b7ad"
+              assert apk.getinfo("assets/bushmesh-maps/australia.mbtiles").file_size == 3080192
+          print("GENERAL_CI_ACCEPTED_BUNDLED_AUSTRALIA_VERIFIED")
+          PY
+
+      - name: Record standalone APK SHA-256 and build provenance
+        run: |
+          cd android/app/build/outputs/apk/release
+          sha256sum app-release.apk | tee SHA256SUMS
+          printf 'commit=%s\nrun=%s\nvariant=release-debug-key-signed\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" > BUILD_PROVENANCE.txt
+          cp "$GITHUB_WORKSPACE/generated-maps/ACCEPTED-MAP-SOURCE.txt" .
+          cat BUILD_PROVENANCE.txt
+
+      - name: Publish standalone diagnostic APK (not production or physical approval)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bushmesh-node-gps-diagnostic-${{ github.sha }}
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/release/SHA256SUMS
+            android/app/build/outputs/apk/release/BUILD_PROVENANCE.txt
+            android/app/build/outputs/apk/release/ACCEPTED-MAP-SOURCE.txt
+          if-no-files-found: error
+          retention-days: 14

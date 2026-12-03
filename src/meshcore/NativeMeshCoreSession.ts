@@ -422,10 +422,12 @@ export class NativeMeshCoreSession {
     }
     const command = nodeGpsCommand(probe);
     this.gpsProbeActive = true;
+    let submitted = false;
     this.gpsExpectedPrefix = prefix;
     try {
       const response = await this.enqueueCommand('GPS_DIAGNOSTIC_' + probe, async () => {
         if (!guard()) throw new Error('GPS diagnostic deferred.');
+        submitted = true;
         return this.executeCommand('GPS_DIAGNOSTIC_' + probe,
           Buffer.from(command.bytes).toString('base64'), [command.response]);
       }, guard);
@@ -433,7 +435,7 @@ export class NativeMeshCoreSession {
       return response.bytes;
     } catch (error) {
       // A timed-out or otherwise ambiguous reply cannot be correlated later.
-      this.gpsDiagnosticBlocked = true;
+      if (submitted) this.gpsDiagnosticBlocked = true;
       throw error;
     } finally {
       this.gpsExpectedPrefix = null;

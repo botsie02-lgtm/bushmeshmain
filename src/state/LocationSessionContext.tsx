@@ -130,7 +130,13 @@ export function LocationSessionProvider({
   const [positionClock, setPositionClock] = useState(0);
   useEffect(() => {
     if (!canonicalFix) return;
-    const timer = setInterval(() => setPositionClock(value => value + 1), 1000);
+    const timer = setInterval(() => {
+      setPositionClock(value => value + 1);
+      if (canonicalFix.fixAgeUpperBoundMs === null ||
+          canonicalFix.fixAgeUpperBoundMs + performance.now() - canonicalFix.receivedMonotonicMs > 5000) {
+        clearInterval(timer);
+      }
+    }, 1000);
     return () => clearInterval(timer);
   }, [canonicalFix]);
   const [lastPlan, setLastPlan] = useState<PositionPlanResult | null>(null);
@@ -289,6 +295,7 @@ export function LocationSessionProvider({
   ]);
 
   const clearTrack = useCallback(() => {
+    setLastKnownCanonical(null);
     trackRecorderRef.current.clear();
     lastAcceptedFixTimestampRef.current = null;
     refreshTrackSnapshot();

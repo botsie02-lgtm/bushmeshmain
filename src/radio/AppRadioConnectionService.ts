@@ -1,4 +1,8 @@
 import {Buffer} from 'buffer';
+import {cachedNodeObservation, parseGpsDiag, parseGpsSettings, parseSelfGpsTelemetry,
+  type NodeGpsProbe} from '../meshcore/meshcoreGpsDiagnostics';
+import type {NodeGpsDiagnosticReport} from '../device/gps/nodeGpsDiagnostics';
+import type {PositionObservationV2} from '../location/positionSourceContracts';
 import {
   ChatConfiguration, ChatPersonalisation, chatPreferenceStore, configurationId,
 } from './chatManagement/chatPreferences';
@@ -200,11 +204,6 @@ function nativeResponseLog(response: NativeMeshCoreResponse): MeshCoreLogItem {
   };
 }
 
-import {cachedNodeObservation, parseGpsDiag, parseGpsSettings, parseSelfGpsTelemetry,
-  type NodeGpsProbe} from '../meshcore/meshcoreGpsDiagnostics';
-import type {NodeGpsDiagnosticReport} from '../device/gps/nodeGpsDiagnostics';
-import type {PositionObservationV2} from '../location/positionSourceContracts';
-
 export class AppRadioConnectionService {
   private previousNodeGps: {session: NativeMeshCoreSession; generation: number;
     observation: PositionObservationV2} | null = null;
@@ -242,6 +241,7 @@ export class AppRadioConnectionService {
   }
 
   private invalidateChatCatalogue(): void {
+    this.previousNodeGps = null;
     this.verifiedCatalogue = null;
     this.inboundBoundary.clear();
     this.chatSessionEpoch += 1;
@@ -2083,6 +2083,7 @@ export class AppRadioConnectionService {
         next.connectionOwner !== this.snapshot.connectionOwner ||
         next.selfInfo?.publicKeyHex !== this.snapshot.selfInfo?.publicKeyHex) {
       this.chatSessionEpoch += 1;
+      this.previousNodeGps = null;
       this.inboundBoundary.clear();
     }
     this.snapshot = next;

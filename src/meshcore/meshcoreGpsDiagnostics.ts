@@ -1,4 +1,5 @@
 import {Buffer} from 'buffer';
+// Wire encoding independently checked against ElectronicCats/CayenneLPP tag 1.6.1, src/CayenneLPP.h and .cpp.
 import type {PositionObservationV2} from '../location/positionSourceContracts';
 
 export type NodeGpsProbe = 'settings' | 'self-telemetry' | 'gps-diag';
@@ -82,7 +83,7 @@ export type CachedGpsCoordinates = {latitude: number; longitude: number; altitud
 export function parseSelfGpsTelemetry(bytes: number[], prefix: string): CachedGpsCoordinates | null {
   if (!matchesLocalGpsReply(bytes, 0x8b, prefix)) throw new Error('Invalid self telemetry.');
   const sizes: Record<number, number> = {0x67: 2, 0x74: 2, 0x88: 9, 0x68: 1,
-    0x73: 2, 0x65: 2, 0x02: 2, 0x00: 1, 0x01: 1, 0x71: 6, 0x86: 6};
+    0x73: 2, 0x65: 2, 0x02: 2, 0x03: 2, 0x00: 1, 0x01: 1, 0x71: 6, 0x86: 6};
   const signed24 = (i: number) => {
     const n = bytes[i] * 65536 + bytes[i + 1] * 256 + bytes[i + 2];
     return n >= 0x800000 ? n - 0x1000000 : n;
