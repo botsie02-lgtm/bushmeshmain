@@ -12,6 +12,7 @@ import {
 } from '../device/gps/gpsPreferenceCodec';
 import {gpsPreferences} from '../device/gps/gpsPreferences';
 import {GpsFieldDiagnosticsPanel} from './GpsFieldDiagnosticsPanel';
+import {NodeGpsDiagnosticsPanel} from './NodeGpsDiagnosticsPanel';
 import {
   GpsReadinessSnapshot,
   readAndroidGpsReadiness,
@@ -356,6 +357,7 @@ export function DeviceGpsSettingsPanel({showDiagnostics = true}: {showDiagnostic
         ) : null}
       </Section>
       <GpsFieldDiagnosticsPanel />
+      <NodeGpsDiagnosticsPanel />
       </>}
       </>}
       {readiness?.error ? <Text style={styles.warning}>{readiness.error}</Text> : null}

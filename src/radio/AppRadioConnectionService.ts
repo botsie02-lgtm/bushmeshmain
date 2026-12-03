@@ -200,7 +200,15 @@ function nativeResponseLog(response: NativeMeshCoreResponse): MeshCoreLogItem {
   };
 }
 
+import {cachedNodeObservation, parseGpsDiag, parseGpsSettings, parseSelfGpsTelemetry,
+  type NodeGpsProbe} from '../meshcore/meshcoreGpsDiagnostics';
+import type {NodeGpsDiagnosticReport} from '../device/gps/nodeGpsDiagnostics';
+import type {PositionObservationV2} from '../location/positionSourceContracts';
+
 export class AppRadioConnectionService {
+  private previousNodeGps: {session: NativeMeshCoreSession; generation: number;
+    observation: PositionObservationV2} | null = null;
+  private nodeGpsProbeActive = false;
   private readonly listeners = new Set<Listener>();
   private readonly deps: Dependencies;
   private manager: BleManager | null = null;
@@ -1352,6 +1360,64 @@ export class AppRadioConnectionService {
 
   async verifyFieldLocationCredential(config: ChatConfiguration): Promise<void> {
     await this.withChatPort(config.radio, async port => {await this.requireFieldCredential(port, config);});
+  }
+
+  /** One explicit local diagnostic. No RF poll, no configuration write, no
+   * raw response in UI state. Native session only until JS-GATT privacy and
+   * framing are separately qualified. */
+  async readNodeGpsDiagnostic(probe: NodeGpsProbe): Promise<NodeGpsDiagnosticReport> {
+    const session = this.nativeSession;
+    const radio = this.getChatRadio();
+    const epoch = this.chatSessionEpoch;
+    const lifecycle = this.lifecycleGeneration;
+    const info = this.snapshot.deviceInfo;
+    const prefix = this.snapshot.selfInfo?.publicKeyHex.slice(0, 12) ?? '';
+    const requestedAtMs = Date.now();
+    const started = performance.now();
+    const current = () => !!radio && this.isActiveLifecycle(lifecycle) &&
+      this.getChatRadio() === radio && this.chatSessionEpoch === epoch &&
+      this.nativeSession === session && this.snapshot.connectionOwner === 'android-native' &&
+      !this.snapshot.isWriting && !this.chatOperationActive;
+    const clean = (s: string | null | undefined) =>
+      s && /^[A-Za-z0-9 ._+()/-]{1,80}$/.test(s) ? s : null;
+    const result: NodeGpsDiagnosticReport = {
+      schema: 'bushmesh-node-gps-diagnostic-v1', probe, generation: epoch,
+      model: clean(info?.model), firmwareRelease: clean(info?.version),
+      firmwareBuild: clean(info?.firmwareBuild), companionProtocolVersion: info?.firmwareVersion ?? null,
+      requestedAtMs, receivedAtMs: null, elapsedMs: 0, outcome: 'unavailable',
+      responseBytes: null, gpsEnabled: null, coordinatesPresent: null, coordinatesChanged: null,
+      diagnostic: null, coordinateValidity: 'unknown', coordinateAcquiredAtMs: null,
+      coordinateFixAgeUpperBoundMs: null, navigationEligible: false,
+    };
+    if (!session || !current()) {this.previousNodeGps = null; return result;}
+    if (probe === 'gps-diag' && (info?.firmwareVersion ?? 0) < 14) {
+      return {...result, outcome: info ? 'unsupported' : 'unavailable'};
+    }
+    if (this.nodeGpsProbeActive || !session.isCommandQueueIdle()) return {...result, outcome: 'deferred'};
+    this.nodeGpsProbeActive = true;
+    try {
+      const bytes = await session.readNodeGpsDiagnostic(probe, prefix, current);
+      if (!current()) {this.previousNodeGps = null; return result;}
+      const receivedAtMs = Date.now(), mono = performance.now();
+      const observed: NodeGpsDiagnosticReport = {...result, receivedAtMs,
+        elapsedMs: Math.max(0, mono - started), outcome: 'observed', responseBytes: bytes.length};
+      if (probe === 'settings') return {...observed, gpsEnabled: parseGpsSettings(bytes)};
+      if (probe === 'gps-diag') return {...observed, diagnostic: parseGpsDiag(bytes)};
+      const gps = parseSelfGpsTelemetry(bytes, prefix);
+      if (!gps) {this.previousNodeGps = null; return {...observed, coordinatesPresent: false};}
+      const observation = cachedNodeObservation(gps, epoch, receivedAtMs, mono);
+      const old = this.previousNodeGps;
+      const changed = old && old.session === session && old.generation === epoch
+        ? old.observation.latitude !== observation.latitude || old.observation.longitude !== observation.longitude
+        : null;
+      this.previousNodeGps = {session, generation: epoch, observation};
+      return {...observed, coordinatesPresent: true, coordinatesChanged: changed};
+    } catch {
+      this.previousNodeGps = null;
+      return {...result, elapsedMs: Math.max(0, performance.now() - started), outcome: 'rejected'};
+    } finally {
+      this.nodeGpsProbeActive = false;
+    }
   }
 
   /** Best-effort routine RF admission, not a reservation of firmware airtime.

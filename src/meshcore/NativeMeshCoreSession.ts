@@ -65,6 +65,9 @@ import {
 } from './meshcoreSelfInfo';
 import {validateMeshCoreChannelIndex} from './meshcoreProvisioning';
 import {SerialTaskQueue} from './serialTaskQueue';
+import {Buffer} from 'buffer';
+import {GPS_DIAGNOSTIC_RESPONSE_TYPES, matchesLocalGpsReply, nodeGpsCommand,
+  type NodeGpsProbe} from './meshcoreGpsDiagnostics';
 
 const COMMAND_TIMEOUT_MS = 5_000;
 const MAX_CHANNEL_MESSAGE_CHARS = 133;
@@ -123,6 +126,9 @@ export class NativeMeshCoreSession {
   private readonly commandQueue = new SerialTaskQueue();
   private pendingCommand: PendingCommand | null = null;
   private started = false;
+  private gpsDiagnosticBlocked = false;
+  private gpsExpectedPrefix: string | null = null;
+  private gpsProbeActive = false;
   private lastDeviceInfo: MeshCoreDeviceInfo | null = null;
   private readonly liveDrain = new MeshCoreLiveQueueDrain(
     () => {
@@ -404,6 +410,37 @@ export class NativeMeshCoreSession {
 
   isCommandQueueIdle(): boolean {return this.commandQueue.isIdle();}
 
+  /** Single user-triggered local probe, only through this session's queue.
+   * No request nonce is provided by stock firmware. After an ambiguous failure
+   * do not retry on this session. No diagnostic reply is a live fix. */
+  async readNodeGpsDiagnostic(probe: NodeGpsProbe, prefix: string,
+    guard: () => boolean): Promise<number[]> {
+    if (this.gpsDiagnosticBlocked || this.gpsProbeActive || !this.commandQueue.isIdle() ||
+        !guard() || !/^[0-9a-f]{12}$/i.test(prefix)) throw new Error('GPS diagnostic deferred.');
+    if (probe === 'gps-diag' && (this.lastDeviceInfo?.firmwareVersion ?? 0) < 14) {
+      throw new Error('GPS diagnostics unsupported.');
+    }
+    const command = nodeGpsCommand(probe);
+    this.gpsProbeActive = true;
+    this.gpsExpectedPrefix = prefix;
+    try {
+      const response = await this.enqueueCommand('GPS_DIAGNOSTIC_' + probe, async () => {
+        if (!guard()) throw new Error('GPS diagnostic deferred.');
+        return this.executeCommand('GPS_DIAGNOSTIC_' + probe,
+          Buffer.from(command.bytes).toString('base64'), [command.response]);
+      }, guard);
+      if (!guard()) throw new Error('GPS diagnostic session changed.');
+      return response.bytes;
+    } catch (error) {
+      // A timed-out or otherwise ambiguous reply cannot be correlated later.
+      this.gpsDiagnosticBlocked = true;
+      throw error;
+    } finally {
+      this.gpsExpectedPrefix = null;
+      this.gpsProbeActive = false;
+    }
+  }
+
   async sendChannelMessage(
     channelIndex: number,
     message: string,
@@ -607,6 +644,20 @@ export class NativeMeshCoreSession {
   }
 
   private handleFrame(bytes: number[]): void {
+    // Keep sensitive diagnostics out of the general frame/log pipeline.
+    if (GPS_DIAGNOSTIC_RESPONSE_TYPES.some(type => type === bytes[0])) {
+      const pending = this.pendingCommand;
+      if (pending?.label.startsWith('GPS_DIAGNOSTIC_') &&
+          this.gpsExpectedPrefix !== null &&
+          matchesLocalGpsReply(bytes, pending.expectedPacketTypes[0], this.gpsExpectedPrefix)) {
+        clearTimeout(pending.timeout);
+        this.pendingCommand = null;
+        pending.resolve({packetType: bytes[0], label: 'GPS_DIAGNOSTIC_REPLY',
+          bytes: [...bytes], parsed: null, selfInfo: null, deviceInfo: null,
+          channelData: null, receivedDatagram: null});
+      }
+      return;
+    }
     const decoded = decodeMeshCoreBytes(bytes);
     let parsed: ParsedMeshCorePacket | null = null;
     let selfInfo: MeshCoreSelfInfo | null = null;
