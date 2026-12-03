@@ -274,3 +274,27 @@ test('map-only demonstration preserves the microphone and local save while suppr
   expect(mic.onPress).toHaveBeenCalledTimes(1);
   expect(navigate.onPress).not.toHaveBeenCalled();
 });
+
+test('long labels and disabled explanations retain scalable wrapping and accessible action dimensions', async () => {
+  const reason = 'The offline graph is unavailable for the currently selected destination and routing profile';
+  const longName = 'A long destination label intended to remain readable with enlarged system fonts';
+  const navigate = action();
+  await mount(<DestinationSheet appearance="day" coordinate={coordinate} name={longName}
+    navigate={navigate} navigationBlockedReason={reason} dismiss={action()}/>);
+  expect(text()).toContain(longName);
+  expect(text()).toContain(reason);
+  blocked('Navigate');
+  for (const node of tree!.root.findAllByType(Text)) {
+    expect(node.props.allowFontScaling).not.toBe(false);
+    expect(node.props.numberOfLines).toBeUndefined();
+    expect(node.props.maxFontSizeMultiplier).toBeUndefined();
+  }
+  for (const label of ['Navigate', 'Close destination']) {
+    const node = button(label)!;
+    const style = StyleSheet.flatten(node.props.style);
+    expect(style.minHeight).toBeGreaterThanOrEqual(48);
+    expect(style.minWidth).toBeGreaterThanOrEqual(48);
+  }
+  expect(button('Navigate')!.props.accessibilityHint).toBe(reason);
+  expect(navigate.onPress).not.toHaveBeenCalled();
+});

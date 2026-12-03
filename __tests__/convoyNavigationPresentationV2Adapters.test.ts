@@ -82,6 +82,8 @@ test('canonical lifecycle and guarded preview start and cancellation', () => {
   preview.props.close.onPress();
   expect(clearRoute).not.toHaveBeenCalled();
   current = {...current, session: {...session, navigating: true, status: 'ready'}};
+  preview.props.close.onPress();
+  expect(clearRoute).not.toHaveBeenCalled();
   const active = projectRoute(() => current, fail);
   expect(active.kind).toBe('active');
   if (active.kind !== 'active') throw Error('Expected active');
@@ -105,6 +107,9 @@ test('shared acceptance rechecks scope generation, conflict and local route inde
   expect(accept).not.toHaveBeenCalled();
   navigating = false;
   proposals = [{...proposal, scopeGeneration: 4}];
+  view.acceptForReview!.onPress();
+  expect(accept).not.toHaveBeenCalled();
+  proposals = [{...proposal, conflict: true}];
   view.acceptForReview!.onPress();
   expect(accept).not.toHaveBeenCalled();
   proposals = [proposal];

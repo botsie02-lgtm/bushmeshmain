@@ -169,7 +169,8 @@ export function projectRoute(read: () => RouteInputs, onFailure: (message: strin
   if (!plan) return {kind: 'none', notice: session.errorMessage};
   const cancel = {onPress: () => {
     const current = read().session;
-    if (current.activePlan?.id === plan.id) {
+    if (current.activePlan?.id === plan.id && current.navigating === session.navigating &&
+        (current.navigating || current.status === 'preview')) {
       void current.clearRoute().catch(() => onFailure('Route cancellation failed'));
     }
   }};
