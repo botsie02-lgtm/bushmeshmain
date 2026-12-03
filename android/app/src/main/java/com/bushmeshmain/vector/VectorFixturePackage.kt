@@ -12,6 +12,7 @@ import com.facebook.react.uimanager.ViewManager
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import org.json.JSONObject
+import org.maplibre.android.MapLibre
 import org.maplibre.android.module.http.HttpRequestUtil
 import java.io.File
 import java.io.IOException
@@ -28,7 +29,26 @@ class VectorFixturePackage : ReactPackage {
 /** APK-trusted, isolated fixture. No production installer APIs, no arbitrary paths. */
 class VectorFixtureModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   private val executor = Executors.newSingleThreadExecutor()
-  private val requests = AtomicInteger(0)
+  private companion object {
+    val requests = AtomicInteger(0)
+    var guardInstalled = false
+
+    @Synchronized fun initialise(context: ReactApplicationContext) {
+      // SDK context must exist before HttpRequestImpl static initialisation.
+      MapLibre.getInstance(context.applicationContext)
+      if (guardInstalled) return
+      val deny = OkHttpClient.Builder().addInterceptor {
+        throw IOException("BushMesh feasibility: remote map requests prohibited")
+      }.build()
+      HttpRequestUtil.setOkHttpClient(Call.Factory { request ->
+        requests.incrementAndGet()
+        Log.e("BushMeshVector", "REMOTE_MAP_REQUEST_BLOCKED")
+        deny.newCall(request)
+      })
+      guardInstalled = true
+      Log.i("BushMeshVector", "SDK_INITIALISED_NETWORK_GUARD_INSTALLED")
+    }
+  }
   private val fixtureId = "high-country-fixture-v1"
   private val assetRoot = "vector-feasibility"
   private var activeDirectory: File? = null
@@ -36,16 +56,7 @@ class VectorFixtureModule(private val context: ReactApplicationContext) : ReactC
 
   init {
     require(context.packageName.endsWith(".vectorfeasibility"))
-    // This APK is isolated. Count every MapLibre HTTP Call.Factory invocation,
-    // and refuse network transport at the application interceptor.
-    val deny = OkHttpClient.Builder().addInterceptor {
-      throw IOException("BushMesh feasibility: remote map requests prohibited")
-    }.build()
-    HttpRequestUtil.setOkHttpClient(Call.Factory { request ->
-      requests.incrementAndGet()
-      Log.e("BushMeshVector", "REMOTE_MAP_REQUEST_BLOCKED")
-      deny.newCall(request)
-    })
+    initialise(context)
   }
 
   private fun sha(bytes: ByteArray): String =
