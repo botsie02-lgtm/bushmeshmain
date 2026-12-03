@@ -133,6 +133,7 @@ class VectorFeasibilityUiTest {
       at(-37.041,146.096,"follow-vehicle")
       tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
       tap("Frame convoy");await("vector-camera"){it.endsWith("mode=frame-convoy")}
+      SystemClock.sleep(800);tap("Check frame");await("vector-frame"){it=="Frame hit: PASS"}
       tap("Reset camera");at(-37.053,146.088,"free")
       val oldPresses=text("vector-counters").substringBefore(" · Scene:")
       tap("Overlay")

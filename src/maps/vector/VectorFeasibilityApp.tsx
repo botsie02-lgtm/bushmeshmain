@@ -29,7 +29,7 @@ function makeScene(step: number): RendererScene {
     {id:'fixture-3',label:'TEST vehicle 3',position:fix(-37.060,146.100)},
   ],now),liveFieldPositions:[],diagnosticFieldPositions:[],selectedFeatureId:'fixture-2',
     overlays:[{id:'fixture-line',label:'TEST geometry, not routed',kind:'route',
-      points:[home,{latitude:-37.049,longitude:146.096},{latitude:-37.060,longitude:146.100}]}]};
+      points:[home,{latitude:-37.049+step*0.004,longitude:146.096},{latitude:-37.060,longitude:146.100}]}]};
 }
 function rasterFix(point: ConvoyMapPoint, observedAtMs: number) {
   return {...point.coordinate, headingDegrees:point.headingDegrees,
@@ -45,6 +45,8 @@ function Harness() {
   const currentCamera = useRef(initialCamera);
   const [observed,setObserved] = useState(initialCamera);
   const [hit,setHit] = useState('not tested');
+  const [frameHit,setFrameHit] = useState('not tested');
+  const [mapSize,setMapSize] = useState({width:0,height:0});
   const [scene,setScene] = useState(()=>makeScene(0));
   const sceneObservedAt = useRef(Date.now());
   const [night,setNight] = useState(false);
@@ -87,7 +89,7 @@ function Harness() {
     let c={...currentCamera.current,mode};
     if(mode==='follow-self') c={...c,center:home};
     if(mode==='follow-vehicle') c={...c,center:scene.authorisedScene.points.find(p=>p.id==='fixture-2')?.coordinate??home};
-    currentCamera.current=c;setCamera(c);
+    currentCamera.current=c;setCamera(c);setObserved(o=>({...o,mode}));
     if(mode==='frame-convoy') {
       const points=scene.authorisedScene.points;
       const fresh=points.filter(p=>!p.lastKnown);
@@ -116,10 +118,20 @@ function Harness() {
         const oldHits=oldPixel?await handle.current.queryFeatures(oldPixel):[];
         previousGone=!oldHits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id);
       }
-      setHit(hits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id)&&previousGone?'PASS':'FAIL');
+      const route=hits.some(x=>x.kind==='route'&&x.featureId==='fixture-line');
+      setHit(hits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id)&&previousGone&&route?'PASS':'FAIL');
     }catch{setHit('FAIL');}
   };
-  const reset=()=>{currentCamera.current=initialCamera;setCamera(initialCamera);handle.current?.setCamera(initialCamera,false);};
+  const verifyFrame=async()=>{
+    setFrameHit('checking');
+    const h=handle.current;
+    if(!h){setFrameHit('FAIL');return;}
+    try{
+      const pixels=await Promise.all(scene.authorisedScene.points.map(p=>h.project(p.coordinate)));
+      setFrameHit(pixels.length>0&&pixels.every(p=>p&&p.x>=0&&p.y>=0&&p.x<=mapSize.width&&p.y<=mapSize.height)?'PASS':'FAIL');
+    }catch{setFrameHit('FAIL');}
+  };
+  const reset=()=>{currentCamera.current=initialCamera;setCamera(initialCamera);setObserved(o=>({...o,mode:'free'}));handle.current?.setCamera(initialCamera,false);};
   return <SafeAreaView style={styles.root} edges={['top','bottom']}>
     <Text style={styles.title}>BushMesh VECTOR FEASIBILITY · TEST ONLY</Text>
     <Text testID="vector-status" style={styles.status}>{kind==='vector'&&phase==='ready'&&evidence?
@@ -129,7 +141,8 @@ function Harness() {
     <Text testID="vector-counters">Remote attempts: {attempts} · Map presses: {presses} · Scene: {scene.revision}</Text>
     <Text testID="vector-camera">Camera: {observed.center.latitude.toFixed(5)},{observed.center.longitude.toFixed(5)} zoom={observed.zoom.toFixed(2)} bearing={observed.bearingDegrees.toFixed(2)} mode={observed.mode}</Text>
     <Text testID="vector-hit">Vehicle hit: {hit}</Text>
-    <View testID="vector-map-host" style={styles.map}>
+    <Text testID="vector-frame">Frame hit: {frameHit}</Text>
+    <View testID="vector-map-host" style={styles.map} onLayout={e=>setMapSize(e.nativeEvent.layout)}>
       {kind==='vector'&&pack?<MapLibreConvoyRenderer key={generation} generation={generation}
         scene={scene} camera={camera} padding={{top:0,right:0,bottom:0,left:0}}
         pack={pack} night={night} interactionEnabled={!blocked} handle={handle}
@@ -159,7 +172,7 @@ function Harness() {
     <View style={styles.row}><Button title="Follow self" onPress={()=>command('follow-self')}/>
       <Button title="Follow vehicle" onPress={()=>command('follow-vehicle')}/>
       <Button title="Frame convoy" onPress={()=>command('frame-convoy')}/></View>
-    <View style={styles.row}><Button title="Check vehicle" onPress={()=>void verifyVehicle()}/><Button title="Reset camera" onPress={reset}/></View>
+    <View style={styles.row}><Button title="Check vehicle" onPress={()=>void verifyVehicle()}/><Button title="Check frame" onPress={()=>void verifyFrame()}/><Button title="Reset camera" onPress={reset}/></View>
     <View style={styles.row}><Button title="Tippecanoe" onPress={()=>void open(fixtureId)}/><Button title="Planetiler" onPress={()=>void open(planetilerId)}/></View>
     <View style={styles.row}><Button title="Day/night" onPress={()=>{setPhase('initialising');setEvidence(null);setCamera(currentCamera.current);setGeneration(g=>g+1);setNight(n=>!n);}}/>
       <Button title="Missing package" onPress={()=>void open('missing')}/>

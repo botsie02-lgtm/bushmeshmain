@@ -44,6 +44,9 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   const map = useRef<MapRef>(null);
   const cam = useRef<CameraRef>(null);
   const intent = useRef(props.camera);
+  // V11 Android reports DEVELOPER_ANIMATION as userInteraction. Explicitly
+  // track commands, and allow a real subsequent touch to interrupt them.
+  const commandPending = useRef(true);
   const live = useRef(props);
   live.current = props;
   const mounted = useRef(false);
@@ -67,10 +70,11 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     checking.current = false;
     start.current = Date.now();
     health('initialising');
+    const retry = setInterval(()=>{void proveRendering();},500);
     const timeout = setTimeout(() => {
       if (!proved.current) health('failed', 'meaningful-render-timeout');
     }, 30000);
-    return () => {mounted.current = false; clearTimeout(timeout);};
+    return () => {mounted.current = false; clearTimeout(timeout); clearInterval(retry);};
     // Each renderer instance is mounted for exactly one generation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generation, style]);
@@ -111,11 +115,13 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   useImperativeHandle(props.handle, () => ({
     setCamera(c, animated) {
       intent.current=c;
+      commandPending.current=true;
       if (active()) cam.current?.setStop({...nativeCamera(c), duration: animated ? 400 : 0})
         .catch(() => health('failed', 'camera-command'));
     },
     fitBounds(b, padding) {
       intent.current={...intent.current,mode:'frame-convoy'};
+      commandPending.current=true;
       if (active()) cam.current?.fitBounds([b.west,b.south,b.east,b.north], {padding,duration:400});
     },
     async project(c) {
@@ -143,9 +149,15 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
         m.getCenter(),
       ]);
       const p = await m.project(center);
-      const back = await m.unproject(p);
-      const again = await m.project(back);
-      const error = Math.hypot(p[0]-again[0],p[1]-again[1]);
+      // Verify the centre and four distinct screen points, not just the centre.
+      const offsets: [number,number][]=[[0,0],[50,0],[-50,0],[0,50],[0,-50]];
+      const errors=await Promise.all(offsets.map(async ([dx,dy])=>{
+        const original:[number,number]=[p[0]+dx,p[1]+dy];
+        const back=await m.unproject(original);
+        const again=await m.project(back);
+        return Math.hypot(original[0]-again[0],original[1]-again[1]);
+      }));
+      const error=Math.max(...errors);
       if (!active() || !roads.length || !labels.length || !sprites.length || !vehicles.length || !routes.length ||
           !Number.isFinite(error) || error > 2) return;
       proved.current = true;
@@ -167,15 +179,18 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
     else live.current.events.onPress(payload);
   }
   function changed(e: ViewStateChangeEvent) {
-    if (!active() || (e.userInteraction && !live.current.interactionEnabled)) return;
+    const gesture=e.userInteraction && !commandPending.current;
+    if (!active() || (gesture && !live.current.interactionEnabled)) return;
+    commandPending.current=false;
     const c = intent.current;
     const next:RendererCamera={...c, center:coordinate(e.center), zoom:canonicalZoom(e.zoom),
-      bearingDegrees:bearing(e.bearing),pitchDegrees:e.pitch,mode:e.userInteraction?'free':c.mode};
+      bearingDegrees:bearing(e.bearing),pitchDegrees:e.pitch,mode:gesture?'free':c.mode};
     intent.current=next;
     live.current.events.onCameraChanged({rendererGeneration:generation,
-      sequence:++sequence.current, reason:e.userInteraction?'gesture':'command',camera:next});
+      sequence:++sequence.current, reason:gesture?'gesture':'command',camera:next});
   }
-  return <View style={{flex:1}} pointerEvents={props.interactionEnabled?'auto':'none'}>
+  return <View style={{flex:1}} pointerEvents={props.interactionEnabled?'auto':'none'}
+    onTouchStart={()=>{if(live.current.interactionEnabled)commandPending.current=false;}}>
     <NativeMap ref={map} mapStyle={style} androidView="texture" style={{flex:1}}
       logo={false} attribution={false} touchPitch={false}
       dragPan={props.interactionEnabled} touchZoom={props.interactionEnabled}

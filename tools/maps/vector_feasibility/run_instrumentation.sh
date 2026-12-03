@@ -28,6 +28,7 @@ adb shell am instrument -w -r -e class com.bushmeshmain.vector.VectorFeasibility
 collect offline
 grep -F 'OK (1 test)' "$out/instrumentation-offline.txt"
 grep -F 'VECTOR_FEASIBILITY_INSTRUMENTATION_PASS cycles=50' "$out/logcat-offline.txt"
+grep -F 'SDK_INITIALISED_NETWORK_GUARD_INSTALLED' "$out/logcat-offline.txt"
 test "$(grep -c 'VECTOR_LIFECYCLE ' "$out/logcat-offline.txt")" -eq 50
 ! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-offline.txt"
 adb shell pm clear "$pkg"
@@ -40,6 +41,7 @@ adb logcat -c
 adb shell am instrument -w -r -e class com.bushmeshmain.vector.VectorFeasibilityUiTest -e onlineOnly true "$runner" | tee "$out/instrumentation-online.txt"
 collect online
 grep -F 'OK (1 test)' "$out/instrumentation-online.txt"
+grep -F 'SDK_INITIALISED_NETWORK_GUARD_INSTALLED' "$out/logcat-online.txt"
 grep -F 'pack=openmaptiles' "$out/logcat-online.txt"
 grep -F 'pack=openmaptiles' "$out/logcat-offline.txt"
 ! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
