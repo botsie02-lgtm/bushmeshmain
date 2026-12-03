@@ -29,6 +29,12 @@ collect offline
 grep -F 'OK (1 test)' "$out/instrumentation-offline.txt"
 grep -F 'VECTOR_FEASIBILITY_INSTRUMENTATION_PASS cycles=50' "$out/logcat-offline.txt"
 grep -F 'SDK_INITIALISED_NETWORK_GUARD_INSTALLED' "$out/logcat-offline.txt"
+# Explicit visible symbol proof for both data sources and both styles.
+for case in tippecanoe tippecanoe-night planetiler-offline planetiler-night; do
+  for kind in labels sprites; do
+    grep -E "VISIBLE_SYMBOL_PROOF $case instance=[0-9]+ kind=$kind changed=[0-9]+" "$out/logcat-offline.txt"
+  done
+done
 test "$(grep -c 'VECTOR_LIFECYCLE ' "$out/logcat-offline.txt")" -eq 50
 ! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-offline.txt"
 adb shell pm clear "$pkg"
@@ -43,6 +49,11 @@ collect online
 grep -F 'OK (1 test)' "$out/instrumentation-online.txt"
 grep -F 'SDK_INITIALISED_NETWORK_GUARD_INSTALLED' "$out/logcat-online.txt"
 grep -F 'pack=openmaptiles' "$out/logcat-online.txt"
+for case in tippecanoe planetiler-online; do
+  for kind in labels sprites; do
+    grep -E "VISIBLE_SYMBOL_PROOF $case instance=[0-9]+ kind=$kind changed=[0-9]+" "$out/logcat-online.txt"
+  done
+done
 grep -F 'pack=openmaptiles' "$out/logcat-offline.txt"
 ! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
 trap - EXIT

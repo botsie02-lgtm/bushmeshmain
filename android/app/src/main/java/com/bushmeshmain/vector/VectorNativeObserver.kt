@@ -85,6 +85,7 @@ object VectorNativeObserver {
     main()
     return live.entries.filter{it.key.isAttachedToWindow}.map{it.key to it.value}
   }
+  fun liveCount():Int {main();return live.size}
   fun describe():String {main();return live.entries.joinToString{it.key.javaClass.name+" attached="+it.key.isAttachedToWindow+" "+it.value}}
   fun frameCsv():String {main();return "instance,elapsedNanos,fully,encodingSeconds,renderingSeconds,drawCalls,textureBytes,bufferBytes\n"+frames.joinToString("\n")}
   fun hasTexture(v:View):Boolean = v is TextureView || (v is ViewGroup && (0 until v.childCount).any{hasTexture(v.getChildAt(it))})

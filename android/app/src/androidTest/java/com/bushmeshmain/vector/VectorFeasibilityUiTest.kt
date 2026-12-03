@@ -121,7 +121,7 @@ class VectorFeasibilityUiTest {
           i.runOnMainSync{
             val active=VectorNativeObserver.active()
             details=VectorNativeObserver.describe()
-            if(active.size==1){
+            if(active.size==1&&VectorNativeObserver.liveCount()==1){
               val (v,e)=active.single()
               val expected=org.json.JSONObject(e.styleJson.ifEmpty{"{}"}).optString("sprite")
               if(e.styleEpoch>0&&e.glyphs>0&&e.sprites>0&&e.errors==0&&e.fullFrames>0&&
@@ -162,6 +162,9 @@ class VectorFeasibilityUiTest {
           assertTrue("Expected full native frame after layer visibility change",done)
           SystemClock.sleep(350)
         }
+        fun saveImage(kind:String,state:String,b:Bitmap){
+          File(output,"$name-$kind-$state.png").outputStream().use{assertTrue(b.compress(Bitmap.CompressFormat.PNG,100,it))}
+        }
         fun diff(a:Bitmap,b:Bitmap):Int{
           assertEquals(a.width,b.width);assertEquals(a.height,b.height)
           var count=0
@@ -178,6 +181,7 @@ class VectorFeasibilityUiTest {
         val spriteIds=if(planetiler)listOf("camp-icons") else listOf("place-sprite")
         for((kind,ids) in listOf("labels" to labelIds,"sprites" to spriteIds)){
           val original=image()
+          saveImage(kind,"visible",original)
           val visibility=mutableMapOf<String,String>()
           try{
             nextFrame{
@@ -189,12 +193,14 @@ class VectorFeasibilityUiTest {
               }
             }
             val hidden=image()
+            saveImage(kind,"hidden",hidden)
             val changed=try{diff(original,hidden)}finally{hidden.recycle()}
             nextFrame{
               val style=checkNotNull(map.style)
               visibility.forEach{(id,value)->checkNotNull(style.getLayer(id)).setProperties(PropertyFactory.visibility(value))}
             }
             val restored=image()
+            saveImage(kind,"restored",restored)
             val restoredDiff=try{diff(original,restored)}finally{restored.recycle()}
             assertTrue("Actual "+kind+" pixels absent in instance "+e.instance+": changed="+changed,changed>=20)
             assertTrue("Layer restoration failed: restored="+restoredDiff+" changed="+changed,restoredDiff<changed)
@@ -282,12 +288,16 @@ class VectorFeasibilityUiTest {
       tap("Day/night");first=ready(first);verifyVisibleSymbols("tippecanoe-night");screenshot("vector-night")
       tap("Day/night");first=ready(first)
       val measures=File(output,"vector-lifecycle.csv")
-      measures.writeText("cycle,pssKb,nativeHeapBytes,status\n")
+      measures.writeText("cycle,nativeInstance,pssKb,nativeHeapBytes,status\n")
+      var lastInstance=verifyLocalResources().second.instance
       for(cycle in 1..50){
         tap("Cycle renderer")
         first=ready(first)
         noRemote()
-        val row=cycle.toString()+","+Debug.getPss()+","+Debug.getNativeHeapAllocatedSize()+","+first
+        val instance=verifyLocalResources().second.instance
+        assertTrue("Lifecycle requires new native MapView instance",instance>lastInstance)
+        lastInstance=instance
+        val row=cycle.toString()+","+instance+","+Debug.getPss()+","+Debug.getNativeHeapAllocatedSize()+","+first
         measures.appendText(row+"\n")
         Log.i("BushMeshVectorTest","VECTOR_LIFECYCLE "+row)
       }
@@ -304,6 +314,7 @@ class VectorFeasibilityUiTest {
           if(!actual)SystemClock.sleep(150)
         }
         assertTrue("Fallback requires genuinely loaded raster tile",actual)
+        i.runOnMainSync{assertEquals("Raster fallback must release native map",0,VectorNativeObserver.liveCount())}
       }
       tap("Planetiler");first=ready(first)
       assertTrue(first.contains("pack=openmaptiles"))
