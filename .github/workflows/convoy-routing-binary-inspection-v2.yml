@@ -1,0 +1,94 @@
+name: Worker 3 published binary inspection
+on:
+  push:
+    branches: [feature/convoy-offline-navigation-v2]
+    paths:
+      - '.github/workflows/convoy-routing-binary-inspection-v2.yml'
+permissions:
+  contents: read
+jobs:
+  aar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Independently download exact Maven artifacts and verify resolved fingerprints
+        run: |
+          set -euo pipefail
+          mkdir -p routing-binary-evidence
+          cd routing-binary-evidence
+          root=https://repo.maven.apache.org/maven2
+          fetch() { curl --fail --location --retry 2 --silent --show-error "$root/$1" -o "${1##*/}"; }
+          fetch io/github/rallista/valhalla-mobile/0.6.6/valhalla-mobile-0.6.6.aar
+          fetch io/github/rallista/valhalla-mobile/0.6.6/valhalla-mobile-0.6.6.pom
+          fetch io/github/rallista/valhalla-models/0.6.0/valhalla-models-0.6.0.jar
+          fetch io/github/rallista/valhalla-models-config/0.6.0/valhalla-models-config-0.6.0.jar
+          fetch org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar
+          fetch com/stadiamaps/osrm-openapi/0.0.10/osrm-openapi-0.0.10.jar
+          cat > EXPECTED-SHA256.txt <<'EOF'
+          60f8b22c822bc06e3bb1c01b76bd3266845660ea056a601a08238a55617fa2a0  valhalla-mobile-0.6.6.aar
+          07c3ae8470664768e4e6be57108f89fba852ef0d037cd76188e29111f83a6bf1  valhalla-models-0.6.0.jar
+          ce4267f4372559ebedd700c0a436e2907196c667bc6a4a2f1a010c1b76247230  valhalla-models-config-0.6.0.jar
+          887587c91713250ad52fe14ad9166d042c33835049890e9437f355ffc5a195b1  kotlin-stdlib-2.3.0.jar
+          3a7b82599b75679b00662764122caad0b13b7f3a7ee7c2567a7d5f7263a5de1d  osrm-openapi-0.0.10.jar
+          EOF
+          sha256sum -c EXPECTED-SHA256.txt | tee HASH-VERIFICATION.txt
+          sha256sum *.aar *.jar *.pom > ACTUAL-SHA256.txt
+      - name: Inspect actual JNI files, ELF dependency linkage and Java class versions
+        run: |
+          set -eo pipefail
+          cd routing-binary-evidence
+          python3 - <<'PY' | tee BINARY-INSPECTION.txt
+          import collections,io,pathlib,struct,subprocess,zipfile
+          root=pathlib.Path(".")
+          expected={"arm64-v8a":183,"armeabi-v7a":40,"x86_64":62,"x86":3}
+          def classes(name,archive):
+              with zipfile.ZipFile(archive) as z:
+                  versions=collections.Counter()
+                  for item in z.infolist():
+                      if item.filename.endswith(".class"):
+                          with z.open(item) as f: head=f.read(8)
+                          assert head[:4]==b"\xca\xfe\xba\xbe"
+                          versions[struct.unpack_from(">H",head,6)[0]]+=1
+                  print("CLASS_VERSIONS",name,dict(sorted(versions.items())),flush=True)
+                  assert versions
+          failures=[]
+          with zipfile.ZipFile("valhalla-mobile-0.6.6.aar") as aar:
+              (root/"AAR-CONTENTS.txt").write_text("\n".join(f"{i.file_size} {i.filename}" for i in aar.infolist())+"\n")
+              classes("valhalla-mobile/classes.jar",io.BytesIO(aar.read("classes.jar")))
+              for abi,machine in expected.items():
+                  entry=f"jni/{abi}/libvalhalla-wrapper.so"
+                  assert entry in aar.namelist(),entry
+                  for name in aar.namelist():
+                      if not name.startswith(f"jni/{abi}/") or not name.endswith(".so"): continue
+                      data=aar.read(name)
+                      assert data[:4]==b"\x7fELF" and data[5]==1
+                      assert struct.unpack_from("<H",data,18)[0]==machine
+                      is64=data[4]==2
+                      assert is64==(abi in {"arm64-v8a","x86_64"})
+                      off=struct.unpack_from("<Q" if is64 else "<I",data,32 if is64 else 28)[0]
+                      ents,count=struct.unpack_from("<HH",data,54 if is64 else 42)
+                      loads=[]
+                      for i in range(count):
+                          at=off+i*ents
+                          if struct.unpack_from("<I",data,at)[0]==1:
+                              loads.append(struct.unpack_from("<Q" if is64 else "<I",data,at+(48 if is64 else 28))[0])
+                      assert loads
+                      print("ELF",name,"bytes",len(data),"PT_LOAD_align",loads,flush=True)
+                      if is64 and min(loads)<16384: failures.append(name)
+                      local=root/(abi+"-"+pathlib.PurePosixPath(name).name)
+                      local.write_bytes(data)
+                      (root/(local.name+".readelf.txt")).write_text(subprocess.check_output(["readelf","-W","-h","-l","-d",str(local)],text=True))
+                      local.unlink()
+          for jar in sorted(root.glob("*.jar")): classes(jar.name,jar)
+          print("64_BIT_ELF_ALIGNMENT_FAILURES",failures,flush=True)
+          assert not failures,"16 KiB ELF segment alignment failed"
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-published-binary-inspection-${{ github.sha }}
+          path: |
+            routing-binary-evidence/*.txt
+            routing-binary-evidence/*.pom
+          if-no-files-found: error
