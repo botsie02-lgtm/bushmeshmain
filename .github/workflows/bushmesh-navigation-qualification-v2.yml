@@ -59,6 +59,8 @@ jobs:
       artifacts: ${{ steps.lock.outputs.artifacts }}
       search: ${{ steps.lock.outputs.search }}
       graph: ${{ steps.lock.outputs.graph }}
+      runtime: ${{ steps.lock.outputs.runtime }}
+      gps_sha: ${{ steps.lock.outputs.gps_sha }}
     steps:
       - uses: actions/checkout@v4
       - id: lock
@@ -71,9 +73,10 @@ jobs:
           raw="$CANDIDATE_JSON"
           if [ -z "$raw" ]; then raw=$(cat tools/qualification/navigation-v2/candidates.json); fi
           python3 tools/qualification/navigation-v2/verify_candidate.py plan "$raw" > evidence/candidates.json
-          for key in workers artifacts search graph; do
+          for key in workers artifacts search graph runtime; do
             printf '%s=%s\n' "$key" "$(jq -c ".$key" evidence/candidates.json)" >> "$GITHUB_OUTPUT"
           done
+          printf 'gps_sha=%s\n' "$(jq -r '.workers[]|select(.worker==4)|.sha' evidence/candidates.json)" >> "$GITHUB_OUTPUT"
           git rev-parse HEAD > evidence/qualification-source.txt
           for sha in $(jq -r '.workers[].sha' evidence/candidates.json); do
             gh api "repos/$GITHUB_REPOSITORY/compare/e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b...$sha" --jq '.merge_base_commit.sha' | grep -x e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b
@@ -218,4 +221,52 @@ jobs:
         if: always()
         with:
           name: unapproved-regional-vector-${{ github.sha }}
+          path: evidence/
+
+  native-evidence:
+    needs: plan
+    if: needs.plan.outputs.runtime != 'null' && needs.plan.outputs.runtime != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        evidence: ${{ fromJSON(needs.plan.outputs.runtime) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit actual archived native evidence (not a new runtime execution)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT: ${{ toJSON(matrix.evidence) }}
+        run: python3 tools/qualification/navigation-v2/audit_native_evidence.py "$INPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-native-evidence-audit-${{ matrix.evidence.id }}-${{ github.sha }}
+          path: evidence/
+  wave5-guard-equivalence:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qualification
+      - uses: actions/checkout@v4
+        with:
+          ref: e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.gps_sha }}
+          path: candidate
+      - name: Compare and exercise security guard
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git -C candidate rev-parse HEAD > evidence/source.txt
+          python3 qualification/tools/qualification/navigation-v2/audit_wave5_guard.py baseline candidate | tee evidence/guard.json
+          git -C candidate diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-wave5-guard-audit-${{ github.sha }}
           path: evidence/
