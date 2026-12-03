@@ -24,10 +24,8 @@ adb shell settings get system font_scale | tr -d '\r' | tee "$out/font-scale.txt
 adb shell dumpsys display > "$out/display-details.txt"
 adb shell dumpsys window displays > "$out/display-window-bounds.txt"
 # Require the same physical geometry as the original Pixel 6 workflow.
-grep -Fxq 'Physical size: 1080x2400' "$out/display-size.txt"
-grep -Fxq 'Physical density: 420' "$out/display-density.txt"
-! grep -q '^Override size:' "$out/display-size.txt"
-! grep -q '^Override density:' "$out/display-density.txt"
+[ "$(cat "$out/display-size.txt")" = "Physical size: 1080x2400" ] || { echo "Unexpected or overridden display size" >&2; exit 1; }
+[ "$(cat "$out/display-density.txt")" = "Physical density: 420" ] || { echo "Unexpected or overridden display density" >&2; exit 1; }
 stable=0
 for attempt in $(seq 1 30); do
   available=$(adb shell cat /proc/meminfo | tr -d '\r' | awk '/^MemAvailable:/ {print $2}')
