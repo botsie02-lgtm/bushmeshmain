@@ -16,7 +16,7 @@ import kotlin.math.*
 /** Research-only actor. One admitted request, one actor, all operations on its worker.
  * Cancellation invalidates delivery, but every admitted operation settles exactly once
  * after native completion. It never claims that JNI execution was interrupted. */
-internal class RoutingBackend(private val context: Context): AutoCloseable {
+internal class RoutingBackend(private val context: Context, private val graphSource: RoutingGraphSource? = null): AutoCloseable {
     companion object {
         const val GRAPH_SHA = "4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e"
         const val REVISION = "a919bb6b64d61d12f79ea5466d5cf599a39714ad"
@@ -27,6 +27,8 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
     private var closed = false
     // These are worker-owned, never accessed from the UI thread.
     private var actor: Valhalla? = null
+    private var graphLease: RoutingGraphLease? = null
+    private var actorWork: File? = null
     private var graphEpoch = 0L
     @Volatile private var nativeCallsCompleted = 0L
     fun completedNativeCalls(): Long = nativeCallsCompleted
@@ -66,6 +68,27 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
     }
     private fun open(): Valhalla {
         actor?.let { return it }
+        if(graphSource!=null) {
+            val lease=graphSource.acquire()
+            try {
+                require(lease.graphSha256==GRAPH_SHA && lease.engineCommit==REVISION) { "GRAPH_INCOMPATIBLE" }
+                require(lease.graph.isFile && lease.graph.length()==5283840L && hash(lease.graph)==GRAPH_SHA) { "GRAPH_CORRUPT" }
+                require(lease.config.isFile && lease.config.length() in 1..1048576L) { "GRAPH_CORRUPT" }
+                require(hash(lease.config)=="ab1877850bacc4c05b19b139e8de8313545f0f1a5416b310554d1b9422796290") { "GRAPH_INCOMPATIBLE" }
+                val config=JSONObject(lease.config.readText())
+                val work=File(context.cacheDir,"routing-actor-"+java.util.UUID.randomUUID()).apply { check(mkdirs()) }
+                try {
+                    configure(config,lease.graph,work)
+                    val f=File(work,"config.json").apply { writeText(config.toString()) }
+                    val value=Valhalla(f.absolutePath)
+                    graphLease=lease
+                    actor=value
+                    actorWork=work
+                    graphEpoch++
+                    return value
+                } catch(e:Throwable) { work.deleteRecursively(); throw e }
+            } catch(e:Throwable) { lease.close(); throw e }
+        }
         val manifest = context.assets.open("routing/manifest.json").bufferedReader().use { JSONObject(it.readText()) }
         require(manifest.getString("engineCommit") == REVISION && manifest.getString("graphSha256")==GRAPH_SHA)
         if (!graph.isFile || hash(graph)!=GRAPH_SHA) {
@@ -73,16 +96,33 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
             try { check(tmp.renameTo(graph)) } finally { tmp.delete() }
         }
         val config = context.assets.open("routing/config.json").bufferedReader().use { JSONObject(it.readText()) }
-        val m = config.getJSONObject("mjolnir")
-        m.put("tile_extract",graph.absolutePath)
-        m.put("tile_dir",File(dir,"empty").apply { mkdirs() }.absolutePath)
-        m.put("max_cache_size",32*1024*1024)
-        m.put("use_lru_mem_cache",true)
-        for (k in listOf("tile_url","traffic_extract","admin","timezone","landmarks","transit_dir","transit_feeds_dir")) m.remove(k)
+        configure(config,graph,dir)
         val configFile = File(dir,"config.json")
         configFile.writeText(config.toString())
         return Valhalla(configFile.absolutePath).also { actor=it; graphEpoch++ }
     }
+    private fun configure(config:JSONObject,file:File,work:File) {
+        val m = config.getJSONObject("mjolnir")
+        m.put("tile_extract",file.absolutePath)
+        m.put("tile_dir",File(work,"empty").apply { mkdirs() }.absolutePath)
+        m.put("max_cache_size",32*1024*1024)
+        m.put("use_lru_mem_cache",true)
+        for (k in listOf("tile_url","traffic_extract","admin","timezone","landmarks","transit_dir","transit_feeds_dir")) m.remove(k)
+    }
+    private fun closeActor() {
+        actor?.close()
+        actor=null
+        graphLease?.close()
+        graphLease=null
+        actorWork?.deleteRecursively()
+        actorWork=null
+    }
+    fun readiness(done:(Result<JSONObject>)->Unit):Long = submit({
+        open()
+        JSONObject().put("state","ready").put("engineCommit",REVISION).put("graphSha256",GRAPH_SHA)
+            .put("graphEpoch",graphEpoch).put("packageId",graphLease?.packageId ?: "research")
+            .put("manifestSha256",graphLease?.manifestSha256 ?: "")
+    },done)
     @Synchronized private fun submit(work:()->JSONObject,done:(Result<JSONObject>)->Unit):Long {
         check(!closed) { "CLOSED" }
         check(!busy) { "BUSY" }
@@ -105,6 +145,7 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
     /** The 300m comparison is explicitly research-only; ordinary routes retain 100m. */
     fun routeLocations(locations:List<Pair<Double,Double>>, researchComparison:Boolean=false,
                        done:(Result<JSONObject>)->Unit):Long {
+        require(!researchComparison || graphSource==null) { "RESEARCH_ONLY" }
         val immutable=locations.toList()
         return submit({calculate(immutable,if(researchComparison)300.0 else 100.0)},done)
     }
@@ -196,10 +237,10 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
     /** Reinstall the exact approved bytes; a corrupt candidate never displaces the active actor. */
     fun replaceApprovedGraph(input:()->InputStream,done:(Result<JSONObject>)->Unit):Long =
         submit({
+            require(graphSource==null) { "REGIONAL_OWNER_REQUIRED" }
             val tmp=stage(input)
             try {
-                actor?.close()
-                actor=null
+                closeActor()
                 check(tmp.renameTo(graph)) { "GRAPH_REPLACEMENT_FAILED" }
                 open()
                 JSONObject().put("graphSha256",GRAPH_SHA).put("graphEpoch",graphEpoch)
@@ -214,7 +255,7 @@ internal class RoutingBackend(private val context: Context): AutoCloseable {
         if(closed) return
         closed=true
         generation++
-        executor.execute { actor?.close(); actor=null }
+        executor.execute { closeActor() }
         executor.shutdown()
     }
     fun awaitClosed(timeoutMs:Long):Boolean = executor.awaitTermination(timeoutMs,TimeUnit.MILLISECONDS)

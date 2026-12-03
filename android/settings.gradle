@@ -10,3 +10,8 @@ if (providers.gradleProperty('routingFeasibility').isPresent()) {
     include ':routingFeasibility'
     project(':routingFeasibility').projectDir = file('routing-feasibility')
 }
+
+if (providers.gradleProperty('routingBridgeProof').isPresent()) {
+    include ':routingBridge'
+    project(':routingBridge').projectDir = file('routing-bridge')
+}
