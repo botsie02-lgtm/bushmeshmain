@@ -18,7 +18,7 @@ class RegionalRestartProofTest {
     assertTrue(root.mkdirs())
     val assets=instrumentation.context.assets
     val raw=assets.open("regional-proof/search/manifest.json").use { it.readBytes() }
-    val receipt=RegionalPackageStore.install(root,raw,sha(raw),true) { assets.open("regional-proof/search/"+it) }
+    val receipt=RegionalPackageStore.install(root,raw,"8255d1c073f6ad5fb526f5d66cfc42b1eabd0e5298a4dc994b78418a8678f152",true) { assets.open("regional-proof/search/"+it) }
     val file=checkNotNull(RegionalPackageStore.acquire(root,receipt.packageId)).use { it.file("destinations.sqlite").absolutePath }
     val data=JSONObject().put("pid",android.os.Process.myPid()).put("id",receipt.packageId)
       .put("sha",receipt.manifestSha256).put("file",file)

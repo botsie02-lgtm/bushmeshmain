@@ -2,7 +2,7 @@ name: Regional native feasibility V2
 on:
   push:
     branches: [feature/convoy-australian-map-data-v2]
-    paths: ['android/app/src/main/java/com/bushmeshmain/regional/**', 'android/app/src/androidTest/java/com/bushmeshmain/regional/**', '.github/workflows/convoy-regional-native-v2.yml']
+    paths: ['android/app/src/main/java/com/bushmeshmain/regional/**', 'android/app/src/androidTest/java/com/bushmeshmain/regional/**', '.github/workflows/convoy-regional-native-v2.yml', 'tools/maps/v2/run-native-proof.sh', 'tools/maps/v2/gradle-preflight.sh']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
       - name: Check exact archive and search hashes
         run: |
           echo 'c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1  android/app/src/androidTest/assets/regional-proof/map/manifest.json' | sha256sum -c
-          (cd android/app/src/androidTest/assets/regional-proof/search && sha256sum -c SHA256SUMS && sha256sum manifest.json)
+          (cd android/app/src/androidTest/assets/regional-proof/search && sha256sum -c SHA256SUMS && echo '8255d1c073f6ad5fb526f5d66cfc42b1eabd0e5298a4dc994b78418a8678f152  manifest.json' | sha256sum -c)
           echo '0d0806384083ee65f1558e833aa87a646f277febc7ac5bfe72496404f73a3e10  android/app/src/androidTest/assets/regional-proof/map/high-country.pmtiles' | sha256sum -c
           echo '6703e6a930ff4e9a80f9a32c7ef2d9c53f50e16d057de021b6269b7c2aacd58d  android/app/src/androidTest/assets/regional-proof/search/destinations.sqlite' | sha256sum -c
       - name: Verify accepted source run
@@ -96,6 +96,8 @@ jobs:
           (cd generated-maps && sha256sum -c australia.sha256 && sha256sum -c melbourne.sha256 && sha256sum -c high-country.sha256)
           mkdir -p android/app/src/main/assets/bushmesh-maps
           cp generated-maps/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
+      - name: Resolve unchanged Gradle toolchain with bounded repository retry
+        run: bash tools/maps/v2/gradle-preflight.sh
       - name: Compile baseline debug app and regional instrumentation
         working-directory: android
         run: |
@@ -117,31 +119,13 @@ jobs:
           arch: x86_64
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: |
-            set -euo pipefail
-            adb install android/app/build/outputs/apk/debug/app-debug.apk
-            adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell cmd connectivity airplane-mode enable
-            adb shell svc wifi disable
-            adb shell svc data disable
-            adb shell am instrument -w -r -e class com.bushmeshmain.regional.RegionalDataFeasibilityTest com.bushmeshmain.test/androidx.test.runner.AndroidJUnitRunner | tee regional-native.txt
-            grep -F 'OK (2 tests)' regional-native.txt
-            adb shell am instrument -w -r -e class 'com.bushmeshmain.regional.RegionalRestartProofTest#prepare' com.bushmeshmain.test/androidx.test.runner.AndroidJUnitRunner | tee regional-restart-prepare.txt
-            grep -F 'OK (1 test)' regional-restart-prepare.txt
-            adb shell am force-stop com.bushmeshmain
-            adb shell am instrument -w -r -e class 'com.bushmeshmain.regional.RegionalRestartProofTest#verifyAfterRestart' com.bushmeshmain.test/androidx.test.runner.AndroidJUnitRunner | tee regional-restart-verify.txt
-            grep -F 'OK (1 test)' regional-restart-verify.txt
-            adb logcat -d -s BushMeshRegional:I > regional-logcat.txt
-            grep -F REGIONAL_RESTART_PREPARED regional-logcat.txt
-            grep -F REGIONAL_RESTART_VERIFIED regional-logcat.txt
-            grep -F REAL_REGIONAL_INSTALL_SEARCH_LEASE_PROOF regional-logcat.txt
-            grep -F ANDROID_FTS5_AVAILABLE= regional-logcat.txt
-            grep -F 'ANDROID_SEARCH_LATENCY samples=96' regional-logcat.txt
+          script: bash tools/maps/v2/run-native-proof.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: regional-native-proof-${{ github.sha }}
           path: |
+            regional-gradle-preflight-*.txt
             regional-native.txt
             regional-restart-prepare.txt
             regional-restart-verify.txt

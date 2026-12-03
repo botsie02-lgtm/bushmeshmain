@@ -68,7 +68,7 @@ class RegionalDataFeasibilityTest {
     fun raw(name: String)=assets.open("regional-proof/"+name+"/manifest.json").use { it.readBytes() }
     fun install(name: String): RegionalPackageStore.Receipt {
       val m=raw(name)
-      val expected=if(name=="map")"c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1" else sha(m)
+      val expected=if(name=="map")"c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1" else "8255d1c073f6ad5fb526f5d66cfc42b1eabd0e5298a4dc994b78418a8678f152"
       return RegionalPackageStore.install(root,m,expected,true) { assets.open("regional-proof/"+name+"/"+it) }
     }
     val mapId=JSONObject(raw("map").toString(Charsets.UTF_8)).getString("packageId")
