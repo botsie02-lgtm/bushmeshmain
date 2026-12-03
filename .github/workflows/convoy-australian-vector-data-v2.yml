@@ -1,0 +1,51 @@
+name: High Country vector data feasibility V2
+on:
+  push:
+    branches: [feature/convoy-australian-map-data-v2]
+    paths: ['tools/maps/v2/**', '.github/workflows/convoy-australian-vector-data-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: accepted-source
+      - name: Acquire and hash retained OSM, release tools and auxiliary sources
+        run: |
+          python3 tools/maps/v2/acquire.py accepted-source source-snapshot
+          python3 tools/maps/v2/verify-snapshot.py source-snapshot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: high-country-vector-source-snapshot-${{ github.sha }}
+          path: source-snapshot/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - name: Generate genuine offline regional MVT PMTiles
+        run: bash tools/maps/v2/build-regional-pack.sh source-snapshot regional-output
+      - name: Record source commit and component checksum list
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > regional-output/BUILD-COMMIT.txt
+          (cd regional-output && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: high-country-vector-feasibility-${{ github.sha }}
+          path: regional-output/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: high-country-vector-diagnostics-${{ github.sha }}
+          path: regional-output/
+          if-no-files-found: ignore
