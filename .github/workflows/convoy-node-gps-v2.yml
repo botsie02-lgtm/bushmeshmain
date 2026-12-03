@@ -78,7 +78,6 @@ jobs:
 
   android-debug:
     if: github.ref == 'refs/heads/feature/convoy-node-gps-v2'
-    needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -278,7 +277,30 @@ jobs:
           test -n "$test_apk"
           cp "$test_apk" "$dir/runtime-tests.apk"
           "$tools/aapt" dump badging "$dir/runtime-tests.apk" | tee "$dir/TEST-APK-BADGING.txt"
-          grep -F "targetPackage='com.bushmeshmain.nodegpsdiagnostic'" "$dir/TEST-APK-BADGING.txt"
+          grep -F "package: name='com.bushmeshmain.nodegpsdiagnostic.test'" "$dir/TEST-APK-BADGING.txt"
+          # aapt badging does not consistently expose instrumentation metadata.
+          # Inspect the compiled AndroidManifest.xml instead; never infer target.
+          "$tools/aapt" dump xmltree "$dir/runtime-tests.apk" AndroidManifest.xml | tee "$dir/TEST-APK-MANIFEST.txt"
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          lines = Path("android/app/build/outputs/apk/release/TEST-APK-MANIFEST.txt").read_text().splitlines()
+          groups = []
+          for i, line in enumerate(lines):
+              if re.search(r"^\s*E: instrumentation(?:\s|$)", line):
+                  indent = len(line) - len(line.lstrip())
+                  children = []
+                  for child in lines[i+1:]:
+                      if len(child) - len(child.lstrip()) <= indent:
+                          break
+                      children.append(child)
+                  groups.append("\n".join(children))
+          assert len(groups) == 1, groups
+          for name, value in [("name", "androidx.test.runner.AndroidJUnitRunner"),
+                              ("targetPackage", "com.bushmeshmain.nodegpsdiagnostic")]:
+              assert re.search(r"android:" + name + r"(?:\([^)]*\))?\s*=\s*\"" + re.escape(value) + r"\"", groups[0]), (name, groups[0])
+          print("INSTRUMENTATION_TARGET_VERIFIED com.bushmeshmain.nodegpsdiagnostic")
+          PY
           (cd "$dir" && sha256sum runtime-tests.apk > INSTRUMENTATION-SHA256.txt)
 
       - name: Record standalone APK SHA-256 and build provenance
@@ -301,13 +323,14 @@ jobs:
             android/app/build/outputs/apk/release/BUILD_PROVENANCE.txt
             android/app/build/outputs/apk/release/ACCEPTED-MAP-SOURCE.txt
             android/app/build/outputs/apk/release/*BADGING.txt
+            android/app/build/outputs/apk/release/TEST-APK-MANIFEST.txt
             android/app/build/outputs/apk/release/*SIGNATURE.txt
             android/app/build/outputs/apk/release/SIGNER-SHA256.txt
           if-no-files-found: error
           retention-days: 14
 
   android-runtime:
-    needs: android-debug
+    needs: [validate, android-debug]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
