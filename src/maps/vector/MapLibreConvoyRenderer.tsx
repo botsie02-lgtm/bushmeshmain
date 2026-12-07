@@ -7,7 +7,7 @@ import type {
   RendererCamera, RendererEvents, RendererFeatureHit, RendererHandle,
   RendererPadding, RendererScene, ScreenPoint, VerifiedRenderPackage,
 } from './rendererContract';
-import {bearing, canonicalZoom, coordinate, lngLat, nativeCamera, nativeZoom, overlayFeatures, recordNativeEvidenceFrame} from './rendererModel';
+import {bearing, canonicalZoom, coordinate, lngLat, nativeCamera, nativeZoom, overlayFeatures, recordNativeEvidenceFrame, isCurrentOperationalFeature} from './rendererModel';
 
 const capabilities = {rotation: true, pitch: false, featureQueries: true, vectorLabels: true};
 // Selection is geographic geometry, not displaced symbol-label collision boxes.
@@ -125,15 +125,19 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
   async function query(point: ScreenPoint): Promise<RendererFeatureHit[]> {
     const m = map.current;
     if (!m || !active() || !nativeReady.current) return [];
+    const epoch=proofEpoch.current;
+    const revision=live.current.scene.revision;
+    const currentQuery=()=>active() && proofEpoch.current===epoch && map.current===m &&
+      live.current.scene.revision===revision;
     const p: [number, number] = [point.x, point.y];
     const c = coordinate(await m.unproject(p));
-    if(!active()) return [];
+    if(!currentQuery()) return [];
     const [ops, roads, places] = await Promise.all([
       m.queryRenderedFeatures(p, {layers: operationalLayers}),
       m.queryRenderedFeatures(p, {layers: profile.roadHits}),
       m.queryRenderedFeatures(p, {layers: profile.placeHits}),
     ]);
-    if (!active()) return [];
+    if (!currentQuery()) return [];
     const result: RendererFeatureHit[] = [];
     const seen = new Set<string>();
     const append = (f: Feature, fallback: RendererFeatureHit['kind']) => {
@@ -147,6 +151,7 @@ export function MapLibreConvoyRenderer(props: Props): React.JSX.Element {
           typeof a.name === 'string' ? a.name : null});
     };
     for (const f of ops) {
+      if(!isCurrentOperationalFeature(f,revision))continue;
       const k = f.properties?.kind;
       if (k === 'self' || k === 'authorised-vehicle' || k === 'field-vehicle' ||
           k === 'diagnostic-vehicle' || k === 'route' || k === 'waypoint') append(f, k);

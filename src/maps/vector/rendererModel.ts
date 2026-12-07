@@ -56,7 +56,11 @@ export function overlayFeatures(scene: RendererScene): FeatureCollection {
         properties: {kind: 'waypoint', featureId: o.id, label: o.label, overlayKind: o.kind}}));
     }
   }
-  return {type: 'FeatureCollection', features};
+  // Tag actual source geometry, not the requested camera or a synthetic hit.
+  // Native source/render queries can distinguish an old tile from the live scene.
+  return {type: 'FeatureCollection', features:features.map(f=>({
+    ...f,properties:{...f.properties,sceneRevision:scene.revision},
+  }))};
 }
 
 /** A qualification sample is attributable to one distinct native full-frame event. */
@@ -79,4 +83,9 @@ export function recordNativeEvidenceFrame(state: {instance:number;styleEpoch:num
   const previous=same?state:{lastFrame:0,consecutive:0};
   if (sample.frame<=previous.lastFrame) return state;
   return {instance:sample.instance,styleEpoch:sample.styleEpoch,...recordEvidenceFrame(previous,sample.frame,accepted)};
+}
+
+/** Old native source tiles must not supply current operational selection. */
+export function isCurrentOperationalFeature(f:Feature,revision:number):boolean {
+  return f.properties?.sceneRevision===revision;
 }

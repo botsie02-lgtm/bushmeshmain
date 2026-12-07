@@ -20,6 +20,7 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.VectorSource
+import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.geojson.Point
 import java.util.concurrent.CountDownLatch
@@ -375,10 +376,87 @@ class VectorFeasibilityUiTest {
         assertEquals("Online fallback must retire native leases",0,VectorRenderLeaseRegistry.activeCount())
         return
       }
+      // Fence on actual source revision and camera, NOT successful point hits.
+      // The independent native exact-point assertions and original JS bridge
+      // checks run only after two distinct completed frames of that source.
+      fun checkVehicle(revision:Int,latitude:Double,longitude:Double){
+        val (view,e)=verifyLocalResources()
+        val epoch=e.styleEpoch
+        val latch=CountDownLatch(1)
+        var result:MapLibreMap?=null
+        i.runOnMainSync{view.getMapAsync{result=it;latch.countDown()}}
+        assertTrue("Actual SDK map for operational hit proof",latch.await(5,TimeUnit.SECONDS))
+        val map=checkNotNull(result)
+        val current=LatLng(-37.049+revision*0.004,146.096)
+        val old=LatLng(-37.049+(revision-1)*0.004,146.096)
+        val deadline=SystemClock.uptimeMillis()+10000
+        var floor=-1
+        var last=-1
+        var completed=0
+        var details=""
+        fun cameraMatches():Boolean{
+          val c=map.cameraPosition
+          val target=c.target?:return false
+          return kotlin.math.abs(target.latitude-latitude)<0.0002 &&
+            kotlin.math.abs(target.longitude-longitude)<0.0002 &&
+            kotlin.math.abs(c.zoom-12.0)<0.05
+        }
+        fun sameGeneration(){
+          val active=VectorNativeObserver.active()
+          assertTrue("Operational query changed native instance/style",active.size==1&&
+            active.single().first===view&&active.single().second===e&&e.styleEpoch==epoch)
+        }
+        while(SystemClock.uptimeMillis()<deadline&&completed<2){
+          i.runOnMainSync{
+            sameGeneration()
+            val source=map.style?.getSource("bm-operational") as? GeoJsonSource
+            val features=source?.querySourceFeatures(null).orEmpty()
+            fun revisionOf(f:org.maplibre.geojson.Feature)=f.getProperty("sceneRevision")?.asInt
+            val points=features.filter{it.getProperty("featureId")?.asString=="fixture-2"}
+            val routes=features.filter{it.getProperty("featureId")?.asString=="fixture-line"}
+            val pointReady=points.isNotEmpty()&&points.all{f->
+              val p=f.geometry() as? Point
+              revisionOf(f)==revision&&p!=null&&kotlin.math.abs(p.latitude()-current.latitude)<0.0001&&
+                kotlin.math.abs(p.longitude()-current.longitude)<0.0001
+            }
+            val routeReady=routes.isNotEmpty()&&routes.all{revisionOf(it)==revision}
+            val ready=cameraMatches()&&pointReady&&routeReady
+            if(!ready){floor=-1;last=-1;completed=0}
+            else if(floor<0){floor=e.fullFrames;last=floor}
+            else if(!e.lastFrameFully){completed=0}
+            else if(e.fullFrames>last){last=e.fullFrames;completed++}
+            details="revision=$revision instance=${e.instance} epoch=$epoch frame=${e.fullFrames} floor=$floor fully=${e.lastFrameFully} camera=${map.cameraPosition} view=${view.width}x${view.height} sourcePoints=${points.map{it.geometry() to revisionOf(it)}} sourceRoutes=${routes.map{revisionOf(it)}} completed=$completed"
+            Log.i("BushMeshVectorTest","VEHICLE_FRAME_FENCE elapsedNanos=${SystemClock.elapsedRealtimeNanos()} $details")
+            if(completed<2)map.triggerRepaint()
+          }
+          if(completed<2)SystemClock.sleep(100)
+        }
+        assertTrue("Current source revision and camera require two completed native frames: $details",completed>=2)
+        i.runOnMainSync{
+          sameGeneration()
+          assertTrue("Native camera changed before exact-point readback",cameraMatches())
+          val pixel=map.projection.toScreenLocation(current)
+          val previousPixel=map.projection.toScreenLocation(old)
+          val hits=map.queryRenderedFeatures(pixel,"bm-points","bm-lines")
+          val previousHits=if(revision>0)map.queryRenderedFeatures(previousPixel,"bm-points","bm-lines") else emptyList()
+          fun vehicle(f:org.maplibre.geojson.Feature)=f.getProperty("kind")?.asString=="authorised-vehicle"&&f.getProperty("featureId")?.asString=="fixture-2"
+          fun route(f:org.maplibre.geojson.Feature)=f.getProperty("kind")?.asString=="route"&&f.getProperty("featureId")?.asString=="fixture-line"
+          val currentFound=hits.any{vehicle(it)&&it.getProperty("sceneRevision")?.asInt==revision}
+          val oldGone=previousHits.none{vehicle(it)}
+          val routeFound=hits.any{route(it)&&it.getProperty("sceneRevision")?.asInt==revision}
+          val readback=map.projection.fromScreenLocation(pixel)
+          Log.i("BushMeshVectorTest","VEHICLE_NATIVE_QUERY elapsedNanos=${SystemClock.elapsedRealtimeNanos()} revision=$revision instance=${e.instance} epoch=$epoch frame=${e.fullFrames} pixel=$pixel oldPixel=$previousPixel readback=$readback hits=${hits.map{it.properties()}} oldHits=${previousHits.map{it.properties()}} current=$currentFound oldGone=$oldGone route=$routeFound")
+          assertTrue("Native projected current point must be within map",pixel.x>=0&&pixel.y>=0&&pixel.x<view.width&&pixel.y<view.height)
+          assertTrue("Native current vehicle exact-point query required",currentFound)
+          assertTrue("Native previous vehicle position must not return vehicle",oldGone)
+          assertTrue("Native route exact-point query required",routeFound)
+        }
+        tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
+      }
       overview()
-      tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
+      checkVehicle(0,-37.053,146.088)
       tap("Move vehicle");await("vector-counters"){it.contains("Scene: 1")}
-      SystemClock.sleep(700);tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
+      checkVehicle(1,-37.053,146.088)
       fun at(latitude:Double,longitude:Double,mode:String){
         await("vector-camera"){ line->
           val p=Regex("-?[0-9]+\\.[0-9]+").findAll(line).map{it.value.toDouble()}.toList()
@@ -390,7 +468,7 @@ class VectorFeasibilityUiTest {
       tap("Follow vehicle");at(-37.045,146.096,"follow-vehicle")
       tap("Move vehicle");await("vector-counters"){it.contains("Scene: 2")}
       at(-37.041,146.096,"follow-vehicle")
-      tap("Check vehicle");await("vector-hit"){it=="Vehicle hit: PASS"}
+      checkVehicle(2,-37.041,146.096)
       tap("Frame convoy");await("vector-camera"){it.endsWith("mode=frame-convoy")}
       SystemClock.sleep(800);tap("Check frame");await("vector-frame"){it=="Frame hit: PASS"}
       tap("Reset camera");at(-37.053,146.088,"free")

@@ -133,17 +133,24 @@ function Harness() {
     if(!p||!handle.current)return;
     setHit('checking');
     try{
-      const pixel=await handle.current.project(p.coordinate);
-      const hits=pixel?await handle.current.queryFeatures(pixel):[];
+      const h=handle.current;
+      const pixel=await h.project(p.coordinate);
+      const hits=pixel?await h.queryFeatures(pixel):[];
       let previousGone=true;
+      let previousPixel:null|{x:number;y:number}=null;
+      let previousHits:readonly import('./rendererContract').RendererFeatureHit[]=[];
       if(scene.revision>0){
         const previous=makeScene(scene.revision-1).authorisedScene.points.find(v=>v.id==='fixture-2');
-        const oldPixel=previous?await handle.current.project(previous.coordinate):null;
-        const oldHits=oldPixel?await handle.current.queryFeatures(oldPixel):[];
-        previousGone=!oldHits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id);
+        previousPixel=previous?await h.project(previous.coordinate):null;
+        previousHits=previousPixel?await h.queryFeatures(previousPixel):[];
+        previousGone=!previousHits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id);
       }
       const route=hits.some(x=>x.kind==='route'&&x.featureId==='fixture-line');
       const currentFound=hits.some(x=>x.kind==='authorised-vehicle'&&x.featureId===p.id);
+      // Diagnostic APK only: retain actual bridge points and returned identities.
+      console.info('VEHICLE_HIT_QUERY',JSON.stringify({generation,revision:scene.revision,
+        coordinate:p.coordinate,pixel,previousPixel,hits:hits.map(x=>[x.kind,x.featureId]),
+        previousHits:previousHits.map(x=>[x.kind,x.featureId]),currentFound,previousGone,route}));
       // Report all three independent geometry assertions; no silent retry or relaxed threshold.
       setHit(currentFound&&previousGone&&route?'PASS':`FAIL current=${currentFound} oldGone=${previousGone} route=${route}`);
     }catch{setHit('FAIL');}
