@@ -1,0 +1,52 @@
+name: Convoy presentation V2 qualification
+
+on:
+  push:
+    branches:
+      - feature/convoy-professional-navigation-ui-v2
+
+permissions:
+  contents: read
+
+jobs:
+  presentation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci
+      - name: Isolated presentation and adapter tests
+        run: |
+          set -o pipefail
+          mkdir -p qualification
+          npm test -- --runInBand --testPathPattern=convoyNavigationPresentationV2 --json --outputFile=qualification/presentation.json 2>&1 | tee qualification/presentation.log
+      - name: TypeScript
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          mkdir -p qualification
+          npx tsc --noEmit 2>&1 | tee qualification/typescript.log
+      - name: ESLint
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          mkdir -p qualification
+          npm run lint 2>&1 | tee qualification/lint.log
+      - name: Full application regression
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          mkdir -p qualification
+          npm test -- --runInBand --json --outputFile=qualification/regression.json 2>&1 | tee qualification/regression.log
+      - name: Retain actual qualification output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: convoy-presentation-qualification-${{ github.sha }}
+          path: qualification/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,36 @@
+# Convoy V2 central integration source register
+
+Authorised parent: e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b. Integration branch only; no main merge.
+
+## Exact specialist inputs
+| Worker | Exact source | Changed paths against baseline | State at this checkpoint |
+|---|---|---:|---|
+| 1.1 | e4b23499353f8e15b4cc5e791ef44451780eeb8d | 27 | pending acceptance; no activation |
+| 2.1 | bc5947fcbf9aedd28d2bc3e2197593a2c56691b8 | 36 | exact fast-forward, native store and search staged |
+| 3 | b8667dabebae045985e2810bedabf160356961bb | 43 | pending routing/session review |
+| 4 | 693ed5e7eb6aa776c36ebf1679ce1f8c7eb2a919 | 18 | pending diagnostic-only reconciliation |
+| 5 | a03bf99274865923df1c103487941d660f395fb1 | 7 | exact additive blobs staged, no operational transport |
+| 6 | d72413e83a3017b64ee7a62ee5f80f4da5f9fdc1 | 8 | exact additive blobs staged, no production mount |
+| 7 | d51caf20fc45e781adcd9b76914d16b8afbb3c01 | 18 | pending security guard and candidate reconciliation |
+
+All seven heads verified; all share exact authorised baseline. 155 distinct changed paths, two direct overlaps: android/app/build.gradle (1/4); tools/integration/wave5_security_gate.py (4/7). Do not overwrite either wholesale. Proposed next order: routing/session, diagnostic GPS and security reconciliation, approved vector renderer, then operational composition and independent qualification. Existing native regional store rejects ordinary routing; no new acquisition trust is granted. The actual mounted path is AppProviders → AppShell → MapScreen → ConvoyOperationalMap → ConvoyMap. No application composition changed at this checkpoint.
+
+## Upstream implementation reuse register
+Status codes: existing = already present in BushMesh; direct = source actually copied with notices; adapted = independently implemented behaviour with source and test evidence; pending = not yet implemented. No direct or adapted reuse newly claimed at this checkpoint.
+
+| Source pin | Actual inspected source path | Target / adaptation | Status |
+|---|---|---|---|
+| Atlas 5eafb6e397f5b690323b2c1415b6230f519e7f8c | lib/map-style/src/main/kotlin/com/danemadsen/atlas/mapstyle/style-builder.kt (blob 2abacb6b2bc77f99dae6e5c63941a7773b727b08) | local PMTiles, glyph and sprite substitution; retain canonical verified lease, no arbitrary path or new store | pending |
+| OSM Liberty cca1adefc6723ed2c6ce334fb8912920841daa48 | style.json (blob 58cbd7ce916b48f5c3ef62c37dfc6a1598373239) | road labels, typography, symbol placement; no mutation of immutable accepted candidate | pending |
+| OpenMapTiles 6c11838d38030148832c039c2ea367274db86a87 | layers/poi/style.json (blob 5fa670da31215928745f24000fd3a90982956d02) | ranked POIs, icon/label offsets and local font availability; new candidate only with approval | pending |
+| MapLibre RN 6941f96d1c7bc0e52847663d46935dc43e3ce2ab | examples/shared/src/examples/Camera/Fit.tsx (blob 63766ac5b18e259ae29dc963199e4381a5739037) | asymmetric camera padding, explicit follow and fit, renderer-independent intent | pending |
+| MapLibre RN same pin | examples/shared/src/examples/FeatureState/SymbolLayerIcon.tsx (blob c2376c1e715c8f1b122551517ab386081f0cc03e) | stable feature IDs and source ownership; feature-state opacity instead of unsupported layout expressions; native hit fencing retained | pending |
+| MapLibre Native c7506d6aff3800e946f89e1a51432fc22d1a6534 | exact file review outstanding | native lifecycle | pending |
+| Meshtastic Android 66e722bb31ceaa414aa847677d9f61abbd76aca3 | exact file review outstanding | behaviour only, no GPL import | pending |
+| MeshCore TEAM | repository/revision not yet verified | behaviour only, no protocol assumption | pending |
+| BushMesh baseline | src/maps/ConvoyMap.tsx, src/convoy/ConvoyOperationalMap.tsx | existing raster, microphone, waypoints and radio ownership | existing |
+
+Atlas MIT license and Liberty BSD code / CC-BY design and map credits inspected. Preserve notices and visible OpenStreetMap/OpenMapTiles attribution. No upstream code copied by this checkpoint; verify source-specific licences before adoption. Do not replace canonical regional store or Valhalla.
+
+## Qualification
+The branch-scoped foundation workflow uses existing Worker 2 native gates and exact artifact hashes, adds full application regression and BMNAV/restart checks. This is not final combined runtime qualification or APK approval. Worker 1 final workflow was still running at preflight; Worker 7 matrix includes historical candidate pins requiring refresh. No operational renderer, node GPS, route proposal transport or ordinary graph acquisition enabled here.

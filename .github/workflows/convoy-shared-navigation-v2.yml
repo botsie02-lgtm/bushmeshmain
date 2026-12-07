@@ -1,0 +1,29 @@
+name: Worker 5 BMNAV recovery and consent qualification
+on:
+  push:
+    branches: [feature/convoy-shared-navigation-v2]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci
+      - name: Standalone codec state and simulator qualification
+        run: node src/convoy/sharedNavigation/qualification.cjs
+      - name: Separate Node process restart fail-closed proof
+        run: node src/convoy/sharedNavigation/restartQualification.cjs
+      - name: Focused Jest
+        run: npm test -- --runInBand __tests__/sharedNavigation.test.js
+      - name: Full application regression
+        run: npm test -- --runInBand
+      - name: TypeScript
+        run: npx tsc --noEmit
+      - name: ESLint
+        run: npm run lint
