@@ -19,6 +19,9 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.VectorSource
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.geojson.Point
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import android.widget.TextView
@@ -153,12 +156,22 @@ class VectorFeasibilityUiTest {
         i.runOnMainSync{v.getMapAsync{nativeMap=it;latch.countDown()}}
         assertTrue("Actual SDK map required",latch.await(5,TimeUnit.SECONDS))
         val map=checkNotNull(nativeMap)
+        fun detailCameraMatches():Boolean{
+          val c=map.cameraPosition
+          val target=c.target?:return false
+          return kotlin.math.abs(target.latitude+37.053)<0.0002 &&
+            kotlin.math.abs(target.longitude-146.085)<0.0002 &&
+            kotlin.math.abs(c.zoom-14.0)<0.05 &&
+            minOf(kotlin.math.abs(c.bearing),kotlin.math.abs(360-kotlin.math.abs(c.bearing)))<0.1 &&
+            kotlin.math.abs(c.tilt)<0.1
+        }
         // Read the actual native TextureView surface, not the full-window screenshot.
         // The previous screenshot comparison could capture a pre-commit display frame.
         fun image():Bitmap{
           var b:Bitmap?=null
           i.runOnMainSync{
             sameGeneration()
+            assertTrue("Pixel capture must retain native detail camera",detailCameraMatches())
             val texture=checkNotNull(VectorNativeObserver.texture(v))
             assertTrue("Actual TextureView must be available",texture.isAvailable&&texture.width>0&&texture.height>0)
             b=texture.bitmap
@@ -167,7 +180,7 @@ class VectorFeasibilityUiTest {
         }
         fun nextFrame(ids:List<String>,hidden:Boolean,action:()->Unit){
           var before=0
-          i.runOnMainSync{sameGeneration();before=e.fullFrames;action()}
+          i.runOnMainSync{sameGeneration();assertTrue("Detail camera changed",detailCameraMatches());before=e.fullFrames;action();map.triggerRepaint()}
           val deadline=SystemClock.uptimeMillis()+10000
           var done=false
           while(!done&&SystemClock.uptimeMillis()<deadline){
@@ -175,7 +188,8 @@ class VectorFeasibilityUiTest {
               sameGeneration()
               val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
               val queryEmpty=map.queryRenderedFeatures(rect,*ids.toTypedArray()).isEmpty()
-              done=e.fullFrames>before && queryEmpty==hidden
+              done=detailCameraMatches() && e.lastFrameFully && e.fullFrames>before && queryEmpty==hidden
+              if(!done)map.triggerRepaint()
             }
             if(!done)SystemClock.sleep(100)
           }
@@ -231,6 +245,57 @@ class VectorFeasibilityUiTest {
           val atlas=checkNotNull(checkNotNull(map.style).getImage(if(planetiler)"camp" else "place")){"Native style lacks decoded local sprite"}
           assertTrue("Decoded native sprite must have nontransparent pixels",(0 until atlas.height).any{y->(0 until atlas.width).any{x->android.graphics.Color.alpha(atlas.getPixel(x,y))>0}})
           atlas.recycle()
+        }
+        // A camera event is not a render/placement fence. The resource observer
+        // can report many completed overview frames before detail tiles arrive.
+        // First observe the requested native camera, then require new distinct
+        // completed frames with genuine source-backed label and sprite queries.
+        // Repaint requests do not change camera, style, collision or tile data.
+        val deadline=SystemClock.uptimeMillis()+10000
+        var floor=-1
+        var last=-1
+        var accepted=0
+        var details=""
+        while(SystemClock.uptimeMillis()<deadline && accepted<2){
+          i.runOnMainSync{
+            sameGeneration()
+            if(!detailCameraMatches()){
+              floor=-1;last=-1;accepted=0
+            }else if(floor<0){
+              floor=e.fullFrames
+              last=floor
+              Log.i("BushMeshVectorTest","DETAIL_FRAME_FENCE name=$name instance=${e.instance} epoch=$styleEpoch floor=$floor elapsedNanos=${SystemClock.elapsedRealtimeNanos()} camera=${map.cameraPosition}")
+            }else if(!e.lastFrameFully){
+              accepted=0
+            }else if(e.fullFrames>last && e.fullFrames>floor){
+              last=e.fullFrames
+              val bounds=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+              val labels=map.queryRenderedFeatures(bounds,*labelIds.toTypedArray())
+              val sprites=map.queryRenderedFeatures(bounds,*spriteIds.toTypedArray())
+              // Diagnose a genuinely absent loaded source separately from an
+              // in-viewport source feature not returned by placement queries.
+              val source=checkNotNull(checkNotNull(map.style).getSource(if(planetiler)"region" else "basemap") as? VectorSource)
+              val candidates=source.querySourceFeatures(arrayOf(if(planetiler)"poi" else "places"),null)
+                .filter{!planetiler || it.getProperty("subclass")?.asString in listOf("camp_site","caravan_site")}
+                .mapNotNull{f->
+                  val point=f.geometry() as? Point ?: return@mapNotNull null
+                  val pixel=map.projection.toScreenLocation(LatLng(point.latitude(),point.longitude()))
+                  if(!bounds.contains(pixel.x,pixel.y))null
+                  else "${f.getProperty("name")}@${pixel.x},${pixel.y}"
+                }.distinct()
+              accepted=if(labels.isNotEmpty()&&sprites.isNotEmpty())accepted+1 else 0
+              details="name=$name instance=${e.instance} epoch=$styleEpoch frame=$last floor=$floor fully=${e.lastFrameFully} camera=${map.cameraPosition} labels=${labels.map{it.getProperty("name")}.distinct().take(20)} sprites=${sprites.map{it.getProperty("name")}.distinct().take(20)} sourceInViewport=$candidates accepted=$accepted"
+              Log.i("BushMeshVectorTest","DETAIL_FRAME_SAMPLE elapsedNanos=${SystemClock.elapsedRealtimeNanos()} $details")
+            }
+            if(accepted<2)map.triggerRepaint()
+          }
+          if(accepted<2)SystemClock.sleep(100)
+        }
+        assertTrue("Native geographic sprite features and labels required on two distinct completed detail frames: $details",accepted>=2)
+        i.runOnMainSync{
+          sameGeneration()
+          assertTrue("Native detail camera required",detailCameraMatches())
+          assertTrue("Latest native frame must be fully rendered",e.lastFrameFully)
           val bounds=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
           val labels=map.queryRenderedFeatures(bounds,*labelIds.toTypedArray())
           assertTrue("Native geographic label features required",labels.isNotEmpty())
