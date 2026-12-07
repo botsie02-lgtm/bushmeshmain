@@ -17,6 +17,7 @@ import android.view.View
 import android.view.Window
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
@@ -159,11 +160,13 @@ class VectorFeasibilityUiTest {
         i.runOnMainSync{v.getMapAsync{nativeMap=it;latch.countDown()}}
         assertTrue("Actual SDK map required",latch.await(5,TimeUnit.SECONDS))
         val map=checkNotNull(nativeMap)
+        var detailLatitude=-37.053
+        var detailLongitude=146.085
         fun detailCameraMatches():Boolean{
           val c=map.cameraPosition
           val target=c.target?:return false
-          return kotlin.math.abs(target.latitude+37.053)<0.0002 &&
-            kotlin.math.abs(target.longitude-146.085)<0.0002 &&
+          return kotlin.math.abs(target.latitude-detailLatitude)<0.0002 &&
+            kotlin.math.abs(target.longitude-detailLongitude)<0.0002 &&
             kotlin.math.abs(c.zoom-14.0)<0.05 &&
             minOf(kotlin.math.abs(c.bearing),kotlin.math.abs(360-kotlin.math.abs(c.bearing)))<0.1 &&
             kotlin.math.abs(c.tilt)<0.1
@@ -299,7 +302,7 @@ class VectorFeasibilityUiTest {
         // Diagnostic only. A failing canonical style remains failing even if a
         // temporary variant renders a symbol. Do not modify package files,
         // leases, map source, atlas or the acceptance state/counter.
-        if(planetiler && accepted<2){
+        if(planetiler && accepted<2 && !org.json.JSONObject(e.styleJson).getString("name").contains("campsite cartography v1")){
           val originalFailure=details
           try{
             val raw=org.json.JSONObject(e.styleJson).getJSONArray("layers")
@@ -434,6 +437,83 @@ class VectorFeasibilityUiTest {
           Log.i("BushMeshVectorTest","NATIVE_LABEL_QUERY instance="+e.instance+" epoch="+styleEpoch+" camera="+map.cameraPosition+" names="+labels.map{it.getProperty("name")}.distinct().take(20))
           assertTrue("Native geographic sprite features required",map.queryRenderedFeatures(bounds,*spriteIds.toTypedArray()).isNotEmpty())
         }
+        // For the immutable combined campsite layer, independent opacity
+        // contrasts isolate the actual icon and text pixels. Whole-layer
+        // visibility proof below remains mandatory and unchanged.
+        fun verifyCampsite(viewport:String,expected:String){
+          fun layer()=checkNotNull(map.style?.getLayer("camp-icons") as? SymbolLayer)
+          fun named():Boolean{
+            val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+            return map.queryRenderedFeatures(rect,"camp-icons").any{it.getProperty("name")?.asString==expected}
+          }
+          fun fence(stage:String,action:()->Unit){
+            var floor=0
+            i.runOnMainSync{sameGeneration();floor=e.fullFrames;action();map.triggerRepaint()}
+            var last=floor
+            var n=0
+            val until=SystemClock.uptimeMillis()+10000
+            while(SystemClock.uptimeMillis()<until&&n<2){
+              i.runOnMainSync{
+                sameGeneration()
+                if(!detailCameraMatches()||!e.lastFrameFully)n=0
+                else if(e.fullFrames>last){last=e.fullFrames;n++}
+                if(n<2)map.triggerRepaint()
+              }
+              if(n<2)SystemClock.sleep(100)
+            }
+            assertTrue("Campsite $stage requires completed native detail frames",n>=2)
+          }
+          fence("baseline"){}
+          i.runOnMainSync{
+            assertTrue("Actual named campsite must be rendered: $expected",named())
+            val source=checkNotNull(map.style?.getSource("region") as? VectorSource)
+            val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+            val pois=source.querySourceFeatures(arrayOf("poi"),null).mapNotNull{f->
+              val p=f.geometry() as? Point?:return@mapNotNull null
+              val xy=map.projection.toScreenLocation(LatLng(p.latitude(),p.longitude()))
+              if(rect.contains(xy.x,xy.y))f.getProperty("name")?.asString?:f.getProperty("subclass")?.asString else null
+            }.distinct()
+            Log.i("BushMeshVectorTest","CAMP_VIEWPORT name=$name viewport=$viewport expected=$expected sourcePoiCount=${pois.size} camera=${map.cameraPosition}")
+            assertTrue("Expected real source campsite",expected in pois)
+          }
+          for(part in listOf("icon","text")){
+            fun opacity(value:Float){
+              if(part=="icon")layer().setProperties(PropertyFactory.iconOpacity(value))
+              else layer().setProperties(PropertyFactory.textOpacity(value))
+            }
+            val prefix="camp-$viewport-$part"
+            val original=stableImage()
+            saveImage(prefix,"visible",original)
+            val sdkOriginal=snapshot(prefix,"visible")
+            try{
+              fence("$part-hidden"){opacity(0f)}
+              val hidden=stableImage()
+              saveImage(prefix,"hidden",hidden)
+              val sdkHidden=snapshot(prefix,"hidden")
+              val changed=try{diff(original,hidden)}finally{hidden.recycle()}
+              val sdkChanged=try{diff(sdkOriginal,sdkHidden)}finally{sdkHidden.recycle()}
+              fence("$part-restored"){opacity(1f)}
+              val restored=stableImage()
+              saveImage(prefix,"restored",restored)
+              val sdkRestored=snapshot(prefix,"restored")
+              val restoration=try{diff(original,restored)}finally{restored.recycle()}
+              val sdkRestoration=try{diff(sdkOriginal,sdkRestored)}finally{sdkRestored.recycle()}
+              i.runOnMainSync{assertTrue("Named campsite absent after opacity restoration",named())}
+              Log.i("BushMeshVectorTest","CAMP_PIXEL_PROOF name=$name viewport=$viewport part=$part expected=$expected textureChanged=$changed sdkChanged=$sdkChanged textureRestored=$restoration sdkRestored=$sdkRestoration")
+              assertTrue("Actual campsite $part pixels absent",changed>=20&&sdkChanged>=20)
+              assertTrue("Campsite $part restoration failed",restoration<changed&&sdkRestoration<sdkChanged)
+            }finally{
+              i.runOnMainSync{opacity(1f)}
+              original.recycle();sdkOriginal.recycle()
+            }
+          }
+          repeat(2){cycle->
+            nextFrame(spriteIds,true){layer().setProperties(PropertyFactory.visibility(Property.NONE))}
+            nextFrame(spriteIds,false){layer().setProperties(PropertyFactory.visibility(Property.VISIBLE))}
+            i.runOnMainSync{assertTrue("Named campsite must restore after visibility cycle $cycle",named())}
+            Log.i("BushMeshVectorTest","CAMP_VISIBILITY_RESTORED name=$name viewport=$viewport cycle=$cycle expected=$expected")
+          }
+        }
         // A genuine road layer is the positive capture/visibility control, not a synthetic symbol.
         val roadIds=if(planetiler)listOf("roads","major-roads","tracks") else listOf("roads")
         for((kind,ids) in listOf("roads-control" to roadIds,"labels" to labelIds,"sprites" to spriteIds)){
@@ -479,6 +559,21 @@ class VectorFeasibilityUiTest {
             i.runOnMainSync{visibility.forEach{(id,value)->assertEquals(value,checkNotNull(map.style).getLayer(id)!!.visibility.value?:Property.VISIBLE)}}
             Log.i("BushMeshVectorTest","VISIBLE_SYMBOL_PROOF "+name+" instance="+e.instance+" kind="+kind+" changed="+changed+" restoredDiff="+restoredDiff)
           }finally{original.recycle();sdkOriginal.recycle()}
+        }
+        if(planetiler){
+          verifyCampsite("dense","High Country Holiday Park")
+          // Genuine King Hut feature independently decoded from the same
+          // pinned z14 PMTiles, in a sparse alpine viewport. No synthetic POI.
+          try{
+            detailLatitude=-37.088489620833734
+            detailLongitude=146.57229959964752
+            i.runOnMainSync{map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(detailLatitude,detailLongitude),14.0))}
+            verifyCampsite("sparse","King Hut - Alpine NP")
+          }finally{
+            detailLatitude=-37.053;detailLongitude=146.085
+            i.runOnMainSync{map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(detailLatitude,detailLongitude),14.0))}
+          }
+          await("vector-camera"){it.contains("-37.05300,146.08500")&&it.contains("zoom=15.00")}
         }
       }
       fun detail(){

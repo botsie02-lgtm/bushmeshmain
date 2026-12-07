@@ -66,7 +66,25 @@ for case in tippecanoe planetiler-online; do
   done
 done
 grep -F 'pack=openmaptiles' "$out/logcat-offline.txt"
-grep -E 'BushMeshVectorLease.*ACQUIRE handle=.*pack=bushmesh-vic-high-country-vector-v2' "$out/logcat-offline.txt"
+grep -E 'BushMeshVectorLease.*ACQUIRE handle=.*pack=bushmesh-vic-high-country-vector-v2-carto-v1
+# Every release must follow actual native destruction unless explicitly unpublished.
+python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-offline.txt" 50
+python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-online.txt" 3
+! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
+trap - EXIT
+ "$out/logcat-offline.txt"
+for case in planetiler-offline planetiler-night planetiler-online; do
+  log="$out/logcat-offline.txt"
+  if [ "$case" = planetiler-online ]; then log="$out/logcat-online.txt"; fi
+  for viewport in dense sparse; do
+    for part in icon text; do
+      grep -F "CAMP_PIXEL_PROOF name=$case viewport=$viewport part=$part " "$log"
+    done
+    for cycle in 0 1; do
+      grep -F "CAMP_VISIBILITY_RESTORED name=$case viewport=$viewport cycle=$cycle " "$log"
+    done
+  done
+done
 # Every release must follow actual native destruction unless explicitly unpublished.
 python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-offline.txt" 50
 python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-online.txt" 3

@@ -54,7 +54,7 @@ internal object VectorSdkBootstrap {
 class VectorFixtureModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   private val executor = Executors.newSingleThreadExecutor()
   private val fixtureId = "high-country-fixture-v1"
-  private val planetilerId = "bushmesh-vic-high-country-vector-v2"
+  private val planetilerId = "bushmesh-vic-high-country-vector-v2-carto-v1"
 
   private var activeDirectory: File? = null
   override fun getName() = "BushMeshVectorFixture"

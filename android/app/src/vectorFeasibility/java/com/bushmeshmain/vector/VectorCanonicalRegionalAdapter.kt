@@ -10,9 +10,9 @@ import java.security.MessageDigest
 /** Compiled only by -PvectorFeasibility with Worker 2.1's exact pinned source.
  * The APK-bundled reviewed manifest is the only approved experimental package. */
 object VectorCanonicalRegionalAdapter {
-  private const val ID="bushmesh-vic-high-country-vector-v2"
-  private const val SHA="c8d336499b3ce14f368054fda5d18ad4841b72581af99f374156d195c03399d1"
-  private const val ROOT="vector-worker2"
+  private const val ID="bushmesh-vic-high-country-vector-v2-carto-v1"
+  private const val SHA="9fcc933a404bca27cf14b9bae629b22d1a6b14e7ec72d8f0632c14334e56678a"
+  private const val ROOT="vector-worker2-carto-v1"
   @JvmStatic fun acquire(context:Context):WritableMap {
     require(context.packageName.endsWith(".vectorfeasibility"))
     val raw=context.assets.open("$ROOT/manifest.json").use{it.readBytes()}

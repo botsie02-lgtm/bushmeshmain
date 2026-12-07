@@ -98,6 +98,13 @@ jobs:
         run: |
           python tools/maps/vector_feasibility/stage_worker2.py worker2-source android/app/build/generated/vector-feasibility-assets/vector-worker2 | tee evidence/worker2-verification.txt
           cp worker2-source/manifest.json evidence/worker2-manifest.json
+      - name: Derive and verify separately identified campsite cartography candidate
+        run: |
+          set -euo pipefail
+          root=android/app/build/generated/vector-feasibility-assets
+          python tools/maps/vector_feasibility/build_cartographic_candidate.py "$root/vector-worker2" "$root/vector-worker2-carto-v1" | tee evidence/cartographic-candidate.txt
+          cp "$root/vector-worker2-carto-v1/manifest.json" evidence/cartographic-manifest.json
+          sha256sum "$root/vector-worker2-carto-v1/"{manifest.json,day.json,night.json,high-country.pmtiles} | tee evidence/cartographic-components.sha256
       - name: Attach constructor-level native resource observer to pinned wrapper
         run: |
           set -euo pipefail
@@ -172,6 +179,7 @@ jobs:
           path: |
             android/app/build/generated/vector-feasibility-assets/vector-feasibility/
             android/app/build/generated/vector-feasibility-assets/vector-worker2/
+            android/app/build/generated/vector-feasibility-assets/vector-worker2-carto-v1/
           if-no-files-found: error
           retention-days: 30
   instrument:

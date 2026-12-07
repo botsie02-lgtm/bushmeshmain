@@ -27,7 +27,7 @@ const initialCamera: RendererCamera = {center:home,zoom:13,bearingDegrees:0,pitc
 // OpenMapTiles POI tiles are populated at native zoom 14, not at overview zoom 12.
 const symbolDetailCamera: RendererCamera = {...initialCamera,center:{latitude:-37.053,longitude:146.085},zoom:15};
 const fixtureId = 'high-country-fixture-v1';
-const planetilerId = 'bushmesh-vic-high-country-vector-v2';
+const planetilerId = 'bushmesh-vic-high-country-vector-v2-carto-v1';
 function makeScene(step: number): RendererScene {
   const now = Date.now();
   const fix = (latitude:number,longitude:number) => ({latitude,longitude,receivedAtMs:now,headingDegrees:45});
