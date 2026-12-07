@@ -11,7 +11,10 @@ grep -iE "GLES|Vulkan|ANGLE|llvmpipe|lavapipe|SwiftShader" "$out/surfaceflinger.
 cat "$out/graphics-identity.txt"
 # Do not accept silent fallback to the already failing SwiftShader implementation.
 grep -iE "^GLES:.*(llvmpipe|lavapipe|Mesa)" "$out/graphics-identity.txt"
-! grep -iE "^GLES:.*SwiftShader" "$out/graphics-identity.txt"
+if grep -iE "^GLES:.*SwiftShader" "$out/graphics-identity.txt"; then
+  echo "Unexpected SwiftShader backend" >&2
+  exit 1
+fi
 pkg=com.bushmeshmain.vectorfeasibility
 apk=$(find build-input -name app-release.apk -print -quit)
 testapk=$(find build-input -name app-release-androidTest.apk -print -quit)
@@ -27,7 +30,7 @@ collect(){
   adb shell dumpsys gfxinfo "$pkg" framestats > "$out/frame-stats-$1.txt" || true
   adb pull "/sdcard/Android/data/$pkg/files" "$out/screenshots-$1" || true
 }
-trap 'collect failure' EXIT
+trap 'status=$?; collect failure; exit "$status"' EXIT
 adb logcat -G 32M
 adb shell pm clear "$pkg"
 adb shell cmd connectivity airplane-mode enable
@@ -37,17 +40,7 @@ test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
 adb logcat -c
 adb shell am instrument -w -r -e class com.bushmeshmain.vector.VectorFeasibilityUiTest "$runner" | tee "$out/instrumentation-offline.txt"
 collect offline
-grep -F 'OK (1 test)' "$out/instrumentation-offline.txt"
-grep -F 'VECTOR_FEASIBILITY_INSTRUMENTATION_PASS cycles=50' "$out/logcat-offline.txt"
-grep -F 'SDK_INITIALISED_NETWORK_GUARD_INSTALLED' "$out/logcat-offline.txt"
-# Explicit visible symbol proof for both data sources and both styles.
-for case in tippecanoe tippecanoe-night planetiler-offline planetiler-night; do
-  for kind in labels sprites; do
-    grep -E "VISIBLE_SYMBOL_PROOF $case instance=[0-9]+ kind=$kind changed=[0-9]+" "$out/logcat-offline.txt"
-  done
-done
-test "$(grep -c 'VECTOR_LIFECYCLE ' "$out/logcat-offline.txt")" -eq 50
-! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-offline.txt"
+python -I tools/maps/vector_feasibility/verify_instrumentation_evidence.py offline "$out" | tee "$out/evidence-gates-offline.txt"
 adb shell pm clear "$pkg"
 adb shell cmd connectivity airplane-mode disable
 adb shell svc wifi enable
@@ -57,36 +50,6 @@ adb shell dumpsys connectivity > "$out/connectivity-online.txt"
 adb logcat -c
 adb shell am instrument -w -r -e class com.bushmeshmain.vector.VectorFeasibilityUiTest -e onlineOnly true "$runner" | tee "$out/instrumentation-online.txt"
 collect online
-grep -F 'OK (1 test)' "$out/instrumentation-online.txt"
-grep -F 'SDK_INITIALISED_NETWORK_GUARD_INSTALLED' "$out/logcat-online.txt"
-grep -F 'pack=openmaptiles' "$out/logcat-online.txt"
-for case in tippecanoe planetiler-online; do
-  for kind in labels sprites; do
-    grep -E "VISIBLE_SYMBOL_PROOF $case instance=[0-9]+ kind=$kind changed=[0-9]+" "$out/logcat-online.txt"
-  done
-done
-grep -F 'pack=openmaptiles' "$out/logcat-offline.txt"
-grep -E 'BushMeshVectorLease.*ACQUIRE handle=.*pack=bushmesh-vic-high-country-vector-v2-carto-v1
-# Every release must follow actual native destruction unless explicitly unpublished.
-python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-offline.txt" 50
-python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-online.txt" 3
-! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
-trap - EXIT
- "$out/logcat-offline.txt"
-for case in planetiler-offline planetiler-night planetiler-online; do
-  log="$out/logcat-offline.txt"
-  if [ "$case" = planetiler-online ]; then log="$out/logcat-online.txt"; fi
-  for viewport in dense sparse; do
-    for part in icon text; do
-      grep -F "CAMP_PIXEL_PROOF name=$case viewport=$viewport part=$part " "$log"
-    done
-    for cycle in 0 1; do
-      grep -F "CAMP_VISIBILITY_RESTORED name=$case viewport=$viewport cycle=$cycle " "$log"
-    done
-  done
-done
-# Every release must follow actual native destruction unless explicitly unpublished.
-python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-offline.txt" 50
-python tools/maps/vector_feasibility/verify_lease_log.py "$out/logcat-online.txt" 3
-! grep -F 'REMOTE_MAP_REQUEST_BLOCKED' "$out/logcat-online.txt"
+python -I tools/maps/vector_feasibility/verify_instrumentation_evidence.py online "$out" | tee "$out/evidence-gates-online.txt"
+# The failure collection trap remains armed until both complete phase gates pass.
 trap - EXIT

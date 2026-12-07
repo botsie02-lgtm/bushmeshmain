@@ -37,6 +37,11 @@ jobs:
           npm ls --all --json > evidence/npm-dependency-graph.json
           npm ls @maplibre/maplibre-react-native @types/geojson
           node -e 'if(require("./node_modules/@maplibre/maplibre-react-native/package.json").version!=="11.5.1") process.exit(1)'
+      - name: Validate instrumentation shell and evidence-gate negative controls
+        run: |
+          set -euo pipefail
+          bash -n tools/maps/vector_feasibility/run_instrumentation.sh
+          python -I tools/maps/vector_feasibility/test_instrumentation_evidence.py | tee evidence/evidence-gate-selftest.txt
       - name: TypeScript and renderer model tests
         run: |
           npx tsc --noEmit
