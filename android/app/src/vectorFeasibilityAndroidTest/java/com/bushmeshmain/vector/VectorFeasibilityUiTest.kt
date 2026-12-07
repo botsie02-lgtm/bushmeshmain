@@ -19,6 +19,8 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.sources.VectorSource
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.android.geometry.LatLng
@@ -245,6 +247,7 @@ class VectorFeasibilityUiTest {
         i.runOnMainSync{
           val atlas=checkNotNull(checkNotNull(map.style).getImage(if(planetiler)"camp" else "place")){"Native style lacks decoded local sprite"}
           assertTrue("Decoded native sprite must have nontransparent pixels",(0 until atlas.height).any{y->(0 until atlas.width).any{x->android.graphics.Color.alpha(atlas.getPixel(x,y))>0}})
+          Log.i("BushMeshVectorTest","ATLAS_READBACK name=$name instance=${e.instance} epoch=$styleEpoch image=${if(planetiler)"camp" else "place"} width=${atlas.width} height=${atlas.height} density=${atlas.density}")
           atlas.recycle()
         }
         // A camera event is not a render/placement fence. The resource observer
@@ -291,6 +294,134 @@ class VectorFeasibilityUiTest {
             if(accepted<2)map.triggerRepaint()
           }
           if(accepted<2)SystemClock.sleep(100)
+        }
+
+        // Diagnostic only. A failing canonical style remains failing even if a
+        // temporary variant renders a symbol. Do not modify package files,
+        // leases, map source, atlas or the acceptance state/counter.
+        if(planetiler && accepted<2){
+          val originalFailure=details
+          try{
+            val raw=org.json.JSONObject(e.styleJson).getJSONArray("layers")
+            val layers=(0 until raw.length()).map{raw.getJSONObject(it)}
+            val campJson=layers.single{it.getString("id")=="camp-icons"}
+            val poiJson=layers.single{it.getString("id")=="poi-names"}
+            // Explicitly guard assumptions before restoring default properties.
+            val iconLayout=campJson.getJSONObject("layout")
+            val poiLayout=poiJson.getJSONObject("layout")
+            check(!iconLayout.has("icon-allow-overlap")&&!iconLayout.has("icon-ignore-placement"))
+            check(!poiLayout.has("text-anchor")&&!poiLayout.has("text-offset"))
+            Log.i("BushMeshVectorTest","PLACEMENT_CANONICAL name=$name instance=${e.instance} epoch=$styleEpoch layers=${layers.filter{it.getString("type")=="symbol"}}")
+            fun symbol(id:String)=checkNotNull(map.style?.getLayer(id) as? SymbolLayer)
+            fun settle(stage:String,action:()->Unit):List<String>{
+              var floor=0
+              i.runOnMainSync{sameGeneration();check(detailCameraMatches());floor=e.fullFrames;action();map.triggerRepaint()}
+              var last=floor
+              var streak=0
+              var previous:List<String>?=null
+              var icons=emptyList<String>()
+              val until=SystemClock.uptimeMillis()+10000
+              while(SystemClock.uptimeMillis()<until&&streak<2){
+                i.runOnMainSync{
+                  sameGeneration();check(detailCameraMatches())
+                  if(!e.lastFrameFully){streak=0;previous=null}
+                  else if(e.fullFrames>last){
+                    last=e.fullFrames
+                    val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+                    fun names(id:String)=map.queryRenderedFeatures(rect,id).map{it.getProperty("name")?.asString?:it.getProperty("subclass")?.asString?:"(unnamed)"}.distinct().sorted()
+                    icons=names("camp-icons")
+                    val labels=labelIds.flatMap{id->names(id).map{"$id:$it"}}
+                    val fingerprint=icons.map{"icon:$it"}+labels
+                    streak=if(previous==fingerprint)streak+1 else 1
+                    previous=fingerprint
+                    val source=checkNotNull(map.style?.getSource("region") as? VectorSource)
+                    val candidates=source.querySourceFeatures(arrayOf("poi"),null).filter{it.getProperty("subclass")?.asString in listOf("camp_site","caravan_site")}.mapNotNull{f->
+                      val p=f.geometry() as? Point?:return@mapNotNull null
+                      val xy=map.projection.toScreenLocation(LatLng(p.latitude(),p.longitude()))
+                      if(rect.contains(xy.x,xy.y))"${f.getProperty("name")}@${xy.x},${xy.y}" else null
+                    }.distinct()
+                    Log.i("BushMeshVectorTest","PLACEMENT_SAMPLE stage=$stage instance=${e.instance} epoch=$styleEpoch floor=$floor frame=$last streak=$streak icons=$icons labels=$labels candidates=$candidates")
+                  }
+                  if(streak<2)map.triggerRepaint()
+                }
+                if(streak<2)SystemClock.sleep(100)
+              }
+              check(streak>=2){"Diagnostic placement did not settle: $stage"}
+              return icons
+            }
+            fun capture(stage:String,kind:String):Pair<Bitmap,Bitmap>{
+              val texture=stableImage()
+              try{
+                saveImage("placement-$stage",kind,texture)
+                val sdk=snapshot("placement-$stage",kind)
+                return texture to sdk
+              }catch(t:Throwable){texture.recycle();throw t}
+            }
+            fun pixelProof(stage:String){
+              // Within the same variant, hide only the actual geographic icon.
+              // Query/pixel evidence is never substituted for canonical proof.
+              val visible=capture(stage,"visible")
+              var hidden:Pair<Bitmap,Bitmap>?=null
+              var restored:Pair<Bitmap,Bitmap>?=null
+              var original=Property.VISIBLE
+              try{
+                i.runOnMainSync{original=symbol("camp-icons").visibility.value?:Property.VISIBLE}
+                val empty=settle("$stage-icon-hidden"){symbol("camp-icons").setProperties(PropertyFactory.visibility(Property.NONE))}
+                check(empty.isEmpty())
+                hidden=capture(stage,"hidden")
+                val after=settle("$stage-icon-restored"){symbol("camp-icons").setProperties(PropertyFactory.visibility(original))}
+                restored=capture(stage,"restored")
+                Log.i("BushMeshVectorTest","PLACEMENT_PIXELS stage=$stage textureChanged=${diff(visible.first,hidden.first)} sdkChanged=${diff(visible.second,hidden.second)} textureRestored=${diff(visible.first,restored.first)} sdkRestored=${diff(visible.second,restored.second)} restoredIcons=$after")
+              }finally{
+                i.runOnMainSync{symbol("camp-icons").setProperties(PropertyFactory.visibility(original))}
+                visible.first.recycle();visible.second.recycle()
+                hidden?.let{it.first.recycle();it.second.recycle()}
+                restored?.let{it.first.recycle();it.second.recycle()}
+              }
+            }
+            fun experiment(stage:String,apply:()->Unit,restore:()->Unit){
+              try{
+                val before=settle("$stage-before"){}
+                check(before.isEmpty()){"Canonical baseline unexpectedly contains icon; do not infer causality"}
+                val icons=settle(stage,apply)
+                Log.i("BushMeshVectorTest","PLACEMENT_VARIANT stage=$stage icons=$icons")
+                try{pixelProof(stage)}catch(t:Throwable){Log.e("BushMeshVectorTest","PLACEMENT_PIXEL_ERROR stage=$stage",t)}
+              }catch(t:Throwable){Log.e("BushMeshVectorTest","PLACEMENT_EXPERIMENT_ERROR stage=$stage",t)}
+              finally{
+                val restored=settle("$stage-baseline-restored",restore)
+                Log.i("BushMeshVectorTest","PLACEMENT_RESTORED stage=$stage icons=$restored")
+              }
+            }
+            val visibility=mutableMapOf<String,String>()
+            i.runOnMainSync{labelIds.forEach{id->visibility[id]=symbol(id).visibility.value?:Property.VISIBLE}}
+            experiment("poi-labels-hidden",
+              {symbol("poi-names").setProperties(PropertyFactory.visibility(Property.NONE))},
+              {symbol("poi-names").setProperties(PropertyFactory.visibility(checkNotNull(visibility["poi-names"])))})
+            experiment("all-geographic-labels-hidden",
+              {labelIds.forEach{symbol(it).setProperties(PropertyFactory.visibility(Property.NONE))}},
+              {visibility.forEach{(id,value)->symbol(id).setProperties(PropertyFactory.visibility(value))}})
+            // Negative control: ignore-placement changes whether the icon
+            // blocks other symbols, not whether it may itself overlap.
+            experiment("icon-ignore-placement",
+              {symbol("camp-icons").setProperties(PropertyFactory.iconIgnorePlacement(true))},
+              {symbol("camp-icons").setProperties(PropertyFactory.iconIgnorePlacement(false))})
+            // Positive collision probe only: never a release style.
+            experiment("icon-allow-overlap",
+              {symbol("camp-icons").setProperties(PropertyFactory.iconAllowOverlap(true))},
+              {symbol("camp-icons").setProperties(PropertyFactory.iconAllowOverlap(false))})
+            // Candidate cartographic policy: move only campsite names away
+            // from the icon, retaining default collision checks everywhere.
+            // Runtime experiment, NOT a canonical package update.
+            experiment("campsite-label-offset",
+              {symbol("poi-names").setProperties(
+                PropertyFactory.textAnchor(Expression.raw("""["case",["in",["get","subclass"],["literal",["camp_site","caravan_site"]]],"top","center"]""")),
+                PropertyFactory.textOffset(Expression.raw("""["case",["in",["get","subclass"],["literal",["camp_site","caravan_site"]]],["literal",[0,1.5]],["literal",[0,0]]]""")))},
+              {symbol("poi-names").setProperties(PropertyFactory.textAnchor(Property.TEXT_ANCHOR_CENTER),PropertyFactory.textOffset(arrayOf(0f,0f)))})
+            Log.i("BushMeshVectorTest","PLACEMENT_DIAGNOSTICS_ONLY originalCanonicalFailureRetained=true")
+          }catch(t:Throwable){
+            Log.e("BushMeshVectorTest","PLACEMENT_DIAGNOSTICS_ERROR",t)
+          }
+          details=originalFailure
         }
         assertTrue("Native geographic sprite features and labels required on two distinct completed detail frames: $details",accepted>=2)
         i.runOnMainSync{
