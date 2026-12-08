@@ -197,6 +197,9 @@ jobs:
       - name: Compile release APK with unchanged raster integrity gate
         working-directory: android
         run: ./gradlew :app:assembleRelease -PconvoyNativeRouting --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
+      - name: Compile release operational React Native UI instrumentation
+        working-directory: android
+        run: ./gradlew :app:assembleReleaseAndroidTest -PconvoyNativeRouting -PconvoyNavigationUiProof --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
       - name: Inspect actual integrated native binary and ABI alignment
         run: |
           set -euo pipefail
@@ -222,7 +225,7 @@ jobs:
           arch: x86_64
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash tools/maps/v2/run-native-proof.sh && bash tools/routing/run-operational-regional-proof.sh
+          script: bash tools/maps/v2/run-native-proof.sh && bash tools/routing/run-operational-regional-proof.sh && bash tools/routing/run-operational-navigation-ui-proof.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -237,4 +240,5 @@ jobs:
             regional-logcat.txt
             operational-regional-proof.txt
             routing-evidence/
+            navigation-ui-evidence/
           if-no-files-found: ignore

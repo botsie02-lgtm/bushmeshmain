@@ -56,6 +56,9 @@ if (nodeGpsDiagnostic && project.hasProperty("radioRedesignFieldTest")) {
 }
 
 def convoyNativeRouting = project.hasProperty("convoyNativeRouting")
+if (project.hasProperty("convoyNavigationUiProof") && !convoyNativeRouting) {
+    throw new GradleException("UI qualification requires integrated native routing")
+}
 if (convoyNativeRouting && (nodeGpsDiagnostic || project.hasProperty("radioRedesignFieldTest"))) {
     throw new GradleException("Integrated native routing build must not reuse a diagnostic identity")
 }
@@ -73,7 +76,7 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.bushmeshmain"
-    if (nodeGpsDiagnostic || project.hasProperty("radioRedesignFieldTest")) {
+    if (nodeGpsDiagnostic || project.hasProperty("radioRedesignFieldTest") || project.hasProperty("convoyNavigationUiProof")) {
         testBuildType "release"
     }
     defaultConfig {
