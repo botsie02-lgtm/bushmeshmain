@@ -302,7 +302,8 @@ class BushMeshSpeechRecognitionModule(private val context: ReactApplicationConte
 
   private fun recognize(localeTag: String?, requestId: String?, promise: Promise) {
     main.post {
-      if (pending != null || probe != null || VoiceAudioOwnership.microphoneBusy || VoiceAudioOwnership.speaking) {
+      if (pending != null || probe != null || VoiceAudioOwnership.microphoneBusy ||
+          (VoiceAudioOwnership.speaking && !VoiceAudioOwnership.playback.navigation)) {
         promise.reject("BUSHMESH_STT_BUSY", "Microphone or speech output is busy."); return@post
       }
       val activity = foregroundActivity()
@@ -314,6 +315,12 @@ class BushMeshSpeechRecognitionModule(private val context: ReactApplicationConte
       }
       if (!runCatching { supported() }.getOrDefault(false)) {
         promise.reject("BUSHMESH_STT_UNAVAILABLE", "No on-device recognizer is available. Open speech-to-text setup."); return@post
+      }
+      // A valid explicit capture has priority over local route guidance.
+      // Never interrupt ordinary radio speech or a critical alert here.
+      VoiceAudioOwnership.playback.interruptNavigation()
+      if (VoiceAudioOwnership.speaking) {
+        promise.reject("BUSHMESH_STT_BUSY", "Speech output is busy."); return@post
       }
       admittedActivity = activity
       admittedEpoch = activity.voiceForegroundEpoch

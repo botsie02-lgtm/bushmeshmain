@@ -25,7 +25,7 @@ cleanup() {
   rc=$?
   kill "$gnss_pid" 2>/dev/null || true
   wait "$gnss_pid" 2>/dev/null || true
-  adb logcat -d -s BushMeshNavUiProof:I AndroidRuntime:E ReactNativeJS:E > navigation-ui-evidence/logcat.txt || true
+  adb logcat -d -s BushMeshNavUiProof:I BushMeshNavigationSpeech:I AndroidRuntime:E ReactNativeJS:E > navigation-ui-evidence/logcat.txt || true
   adb pull /sdcard/Android/data/com.bushmeshmain/files/navigation-ui-proof navigation-ui-evidence/screenshots || true
   adb shell am force-stop com.bushmeshmain || true
   exit "$rc"
@@ -36,3 +36,8 @@ grep -F 'OK (1 test)' navigation-ui-evidence/instrumentation.txt
 adb logcat -d -s BushMeshNavUiProof:I > navigation-ui-evidence/phase-log.txt
 test "$(grep -c 'NAV_UI_PHASE_PASS ' navigation-ui-evidence/phase-log.txt)" = 9
 grep -F 'OPERATIONAL_RN_NAVIGATION_UI_PASS phases=9 emulator-only' navigation-ui-evidence/phase-log.txt
+
+grep -F 'NAVIGATION_ROUTE_SPEECH_COMPLETED' navigation-ui-evidence/phase-log.txt
+adb logcat -d -s BushMeshNavigationSpeech:I > navigation-ui-evidence/navigation-speech-log.txt
+grep -F 'NAVIGATION_TTS_STARTED' navigation-ui-evidence/navigation-speech-log.txt
+grep -F 'NAVIGATION_TTS_COMPLETED' navigation-ui-evidence/navigation-speech-log.txt

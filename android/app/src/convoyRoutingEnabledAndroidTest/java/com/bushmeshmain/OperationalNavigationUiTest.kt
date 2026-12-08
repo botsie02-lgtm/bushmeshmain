@@ -246,6 +246,10 @@ class OperationalNavigationUiTest {
             press("GPS & tracking")
             text("Phone GPS & preferences",true)
         }
+        fun speechLog(): String {
+            val fd=automation.executeShellCommand("logcat -d -s BushMeshNavigationSpeech:I")
+            return android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText() }
+        }
         fun gpsSwitch(checked: Boolean) = await("phone GPS switch checked=$checked",true) {
             label(it,"Use phone GPS") && it.isCheckable && it.isChecked==checked && it.isEnabled
         }
@@ -298,6 +302,12 @@ class OperationalNavigationUiTest {
             contains("Estimated journey time:",true)
             contains("4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e",true)
             button("Start navigation",true)
+            val speechSwitch=await("Spoken navigation available and off",true) {
+                label(it,"Spoken navigation") && it.isCheckable && !it.isChecked && it.isEnabled
+            }
+            tap(speechSwitch)
+            await("Spoken navigation on",true) { label(it,"Spoken navigation") && it.isCheckable && it.isChecked }
+            assertFalse("Preview must never speak",speechLog().contains("NAVIGATION_TTS_STARTED"))
             record("04-real-valhalla-preview")
             phase="route overlay before start"
             press("View route on map")
@@ -314,6 +324,16 @@ class OperationalNavigationUiTest {
                 it.text?.toString()?.endsWith(" remaining")==true
             }
             record("06-explicit-navigation-started")
+            // Actual Android engine callback, not the JS cue or a queued
+            // promise. Require completion of a real on-route instruction.
+            val speechDeadline=SystemClock.uptimeMillis()+20_000L
+            while (SystemClock.uptimeMillis()<speechDeadline && !speechLog().contains("NAVIGATION_TTS_COMPLETED")) {
+                SystemClock.sleep(300)
+            }
+            val spoken=speechLog()
+            assertTrue("Actual route cue never reached Android TTS onStart",spoken.contains("NAVIGATION_TTS_STARTED"))
+            assertTrue("Actual route cue did not finish offline",spoken.contains("NAVIGATION_TTS_COMPLETED"))
+            android.util.Log.i("BushMeshNavUiProof","NAVIGATION_ROUTE_SPEECH_COMPLETED")
             openNavigation()
             text("Active navigation",true)
             contains("Distance to instruction:",true)
@@ -329,6 +349,9 @@ class OperationalNavigationUiTest {
             openNavigation()
             text("GPS unavailable or stale · Guidance suspended",true)
             record("08-gps-loss-suspended")
+            val suspendedStarts=speechLog().lineSequence().count { it.contains("NAVIGATION_TTS_STARTED") }
+            SystemClock.sleep(1500)
+            assertEquals("Suspended route must not speak",suspendedStarts,speechLog().lineSequence().count { it.contains("NAVIGATION_TTS_STARTED") })
             phase="end navigation"
             press("End navigation")
             leaveNavigation()

@@ -18,7 +18,7 @@ internal object VoiceAudioOwnership {
 /** Playback lease prevents an old React bridge, audio focus callback or
  * utterance completion from clearing a newer engine's ownership. */
 internal class VoicePlaybackOwnership {
-  data class Lease internal constructor(val generation: Long, val critical: Boolean)
+  data class Lease internal constructor(val generation: Long, val critical: Boolean, val navigation: Boolean)
   private var sequence = 0L
   private var lease: Lease? = null
   private var cancellation: (() -> Unit)? = null
@@ -26,9 +26,17 @@ internal class VoicePlaybackOwnership {
   val busy: Boolean get() = lease != null
   val critical: Boolean get() = lease?.critical == true
 
-  fun claim(critical: Boolean, microphoneBusy: Boolean, cancel: () -> Unit): Lease? {
+  val navigation: Boolean get() = lease?.navigation == true
+
+  fun claim(critical: Boolean, microphoneBusy: Boolean, cancel: () -> Unit): Lease? =
+    acquire(critical, false, microphoneBusy, cancel)
+
+  fun claimNavigation(microphoneBusy: Boolean, cancel: () -> Unit): Lease? =
+    acquire(false, true, microphoneBusy, cancel)
+
+  private fun acquire(critical: Boolean, navigation: Boolean, microphoneBusy: Boolean, cancel: () -> Unit): Lease? {
     if (microphoneBusy || lease != null) return null
-    val next = Lease(++sequence, critical)
+    val next = Lease(++sequence, critical, navigation)
     lease = next
     cancellation = cancel
     return next
@@ -40,6 +48,10 @@ internal class VoicePlaybackOwnership {
     if (!owns(candidate)) return
     lease = null
     cancellation = null
+  }
+
+  fun interruptNavigation() {
+    if (navigation) cancellation?.invoke()
   }
 
   fun interrupt() {

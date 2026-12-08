@@ -87,6 +87,35 @@ class VoiceMicrophoneOwnershipTest {
     assertFalse(playback.busy)
   }
 
+  @Test fun navigationLeaseNeverInterruptsOrdinaryOrCriticalAndYieldsToExistingOwners() {
+    val playback = VoicePlaybackOwnership()
+    var interrupted = 0
+    val ordinary = playback.claim(false, false) { interrupted++ }
+    assertNull(playback.claimNavigation(false) {})
+    playback.interruptNavigation()
+    assertEquals(0, interrupted)
+    playback.release(ordinary)
+    val critical = playback.claim(true, false) { interrupted++ }
+    assertNull(playback.claimNavigation(false) {})
+    playback.interruptNavigation()
+    assertEquals(0, interrupted)
+    playback.release(critical)
+    assertNull(playback.claimNavigation(true) {})
+    var navigation: VoicePlaybackOwnership.Lease? = null
+    navigation = playback.claimNavigation(false) { interrupted++; playback.release(navigation) }
+    assertNotNull(navigation)
+    assertTrue(playback.navigation)
+    assertFalse(playback.critical)
+    playback.interruptNavigation()
+    assertEquals(1, interrupted)
+    assertFalse(playback.busy)
+    val next = playback.claim(false, false) { interrupted++ }
+    playback.release(navigation)
+    playback.interruptNavigation()
+    assertTrue(playback.owns(next))
+    assertEquals(1, interrupted)
+  }
+
   @Test fun playbackInterruptionCannotOverlapNewMicrophone() {
     val microphone = VoiceMicrophoneOwnership()
     val playback = VoicePlaybackOwnership()

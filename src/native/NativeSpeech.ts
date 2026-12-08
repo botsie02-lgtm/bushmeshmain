@@ -22,6 +22,8 @@ type NativeSpeechModule = {
   stop: () => Promise<boolean>;
   speakOrdinaryAndWait?: (text: string) => Promise<boolean>;
   stopOrdinary?: () => Promise<boolean>;
+  speakNavigationCue?: (token: string, text: string) => Promise<boolean>;
+  cancelNavigationCue?: (token: string) => Promise<boolean>;
   getStatus: () => Promise<NativeSpeechStatus>;
   setCriticalAlertsEnabled: (enabled: boolean) => Promise<boolean>;
   getCriticalAlertsEnabled: () => Promise<boolean>;
@@ -64,6 +66,15 @@ export const nativeSpeech = {
   async speakOrdinaryAndWait(text: string): Promise<boolean> {
     if (!module?.speakOrdinaryAndWait) throw new Error('Offline speech output unavailable.');
     return module.speakOrdinaryAndWait(text);
+  },
+  supportsNavigationSpeech(): boolean {
+    return this.isSupported() && !!module?.speakNavigationCue && !!module?.cancelNavigationCue;
+  },
+  async speakNavigationCue(token: string, text: string): Promise<boolean> {
+    return module?.speakNavigationCue ? module.speakNavigationCue(token, text) : false;
+  },
+  async cancelNavigationCue(token: string): Promise<boolean> {
+    return module?.cancelNavigationCue ? module.cancelNavigationCue(token) : false;
   },
   async stopOrdinary(): Promise<boolean> {
     return module?.stopOrdinary ? module.stopOrdinary() : false;

@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo} from 'react';
 import {useLocationSession} from './LocationSessionContext';
 import {RouteSessionProvider, useRouteSession} from './RouteSessionContext';
+import {NavigationSpeechProvider} from './NavigationSpeechContext';
 import {createNativeRoutingPort} from '../native/NativeOfflineRouting';
 import {ValhallaOfflineRouteEngine} from '../navigation/valhallaOfflineEngine';
 import type {SelectedPositionV2} from '../location/positionSourceContracts';
@@ -26,5 +27,5 @@ function NativeRoutingOwner() {
 export function CanonicalRouteSessionProvider({children}: {children: React.ReactNode}) {
   const {selectedPosition} = useLocationSession();
   const input = useMemo(() => navigationInput(selectedPosition), [selectedPosition]);
-  return <RouteSessionProvider navigationEligibility={input}><NativeRoutingOwner />{children}</RouteSessionProvider>;
+  return <RouteSessionProvider navigationEligibility={input}><NativeRoutingOwner /><NavigationSpeechProvider>{children}</NavigationSpeechProvider></RouteSessionProvider>;
 }

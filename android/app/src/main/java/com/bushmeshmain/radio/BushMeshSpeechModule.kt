@@ -10,6 +10,9 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import com.bushmeshmain.MainActivity
+import com.facebook.react.bridge.LifecycleEventListener
+import com.facebook.react.common.LifecycleState
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -19,7 +22,7 @@ import java.util.Locale
 
 class BushMeshSpeechModule(
   reactContext: ReactApplicationContext,
-) : ReactContextBaseJavaModule(reactContext), TextToSpeech.OnInitListener {
+) : ReactContextBaseJavaModule(reactContext), TextToSpeech.OnInitListener, LifecycleEventListener {
 
   companion object {
     private const val READY_POLL_MS = 100L
@@ -39,6 +42,7 @@ class BushMeshSpeechModule(
   private var focusGeneration = 0L
   private var legacyFocusListener: AudioManager.OnAudioFocusChangeListener? = null
   private var playbackLease: VoicePlaybackOwnership.Lease? = null
+  private var navigationToken: String? = null
   @Volatile private var invalidated = false
 
   private var engine: TextToSpeech? = null
@@ -61,11 +65,15 @@ class BushMeshSpeechModule(
     if (id == null || !utterances.containsKey(id)) return
     deadlines.remove(id)?.let { mainHandler.removeCallbacks(it) }
     val p = utterances.remove(id)
+    if (navigationToken != null && VoiceAudioOwnership.playback.owns(playbackLease)) {
+      android.util.Log.i("BushMeshNavigationSpeech", if (success) "NAVIGATION_TTS_COMPLETED" else "NAVIGATION_TTS_CANCELLED")
+    }
     if (success) p?.resolve(true) else p?.reject("BUSHMESH_TTS_INTERRUPTED", "Speech did not finish.")
     if (utterances.isEmpty()) releasePlayback()
   }
 
   private fun releasePlayback() {
+    navigationToken = null
     VoiceAudioOwnership.playback.release(playbackLease)
     playbackLease = null
     abandonSpeechFocus()
@@ -79,6 +87,7 @@ class BushMeshSpeechModule(
   }
 
   init {
+    reactContext.addLifecycleEventListener(this)
     mainHandler.post {
       if (!invalidated) engine = TextToSpeech(reactApplicationContext.applicationContext, this)
     }
@@ -109,7 +118,14 @@ class BushMeshSpeechModule(
     pitchSupported = selectedLanguage != null && tts.setPitch(speechPitch()) == TextToSpeech.SUCCESS
     tts.setAudioAttributes(speechAudioAttributes)
     tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-      override fun onStart(utteranceId: String?) = Unit
+      override fun onStart(utteranceId: String?) {
+        mainHandler.post {
+          if (navigationToken != null && utterances.containsKey(utteranceId) &&
+              VoiceAudioOwnership.playback.owns(playbackLease)) {
+            android.util.Log.i("BushMeshNavigationSpeech", "NAVIGATION_TTS_STARTED")
+          }
+        }
+      }
 
       override fun onDone(utteranceId: String?) {
         mainHandler.post { finish(utteranceId, true) }
@@ -158,6 +174,9 @@ class BushMeshSpeechModule(
       if (!critical && (VoiceAudioOwnership.microphoneBusy || VoiceAudioOwnership.critical)) {
         promise.reject("BUSHMESH_TTS_BUSY", "Microphone or critical speech is active."); return@withReady
       }
+      // Existing ordinary radio/read-aloud output takes precedence over
+      // local navigation. Never queue radio behind a navigation utterance.
+      if (!critical) VoiceAudioOwnership.playback.interruptNavigation()
       if (critical) {
         VoiceAudioOwnership.interruptRecognition()
         if (VoiceAudioOwnership.microphoneBusy) {
@@ -181,22 +200,89 @@ class BushMeshSpeechModule(
       } else if (!VoiceAudioOwnership.playback.owns(playbackLease)) {
         promise.reject("BUSHMESH_TTS_BUSY", "Playback ownership changed."); return@withReady
       }
-      val id = "bushmesh-" + (++utteranceSequence)
-      utterances[id] = if (wait) promise else null
-      val queued = runCatching { tts.speak(text.trim(), TextToSpeech.QUEUE_ADD, null, id) }
-        .getOrDefault(TextToSpeech.ERROR)
-      if (queued == TextToSpeech.ERROR) {
-        finish(id, false)
-        if (!wait) promise.reject("BUSHMESH_TTS_SPEAK_FAILED", "Android TTS rejected the utterance.")
-      } else {
-        val deadline = Runnable { if (utterances.containsKey(id)) clearSpeech() }
-        deadlines[id] = deadline
-        mainHandler.postDelayed(deadline, 60_000L)
-        if (!wait) promise.resolve(true)
-      }
+      queueUtterance(tts, text, wait, promise)
     }
     }
   }
+  private fun queueUtterance(tts: TextToSpeech, text: String, wait: Boolean, promise: Promise) {
+    val id = "bushmesh-" + (++utteranceSequence)
+    utterances[id] = if (wait) promise else null
+    val queued = runCatching { tts.speak(text.trim(), TextToSpeech.QUEUE_ADD, null, id) }
+      .getOrDefault(TextToSpeech.ERROR)
+    if (queued == TextToSpeech.ERROR) {
+      finish(id, false)
+      if (!wait) promise.reject("BUSHMESH_TTS_SPEAK_FAILED", "Android TTS rejected the utterance.")
+    } else {
+      val deadline = Runnable {
+        if (utterances.containsKey(id)) {
+          if (navigationToken != null) clearNavigationSpeech() else clearSpeech()
+        }
+      }
+      deadlines[id] = deadline
+      mainHandler.postDelayed(deadline, if (navigationToken != null) 15_000L else 60_000L)
+      if (!wait) promise.resolve(true)
+    }
+  }
+
+  private fun navigationForeground(): Boolean {
+    val activity = reactApplicationContext.currentActivity as? MainActivity ?: return false
+    return !invalidated && reactApplicationContext.lifecycleState == LifecycleState.RESUMED &&
+      activity.voiceForegroundResumed && !activity.isFinishing && !activity.isDestroyed &&
+      audioManager.mode !in listOf(AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_RINGTONE)
+  }
+
+  // No waiting for readiness, no ordinary queue, and no preemption. A
+  // navigation instruction that cannot speak now is dropped, never replayed.
+  @ReactMethod
+  fun speakNavigationCue(token: String, text: String, promise: Promise) {
+    if (token.isBlank() || token.length > 80 || text.isBlank() || text.length > 500) {
+      promise.resolve(false); return
+    }
+    mainHandler.post {
+      val tts = engine
+      val voice = tts?.voice
+      if (!navigationForeground() || !initComplete || initFailed || tts == null ||
+          voice == null || voice.isNetworkConnectionRequired ||
+          voice.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) ||
+          VoiceAudioOwnership.microphoneBusy || VoiceAudioOwnership.speaking || utterances.isNotEmpty()) {
+        android.util.Log.i("BushMeshNavigationSpeech", "NAVIGATION_TTS_NOT_ADMITTED")
+        promise.resolve(false); return@post
+      }
+      playbackLease = VoiceAudioOwnership.playback.claimNavigation(VoiceAudioOwnership.microphoneBusy) {
+        clearNavigationSpeech()
+      }
+      if (playbackLease == null) { promise.resolve(false); return@post }
+      navigationToken = token
+      if (!runCatching { requestSpeechFocus() }.getOrDefault(false)) {
+        releasePlayback()
+        promise.resolve(false); return@post
+      }
+      queueUtterance(tts, text, true, promise)
+    }
+  }
+
+  private fun clearNavigationSpeech() {
+    if (navigationToken == null || !VoiceAudioOwnership.playback.owns(playbackLease)) return
+    runCatching { engine?.stop() }
+    for (id in utterances.keys.toList()) finish(id, false)
+    if (navigationToken != null) releasePlayback()
+  }
+
+  @ReactMethod
+  fun cancelNavigationCue(token: String, promise: Promise) {
+    mainHandler.post {
+      val matches = token == navigationToken && VoiceAudioOwnership.playback.owns(playbackLease)
+      if (matches) clearNavigationSpeech()
+      promise.resolve(matches)
+    }
+  }
+
+  override fun onHostResume() = Unit
+  override fun onHostPause() {
+    mainHandler.post { if (!navigationForeground()) clearNavigationSpeech() }
+  }
+  override fun onHostDestroy() = onHostPause()
+
   @ReactMethod
   fun stopOrdinary(promise: Promise) {
     mainHandler.post { ordinaryGeneration++; if (!VoiceAudioOwnership.critical) clearSpeech(); promise.resolve(!VoiceAudioOwnership.critical) }
@@ -343,6 +429,7 @@ class BushMeshSpeechModule(
 
   override fun invalidate() {
     invalidated = true
+    reactApplicationContext.removeLifecycleEventListener(this)
     mainHandler.post {
       try {
         allSpeechGeneration++
