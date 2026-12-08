@@ -36,6 +36,7 @@ import {
   stabilizeConvoyMapCamera,
 } from './convoyMapModel';
 import {MapCoordinate} from './offlineMapPacks';
+import {fitRouteCamera} from './routeCameraFit';
 import {nativeOfflineTileSource} from './nativeOfflineTileSource';
 import {BUILTIN_AUSTRALIA_ID} from '../native/NativeMapPacks';
 import {tileIntersectsMapPack} from './convoyMapModel';
@@ -585,6 +586,7 @@ export function ConvoyMap({
   };
 
   const lineElements: React.JSX.Element[] = [];
+  const routeCasings: React.JSX.Element[] = [];
   const overlayPoints: React.JSX.Element[] = [];
   if (center) {
     overlays.forEach(overlay => {
@@ -596,6 +598,17 @@ export function ConvoyMap({
           const b = screenPixel(points[i], center, displayZoom, viewport);
           const length = Math.hypot(b.left - a.left, b.top - a.top);
           if (length > Math.max(viewport.width, viewport.height) * 2) {
+            continue;
+          }
+          if (overlay.kind === 'route') {
+            const rotation = `${Math.atan2(b.top - a.top, b.left - a.left) * 180 / Math.PI}deg`;
+            const middle = {left:(a.left+b.left-length)/2,top:(a.top+b.top)/2};
+            // Independently adapted OSM Liberty casing-under-fill layer pattern.
+            // Route coordinates remain the canonical local engine geometry.
+            routeCasings.push(<View key={overlay.id+':casing:'+i} style={[styles.routeCasing,
+              {left:middle.left,top:middle.top-4,width:length,transform:[{rotate:rotation}]}]} />);
+            lineElements.push(<View key={overlay.id+':'+i} style={[styles.routeStroke,
+              {left:middle.left,top:middle.top-2,width:length,transform:[{rotate:rotation}]}]} />);
             continue;
           }
           lineElements.push(
@@ -696,6 +709,18 @@ export function ConvoyMap({
     setCameraMode('follow-self');
     if (displayZoom < 9) setZoom(Math.min(13, maxDisplayZoom));
   };
+  const routeOverlay = overlays.find(overlay => overlay.kind === 'route' && overlay.id.startsWith('offline-route:'));
+  const frameRoute = () => {
+    if (!routeOverlay || !pack) return;
+    const points = projectOfflinePolyline(routeOverlay.points,128);
+    const fitted = fitRouteCamera(points,viewport,builtIn?.manifest.minZoom ?? pack.manifest.minZoom,
+      Math.min(20,maxDisplayZoom),{top:56,right:64,bottom:Math.min(140,Math.floor(viewport.height/3)),left:32});
+    if (!fitted) {setCameraNotice('Route cannot fit in the current map viewport.');return;}
+    setFieldFollowId(null); setFieldFrameCenter(null);
+    setManualCenter(fitted.center);setZoom(fitted.zoom);setCameraMode('free');
+    // Explicit north-up framing, without changing the saved preference.
+    setOrientation('north-up');setOptionsOpen(false);
+  };
   const cameraControls = (
       <View style={styles.controls}>
         <MapButton label="FOLLOW" selected={cameraMode === 'follow-self'} onPress={() => {
@@ -712,6 +737,7 @@ export function ConvoyMap({
           if (center) setManualCenter(center);
           setCameraMode('free');
         }} /> : null}
+        {routeOverlay ? <MapButton label="FRAME ROUTE NORTH UP" onPress={frameRoute} /> : null}
         <MapButton label="CONVOY" selected={cameraMode === 'frame-convoy'} onPress={() => {setFieldFollowId(null); setFieldFrameCenter(null); setCameraMode('frame-convoy');}} />
         {pack ? (
           <MapButton label="VIEW PACK" onPress={() => {
@@ -783,7 +809,7 @@ export function ConvoyMap({
                 style={[styles.tile, {left: tile.left, top: tile.top}]}
               />
             ) : null)}
-            {lineElements}
+            {routeCasings}{lineElements}
             {overlayPoints}
             {scene.points.map(renderPoint)}
             {fieldNodes}
@@ -1141,6 +1167,8 @@ const styles = StyleSheet.create({
   bottomLegend: {position: 'absolute', bottom: 5, right: 6, backgroundColor: colors.surface, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 4},
   legendText: {color: colors.textSecondary, fontSize: 9},
   routeLine: {height: 3, backgroundColor: colors.accent, position: 'absolute'},
+  routeCasing: {height: 8, backgroundColor: '#132B39', borderRadius: 4, position: 'absolute'},
+  routeStroke: {height: 4, backgroundColor: colors.accent, borderRadius: 2, position: 'absolute'},
   trailLine: {height: 2, backgroundColor: '#64D6C0'},
   importedRouteLine: {height: 2, backgroundColor: '#D5A8FF'},
   accuracyRing: {position: 'absolute', borderWidth: 1, borderColor: '#70CBFF',

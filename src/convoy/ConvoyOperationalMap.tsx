@@ -45,7 +45,7 @@ function Choice({label, detail, selected, onPress, disabled = false}: {label: st
  * encrypted journal and finite native dictation as Radio; no background listener. */
 export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel, destinationPanel}: {
   map: React.ReactElement<ConvoyMapProps>; nativeNavigationFix?: ConvoyMapFix | null; tripPanel?: React.ReactNode;
-  destinationPanel?: (coordinate: MapCoordinate | null, save: (coordinate: MapCoordinate) => Promise<boolean>, canSave: boolean) => React.ReactNode;
+  destinationPanel?: (coordinate: MapCoordinate | null, save: (coordinate: MapCoordinate) => Promise<boolean>, canSave: boolean, returnToMap: () => void) => React.ReactNode;
 }) {
   const navigation = useConvoyWaypoints(nativeNavigationFix, map.props.nowMs);
   const [selectedDestination, setSelectedDestination] = useState<MapCoordinate | null>(null);
@@ -399,7 +399,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
       </View> : null,
     waypointSavingEnabled: navigation.canSave,
     onSelectDestination: destinationPanel ? coordinate => {setSelectedDestination(coordinate); changePage('navigation');} : undefined,
-    navigationSummary: navigation.summary,
+    navigationSummary: map.props.operationalControls?.navigationSummary || navigation.summary,
     onSaveWaypoint: coordinate => {
       changePage('navigation');
       navigation.save(coordinate).catch(() => undefined);
@@ -411,7 +411,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
     settingsPanels: {
       radio: radioPanel, speech: <VoiceAudioSettings />, offline: <MapPackCatalogPanel />,
       gps: <><DeviceGpsSettingsPanel />{tracking.panel}</>,
-      navigation: <>{destinationPanel?.(selectedDestination, navigation.save, navigation.canSave)}{navigation.panel}{tripPanel}</>,
+      navigation: <>{destinationPanel?.(selectedDestination, navigation.save, navigation.canSave, () => changePage(null))}{navigation.panel}{tripPanel}</>,
       convoy: <View style={styles.panel}><Text style={styles.label}>Travel groups & vehicle profile</Text><Text style={styles.detail}>Create, join, change or leave a private travel group through Convoy selection. Private-channel participants are not authenticated members.</Text><Text style={styles.detail}>{tracking.sharing ? tracking.sharing.label : 'Vehicle location sharing is off'}</Text></View>,
       display: error ? <Text style={styles.detail}>{error}</Text> : null,
     },

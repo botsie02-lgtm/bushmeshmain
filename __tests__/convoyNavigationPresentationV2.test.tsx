@@ -20,7 +20,7 @@ const plan: BushMeshRoutePlan = {id: 'fixture-route', engineId: 'test-only', eng
 const progress: BushMeshRouteProgress = {status: 'on-route', nearestSegmentIndex: 0, segmentFraction: 0.1,
   crossTrackDistanceMeters: 0, distanceAlongRouteMeters: 100, remainingDistanceMeters: 900,
   distanceToDestinationMeters: 900, offRouteThresholdMeters: 25, nextManeuver: maneuver,
-  distanceToNextManeuverMeters: 80};
+  distanceToNextManeuverMeters: 80, estimatedRemainingDurationSeconds: null};
 
 let tree: TestRenderer.ReactTestRenderer | null;
 const action = () => ({onPress: jest.fn()});

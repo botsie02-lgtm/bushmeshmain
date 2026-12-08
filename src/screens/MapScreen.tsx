@@ -37,6 +37,8 @@ import {useConvoy} from '../state/ConvoyContext';
 import {useDrive} from '../state/DriveContext';
 import {useLocationSession} from '../state/LocationSessionContext';
 import {useOfflineMaps} from '../state/OfflineMapContext';
+import {eligibleNavigationFix} from '../navigation/navigationEligibility';
+import {navigationInput} from '../state/CanonicalRouteSessionProvider';
 import {useRouteSession} from '../state/RouteSessionContext';
 import {colors} from '../theme/colors';
 
@@ -117,6 +119,7 @@ export function MapScreen({
   const {operationalMarkers} = useDrive();
   const {
     latestFix,
+    selectedPosition,
     nativeSource,
     status: locationStatus,
     trackPoints,
@@ -136,7 +139,13 @@ export function MapScreen({
     clearMapState,
   } = useOfflineMaps();
   const [nowMs, setNowMs] = useState(Date.now());
-  const {activePlan, progress: routeProgress, status: routeStatus} = useRouteSession();
+  const {activePlan, progress: routeProgress, status: routeStatus, navigating} = useRouteSession();
+  const routeFix = eligibleNavigationFix(navigationInput(selectedPosition), Date.now(), performance.now());
+  const routeSummary = navigating ? !routeFix || !routeProgress ? 'Navigation suspended · check GPS or routing' :
+    routeProgress.status === 'off-route' ? 'Off route · routing update required' :
+    (routeProgress.nextManeuver?.instruction || 'Active route') + ' · ' + formatDistance(routeProgress.remainingDistanceMeters) + ' remaining'
+    : routeStatus === 'preview' ? 'Route preview · start in Waypoints & navigation' :
+      routeStatus === 'arrived' ? 'Arrived' : undefined;
   const [showRadioPositions, setShowRadioPositions] = useState(false);
   const [showMapDiagnostics, setShowMapDiagnostics] = useState(false);
   const [confirmClearMapState, setConfirmClearMapState] = useState(false);
@@ -229,7 +238,7 @@ export function MapScreen({
         overlays={visibleOverlays}
         fieldChannelPositions={fieldChannelPositions}
         tileSource={tileSource}
-        operationalControls={operationalControls}
+        operationalControls={operationalControls ? {...operationalControls, navigationSummary: routeSummary} : undefined}
         restoredBrowsingCamera={operationalControls ? browsingCamera : null}
         onBrowsingCameraChange={operationalControls ? setBrowsingCamera : undefined}
       />
@@ -240,8 +249,8 @@ export function MapScreen({
       nativeNavigationFix={nativeSource && (locationStatus === 'tracking' || locationStatus === 'tracking-no-link') && latestFix?.nativeVerified === true ? {
         latitude: latestFix.latitude, longitude: latestFix.longitude, receivedAtMs: latestFix.timestampMs,
         headingDegrees: latestFix.headingDegrees ?? null, accuracyMeters: latestFix.accuracyMeters ?? null,
-      } : null} tripPanel={<ConvoyTripPanel />} destinationPanel={(coordinate, save, canSave) =>
-        <OperationalDestinationPanel mapSelection={coordinate} save={save} canSave={canSave} />} /> : map;
+      } : null} tripPanel={<ConvoyTripPanel />} destinationPanel={(coordinate, save, canSave, returnToMap) =>
+        <OperationalDestinationPanel mapSelection={coordinate} save={save} canSave={canSave} returnToMap={returnToMap} />} /> : map;
   }
 
   return (

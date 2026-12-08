@@ -25,7 +25,17 @@ jobs:
           node src/convoy/sharedNavigation/restartQualification.cjs 2>&1 | tee qualification/bmnav-restart.log
       - name: Accepted Wave 5 security guard
         if: success() || failure()
-        run: python3 tools/integration/wave5_security_gate.py
+        run: |
+          set -o pipefail
+          mkdir -p qualification
+          python3 tools/integration/wave5_security_gate.py
+          python3 tools/qualification/navigation-v2/audit_integrated_guard.py | tee qualification/integrated-security-mutations.json
+      - name: Independent final contract probes against integrated tree
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          mkdir -p qualification
+          npx jest --runInBand --testMatch '**/{routeFinalProbe.js,gpsProbe.js,sharedFinalProbe.js}' --json --outputFile=qualification/independent-contracts.json 2>&1 | tee qualification/independent-contracts.log
       - name: TypeScript
         if: success() || failure()
         run: |

@@ -1,3 +1,4 @@
+/* eslint-env jest */
 const {validateRouteRequest}=require('../../../src/navigation/offlineRouting');
 const {calculateRouteProgress}=require('../../../src/navigation/routeProgress');
 const {routeSegmentsCovered}=require('../../../src/navigation/routeSegmentCoverage');

@@ -12,8 +12,8 @@ import {createRegionalSearchPort, type NativeDestination} from '../../native/Nat
 import {colors} from '../../theme/colors';
 
 type Selection = {coordinate: MapCoordinate; name: string | null; detail: string};
-export function OperationalDestinationPanel({mapSelection, save, canSave}: {
-  mapSelection: MapCoordinate | null; save: (coordinate: MapCoordinate) => Promise<boolean>; canSave: boolean;
+export function OperationalDestinationPanel({mapSelection, save, canSave, returnToMap}: {
+  mapSelection: MapCoordinate | null; save: (coordinate: MapCoordinate) => Promise<boolean>; canSave: boolean; returnToMap: () => void;
 }) {
   const route = useRouteSession();
   const {selectedPosition} = useLocationSession();
@@ -79,8 +79,10 @@ export function OperationalDestinationPanel({mapSelection, save, canSave}: {
       }}} dismiss={{onPress: () => setSelection(null)}} /> : null}
     {route.status === 'preview' && route.activePlan ? <RoutePreview appearance="night" plan={route.activePlan}
       capabilities={capabilities} routingAvailable={!!route.engineInfo} positionEligible={!!fix}
-      start={{onPress: () => {if (!route.startNavigation(route.activePlan!.id)) setMessage('Route start rejected: check current position and preview');}}}
+      start={{onPress: () => {if (!route.startNavigation(route.activePlan!.id)) setMessage('Route start rejected: check current position and preview'); else returnToMap();}}}
       close={{onPress: () => {void route.clearRoute();}}} /> : null}
+    {route.status === 'preview' && route.activePlan ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="View route on map"
+      onPress={returnToMap} style={{minHeight:48,justifyContent:'center'}}><Text style={{color:colors.textPrimary}}>View route on map</Text></TouchableOpacity> : null}
     {route.navigating || route.status === 'arrived' ? <ActiveDrivingGuidance appearance="night"
       progress={route.progress} routingAvailable={!!route.engineInfo} positionEligible={!!fix}
       remainingDurationSeconds={route.progress?.estimatedRemainingDurationSeconds ?? null} statusDetail={route.errorMessage}

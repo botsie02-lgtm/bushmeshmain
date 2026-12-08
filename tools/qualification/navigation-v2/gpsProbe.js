@@ -1,3 +1,4 @@
+/* eslint-env jest */
 /* Independent probes run only in the pinned Worker 4 candidate checkout. */
 const {
   androidPositionObservation,

@@ -1,3 +1,4 @@
+/* eslint-env jest */
 const {ProposalState, LocalRecovery, AdmissionSimulator, createSimulationRecoveryEpisode} =
   require('../../../src/convoy/sharedNavigation/runtime');
 const now = 1800000000000;
