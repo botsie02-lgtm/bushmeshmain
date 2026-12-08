@@ -1,0 +1,18 @@
+// Regional CI only. Preserve the locked React Native/Gradle/Foojay versions.
+// Maven Central returned 429 for the Plugin Portal marker; querying its
+// authoritative repository first avoids an irrelevant repository failure.
+gradle.beforeSettings { settings ->
+    if (settings.settingsDir.name == 'gradle-plugin' &&
+        settings.settingsDir.parentFile?.name == '@react-native') {
+        settings.pluginManagement.repositories.maven {
+            name = 'BushMeshPinnedFoojayPluginPortal'
+            url = 'https://plugins.gradle.org/m2/'
+            content {
+                includeVersion('org.gradle.toolchains.foojay-resolver-convention',
+                    'org.gradle.toolchains.foojay-resolver-convention.gradle.plugin', '0.5.0')
+                includeVersion('org.gradle.toolchains', 'foojay-resolver', '0.5.0')
+            }
+        }
+        println('REGIONAL_FOOJAY_PORTAL_FIRST version=0.5.0')
+    }
+}

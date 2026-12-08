@@ -139,14 +139,22 @@ jobs:
           test "$(git hash-object "$from/RegionalRoutingInspection.kt")" = b252c9653dea4d33e6371c17de2a064325497735
           cp "$from/"{RegionalPackageStore,RegionalVectorInspection,RegionalDestinationSearch,RegionalRoutingInspection}.kt "$to/"
           sha256sum "$to/"*.kt | tee evidence/worker2-canonical-sources.sha256
+      - name: Resolve unchanged Gradle toolchain with bounded repository retry
+        run: |
+          set -euo pipefail
+          test "$(git hash-object tools/maps/v2/gradle-preflight.sh)" = 39b05435b7b64b1a4355e547d03b7efc57a8eb4c
+          test "$(git hash-object tools/maps/v2/regional-gradle-plugin.init.gradle)" = 2f4001596623dd9c2790fc503926eac26a3b3020
+          bash -n tools/maps/v2/gradle-preflight.sh
+          git hash-object tools/maps/v2/gradle-preflight.sh tools/maps/v2/regional-gradle-plugin.init.gradle | tee evidence/gradle-resolution-source-blobs.txt
+          bash tools/maps/v2/gradle-preflight.sh
       - name: Actual Android debug and release compile
         working-directory: android
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleDebug :app:assembleRelease :app:assembleReleaseAndroidTest -PvectorFeasibility --no-daemon 2>&1 | tee ../evidence/android-build.log
-          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath -PvectorFeasibility --no-daemon > ../evidence/android-release-dependencies.txt
-          ./gradlew :app:dependencies --configuration debugRuntimeClasspath -PvectorFeasibility --no-daemon > ../evidence/android-debug-dependencies.txt
+          ./gradlew :app:assembleDebug :app:assembleRelease :app:assembleReleaseAndroidTest -PvectorFeasibility --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle 2>&1 | tee ../evidence/android-build.log
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath -PvectorFeasibility --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle > ../evidence/android-release-dependencies.txt
+          ./gradlew :app:dependencies --configuration debugRuntimeClasspath -PvectorFeasibility --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle > ../evidence/android-debug-dependencies.txt
           grep 'org.maplibre.gl:android-sdk-opengl:13.6.1' ../evidence/android-release-dependencies.txt
           ! grep -E 'android-sdk-opengl:13.6.1 -> ' ../evidence/android-release-dependencies.txt
       - name: Native binary fingerprint, ABI, C++ and 16KiB alignment inspection
@@ -162,6 +170,15 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | tee evidence/signing.txt
           sha256sum "$apk" android/app/build/outputs/apk/debug/app-debug.apk | tee evidence/APK_SHA256SUMS
           printf 'isolated vector feasibility, NOT production\n' > evidence/STATUS.txt
+      - name: Retain Gradle repository resolution evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          shopt -s nullglob
+          for log in regional-gradle-preflight-*.txt; do
+            cp "$log" evidence/
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
