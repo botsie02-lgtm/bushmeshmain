@@ -18,7 +18,7 @@ import {LocationSessionProvider} from '../state/LocationSessionContext';
 import {OfflineMapProvider} from '../state/OfflineMapContext';
 import {RadioConnectionProvider} from '../state/RadioConnectionContext';
 import {RadioSessionProvider} from '../state/RadioSessionContext';
-import {RouteSessionProvider} from '../state/RouteSessionContext';
+import {CanonicalRouteSessionProvider} from '../state/CanonicalRouteSessionProvider';
 import {SpeechProvider} from '../state/SpeechContext';
 
 /**
@@ -50,10 +50,10 @@ export function AppProviders({
                         <FormationProposalProvider>
                           <OfflineMapProvider>
                             <LocationSessionProvider>
-                              <RouteSessionProvider>
+                              <CanonicalRouteSessionProvider>
                                 <PositionRequestResponder />
                                 {children}
-                              </RouteSessionProvider>
+                              </CanonicalRouteSessionProvider>
                             </LocationSessionProvider>
                           </OfflineMapProvider>
                         </FormationProposalProvider>

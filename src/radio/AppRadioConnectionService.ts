@@ -1,4 +1,8 @@
 import {Buffer} from 'buffer';
+import {cachedNodeObservation, parseGpsDiag, parseGpsSettings, parseSelfGpsTelemetry,
+  type NodeGpsProbe} from '../meshcore/meshcoreGpsDiagnostics';
+import {compareCachedNodeWithPhone, type NodeGpsDiagnosticReport} from '../device/gps/nodeGpsDiagnostics';
+import type {PositionObservationV2} from '../location/positionSourceContracts';
 import {
   ChatConfiguration, ChatPersonalisation, chatPreferenceStore, configurationId,
 } from './chatManagement/chatPreferences';
@@ -201,6 +205,9 @@ function nativeResponseLog(response: NativeMeshCoreResponse): MeshCoreLogItem {
 }
 
 export class AppRadioConnectionService {
+  private previousNodeGps: {session: NativeMeshCoreSession; generation: number;
+    observation: PositionObservationV2} | null = null;
+  private nodeGpsProbeActive = false;
   private readonly listeners = new Set<Listener>();
   private readonly deps: Dependencies;
   private manager: BleManager | null = null;
@@ -234,6 +241,7 @@ export class AppRadioConnectionService {
   }
 
   private invalidateChatCatalogue(): void {
+    this.previousNodeGps = null;
     this.verifiedCatalogue = null;
     this.inboundBoundary.clear();
     this.chatSessionEpoch += 1;
@@ -1354,6 +1362,68 @@ export class AppRadioConnectionService {
     await this.withChatPort(config.radio, async port => {await this.requireFieldCredential(port, config);});
   }
 
+  /** One explicit local diagnostic. No RF poll, no configuration write, no
+   * raw response in UI state. Native session only until JS-GATT privacy and
+   * framing are separately qualified. */
+  async readNodeGpsDiagnostic(probe: NodeGpsProbe,
+    readPhone?: () => PositionObservationV2 | null): Promise<NodeGpsDiagnosticReport> {
+    const session = this.nativeSession;
+    const radio = this.getChatRadio();
+    const epoch = this.chatSessionEpoch;
+    const lifecycle = this.lifecycleGeneration;
+    const info = this.snapshot.deviceInfo;
+    const prefix = this.snapshot.selfInfo?.publicKeyHex.slice(0, 12) ?? '';
+    const requestedAtMs = Date.now();
+    const started = performance.now();
+    const current = () => !!radio && this.isActiveLifecycle(lifecycle) &&
+      this.getChatRadio() === radio && this.chatSessionEpoch === epoch &&
+      this.nativeSession === session && this.snapshot.connectionOwner === 'android-native' &&
+      !this.snapshot.isWriting && !this.chatOperationActive;
+    const clean = (s: string | null | undefined) =>
+      s && /^[A-Za-z0-9 ._+()/-]{1,80}$/.test(s) ? s : null;
+    const result: NodeGpsDiagnosticReport = {
+      schema: 'bushmesh-node-gps-diagnostic-v1', probe, generation: epoch,
+      model: clean(info?.model), firmwareRelease: clean(info?.version),
+      firmwareBuild: clean(info?.firmwareBuild), companionProtocolVersion: info?.firmwareVersion ?? null,
+      requestedAtMs, receivedAtMs: null, requestMonotonicMs: started,
+      receivedMonotonicMs: null, elapsedMs: 0, outcome: 'unavailable',
+      responseBytes: null, gpsEnabled: null, coordinatesPresent: null, coordinatesChanged: null,
+      diagnostic: null, phoneComparison: null, coordinateValidity: 'unknown', coordinateAcquiredAtMs: null,
+      coordinateFixAgeUpperBoundMs: null, navigationEligible: false,
+    };
+    if (!session || !current()) {this.previousNodeGps = null; return result;}
+    if (probe === 'gps-diag' && (info?.firmwareVersion ?? 0) < 14) {
+      return {...result, outcome: info ? 'unsupported' : 'unavailable'};
+    }
+    if (this.nodeGpsProbeActive || !session.isCommandQueueIdle()) return {...result, outcome: 'deferred'};
+    this.nodeGpsProbeActive = true;
+    try {
+      const bytes = await session.readNodeGpsDiagnostic(probe, prefix, current);
+      if (!current()) {this.previousNodeGps = null; return result;}
+      const receivedAtMs = Date.now(), mono = performance.now();
+      const observed: NodeGpsDiagnosticReport = {...result, receivedAtMs, receivedMonotonicMs: mono,
+        elapsedMs: Math.max(0, mono - started), outcome: 'observed', responseBytes: bytes.length};
+      if (probe === 'settings') return {...observed, gpsEnabled: parseGpsSettings(bytes)};
+      if (probe === 'gps-diag') return {...observed, diagnostic: parseGpsDiag(bytes)};
+      const gps = parseSelfGpsTelemetry(bytes, prefix);
+      if (!gps) {this.previousNodeGps = null; return {...observed, coordinatesPresent: false};}
+      const observation = cachedNodeObservation(gps, epoch, receivedAtMs, mono);
+      const old = this.previousNodeGps;
+      const changed = old && old.session === session && old.generation === epoch
+        ? old.observation.latitude !== observation.latitude || old.observation.longitude !== observation.longitude
+        : null;
+      this.previousNodeGps = {session, generation: epoch, observation};
+      // A coarse comparison is diagnostic only. No position leaves this service.
+      return {...observed, coordinatesPresent: true, coordinatesChanged: changed,
+        phoneComparison: compareCachedNodeWithPhone(observation, readPhone?.() ?? null, receivedAtMs, mono)};
+    } catch {
+      this.previousNodeGps = null;
+      return {...result, elapsedMs: Math.max(0, performance.now() - started), outcome: 'rejected'};
+    } finally {
+      this.nodeGpsProbeActive = false;
+    }
+  }
+
   /** Best-effort routine RF admission, not a reservation of firmware airtime.
    * Readback uses the existing queue without holding the ordinary chat lock.
    * A new ordinary command or mutation preempts an unsent routine position. */
@@ -2017,6 +2087,7 @@ export class AppRadioConnectionService {
         next.connectionOwner !== this.snapshot.connectionOwner ||
         next.selfInfo?.publicKeyHex !== this.snapshot.selfInfo?.publicKeyHex) {
       this.chatSessionEpoch += 1;
+      this.previousNodeGps = null;
       this.inboundBoundary.clear();
     }
     this.snapshot = next;

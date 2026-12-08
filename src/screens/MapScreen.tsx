@@ -25,6 +25,7 @@ import {
 } from '../convoy/operationalMarkers';
 import {ConvoyMap, ConvoyMapTileSource, OperationalMapControls} from '../maps/ConvoyMap';
 import {ConvoyOperationalMap} from '../convoy/ConvoyOperationalMap';
+import {OperationalDestinationPanel} from '../convoy/navigation/OperationalDestinationPanel';
 import {ConvoyTripPanel} from '../convoy/navigation/ConvoyTripPanel';
 import {tripSegments, tripStore} from '../convoy/navigation/tripStore';
 import {ConvoyMapMember, ConvoyMapOverlay} from '../maps/convoyMapModel';
@@ -239,7 +240,8 @@ export function MapScreen({
       nativeNavigationFix={nativeSource && (locationStatus === 'tracking' || locationStatus === 'tracking-no-link') && latestFix?.nativeVerified === true ? {
         latitude: latestFix.latitude, longitude: latestFix.longitude, receivedAtMs: latestFix.timestampMs,
         headingDegrees: latestFix.headingDegrees ?? null, accuracyMeters: latestFix.accuracyMeters ?? null,
-      } : null} tripPanel={<ConvoyTripPanel />} /> : map;
+      } : null} tripPanel={<ConvoyTripPanel />} destinationPanel={(coordinate, save, canSave) =>
+        <OperationalDestinationPanel mapSelection={coordinate} save={save} canSave={canSave} />} /> : map;
   }
 
   return (

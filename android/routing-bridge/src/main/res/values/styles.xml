@@ -1,0 +1,4 @@
+<resources>
+    <!-- ReactActivity is an AppCompatActivity; platform Material is not compatible. -->
+    <style name="RoutingBridgeTheme" parent="Theme.AppCompat.DayNight.NoActionBar"/>
+</resources>

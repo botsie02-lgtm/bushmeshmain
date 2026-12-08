@@ -1,0 +1,272 @@
+name: Independent navigation V2 feasibility (unapproved)
+on:
+  push:
+    branches: [feature/convoy-navigation-qualification-v2]
+  workflow_dispatch:
+    inputs:
+      candidate_json:
+        description: 'Approved exact six-worker SHA and artifact manifest JSON; empty uses checked-in lock'
+        type: string
+        required: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  tooling:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Independent validator unit tests and runner syntax
+        run: |
+          python3 -m unittest discover -s tools/qualification/navigation-v2 -p 'test_*.py' -v
+          bash -n tools/qualification/navigation-v2/run_native_probe.sh
+  baseline-native-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact historical source and successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/$GITHUB_REPOSITORY/actions/runs/46802871240 --jq '.head_sha + " " + .conclusion' | grep -x 'e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46802871240
+          name: bushmesh-convoy-complete-v1-approved-field-test-e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b
+          path: baseline
+      - name: Static APK and 16 KiB ELF inspection (not a runtime claim)
+        shell: bash
+        run: |
+          mkdir -p evidence
+          test "$(cat baseline/SOURCE-COMMIT.txt)" = e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b
+          (cd baseline && sha256sum -c SHA256SUMS) | tee evidence/apk-checksum.txt
+          sha=$(sha256sum baseline/bushmesh-radio-redesign.apk | cut -d' ' -f1)
+          test "$sha" = a1dd62a108aaf68c05f7fec742d11502b66ed4990fe7f913bd9a9b8e5d932916
+          echo "$sha" > evidence/apk-sha256.txt
+          unzip -l baseline/bushmesh-radio-redesign.apk | tee evidence/apk-entries.txt
+          python3 tools/qualification/navigation-v2/check_artifacts.py apk baseline/bushmesh-radio-redesign.apk "$sha" --require-lib libreactnative.so | tee evidence/elf.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-baseline-static-navigation-v2-${{ github.sha }}
+          path: evidence/
+
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      workers: ${{ steps.lock.outputs.workers }}
+      artifacts: ${{ steps.lock.outputs.artifacts }}
+      search: ${{ steps.lock.outputs.search }}
+      graph: ${{ steps.lock.outputs.graph }}
+      runtime: ${{ steps.lock.outputs.runtime }}
+      gps_sha: ${{ steps.lock.outputs.gps_sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: lock
+        env:
+          CANDIDATE_JSON: ${{ inputs.candidate_json }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          raw="$CANDIDATE_JSON"
+          if [ -z "$raw" ]; then raw=$(cat tools/qualification/navigation-v2/candidates.json); fi
+          python3 tools/qualification/navigation-v2/verify_candidate.py plan "$raw" > evidence/candidates.json
+          for key in workers artifacts search graph runtime; do
+            printf '%s=%s\n' "$key" "$(jq -c ".$key" evidence/candidates.json)" >> "$GITHUB_OUTPUT"
+          done
+          printf 'gps_sha=%s\n' "$(jq -r '.workers[]|select(.worker==4)|.sha' evidence/candidates.json)" >> "$GITHUB_OUTPUT"
+          git rev-parse HEAD > evidence/qualification-source.txt
+          for sha in $(jq -r '.workers[].sha' evidence/candidates.json); do
+            gh api "repos/$GITHUB_REPOSITORY/compare/e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b...$sha" --jq '.merge_base_commit.sha' | grep -x e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-candidate-lock-${{ github.sha }}
+          path: evidence/
+  candidate-contracts:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: ${{ fromJSON(needs.plan.outputs.workers) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qualification
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.candidate.sha }}
+          path: candidate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+      - name: Execute exact candidate contracts
+        working-directory: candidate
+        env:
+          WORKER: ${{ matrix.candidate.worker }}
+          EXPECTED: ${{ matrix.candidate.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p ../evidence tools/qualification/navigation-v2
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          git rev-parse HEAD > ../evidence/candidate-source.txt
+          git -C ../qualification rev-parse HEAD > ../evidence/qualification-source.txt
+          npm ci
+          case "$WORKER" in
+            1) pattern='**/vectorRendererModel.test.ts';;
+            2) pattern='**/regionalPackageManifestV2.test.ts';;
+            3) cp ../qualification/tools/qualification/navigation-v2/routeFinalProbe.js tools/qualification/navigation-v2/; pattern='**/{routeFinalProbe.js,offlineRoutingV2Contracts.test.ts}';;
+            4) cp ../qualification/tools/qualification/navigation-v2/gpsProbe.js tools/qualification/navigation-v2/; pattern='**/{gpsProbe.js,nodeGpsV2.test.ts,nativeNodeGpsDiagnostics.test.ts}';;
+            5) cp ../qualification/tools/qualification/navigation-v2/sharedFinalProbe.js tools/qualification/navigation-v2/; pattern='**/{sharedFinalProbe.js,sharedNavigation.test.js}';;
+            6) pattern='**/convoyNavigationPresentationV2.test.tsx';;
+            *) exit 2;;
+          esac
+          find tools/qualification/navigation-v2 -type f -exec sha256sum {} + > ../evidence/probe-sha256.txt
+          # Execute tests even when TypeScript fails; preserve both outcomes.
+          set +e
+          npx tsc --noEmit > ../evidence/typescript.txt 2>&1
+          types=$?
+          npx jest --runInBand --testMatch "$pattern" --json --outputFile=../evidence/tests.json
+          tests=$?
+          set -e
+          printf 'typescript=%s\njest=%s\n' "$types" "$tests" | tee ../evidence/exit-codes.txt
+          test "$types" -eq 0 && test "$tests" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-worker-${{ matrix.candidate.worker }}-contracts-${{ github.sha }}
+          path: evidence/
+  candidate-apk:
+    needs: plan
+    if: needs.plan.outputs.artifacts != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        artifact: ${{ fromJSON(needs.plan.outputs.artifacts) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Independently inspect exact retained or candidate APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ toJSON(matrix.artifact) }}
+        run: python3 tools/qualification/navigation-v2/verify_candidate.py apk "$ARTIFACT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-apk-audit-${{ matrix.artifact.id }}-${{ github.sha }}
+          path: evidence/
+  regional-search:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.plan.outputs.search }}
+        run: python3 tools/qualification/navigation-v2/verify_candidate.py search "$ARTIFACT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-regional-search-${{ github.sha }}
+          path: evidence/
+  retained-graph:
+    needs: plan
+    if: needs.plan.outputs.graph != 'null'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.plan.outputs.graph }}
+        run: python3 tools/qualification/navigation-v2/verify_candidate.py graph "$ARTIFACT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-retained-graph-${{ github.sha }}
+          path: evidence/
+  regional-vector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact Worker 2 source and successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/$GITHUB_REPOSITORY/actions/runs/47000628786 --jq '.head_sha + " " + .conclusion' | grep -x 'ee6706658e231f5405f820c6202dc637ad07eb4f success'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47000628786
+          name: high-country-vector-feasibility-ee6706658e231f5405f820c6202dc637ad07eb4f
+          path: region
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46351522554
+          name: australian-regional-osm-source-clips-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
+          path: source
+      - name: Independently validate genuine data and actual MVT payload
+        run: |
+          mkdir -p evidence
+          test "$(cat region/BUILD-COMMIT.txt)" = ee6706658e231f5405f820c6202dc637ad07eb4f
+          (cd region && sha256sum -c SHA256SUMS) > evidence/package-checksums.txt
+          mapfile -t clips < <(find source -type f -name 'high-country.osm.pbf')
+          test "${#clips[@]}" = 1
+          python3 tools/qualification/navigation-v2/check_worker2_vector.py region "${clips[0]}" | tee evidence/vector.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-regional-vector-${{ github.sha }}
+          path: evidence/
+
+  native-evidence:
+    needs: plan
+    if: needs.plan.outputs.runtime != 'null' && needs.plan.outputs.runtime != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        evidence: ${{ fromJSON(needs.plan.outputs.runtime) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit actual archived native evidence (not a new runtime execution)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT: ${{ toJSON(matrix.evidence) }}
+        run: python3 tools/qualification/navigation-v2/audit_native_evidence.py "$INPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-native-evidence-audit-${{ matrix.evidence.id }}-${{ github.sha }}
+          path: evidence/
+  wave5-guard-equivalence:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qualification
+      - uses: actions/checkout@v4
+        with:
+          ref: e9352dacd6c2c60e64bd59ce96048cdf7afb3e3b
+          path: baseline
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.gps_sha }}
+          path: candidate
+      - name: Compare and exercise security guard
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          git -C candidate rev-parse HEAD > evidence/source.txt
+          python3 qualification/tools/qualification/navigation-v2/audit_wave5_guard.py baseline candidate | tee evidence/guard.json
+          git -C candidate diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unapproved-wave5-guard-audit-${{ github.sha }}
+          path: evidence/

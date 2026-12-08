@@ -40,7 +40,7 @@ class HistoryNativeStorageTest {
   private fun withScratch(test: (BushMeshPersistenceModule, android.content.SharedPreferences, String) -> Unit) {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val context = instrumentation.targetContext
-    check(context.packageName == "com.bushmeshmain.radioredesign")
+    check(context.packageName in setOf("com.bushmeshmain.radioredesign", "com.bushmeshmain.nodegpsdiagnostic"))
     val suffix = UUID.randomUUID().toString()
     val name = "bushmesh_history_scratch_" + suffix
     val alias = "bushmesh_history_scratch_" + suffix

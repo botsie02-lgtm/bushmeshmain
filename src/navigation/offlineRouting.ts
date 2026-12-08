@@ -1,4 +1,4 @@
-import {Coordinate, distanceMeters} from '../convoy/convoy';
+import {Coordinate} from '../convoy/convoy';
 import {MapCoordinate} from '../maps/offlineMapPacks';
 
 export type BushMeshRouteProfile =
@@ -36,7 +36,8 @@ export type BushMeshManeuverType =
   | 'keep-right'
   | 'u-turn'
   | 'roundabout'
-  | 'arrive';
+  | 'arrive'
+  | 'other';
 
 export type BushMeshRouteManeuver = {
   id: string;
@@ -46,6 +47,27 @@ export type BushMeshRouteManeuver = {
   distanceFromRouteStartMeters: number;
   distanceToNextMeters: number | null;
   roadName: string | null;
+  beginShapeIndex?: number;
+  endShapeIndex?: number;
+  verbalInstruction?: string | null;
+  roundaboutExit?: number | null;
+  /** Native engine travel time for this manoeuvre, not a live ETA. */
+  estimatedDurationSeconds?: number | null;
+};
+
+export type BushMeshRouteLeg = {
+  startWaypointId: string | null;
+  endWaypointId: string | null;
+  startShapeIndex: number;
+  endShapeIndex: number;
+  distanceMeters: number;
+  durationSeconds: number;
+};
+
+export type BushMeshRouteEndpoint = {
+  requested: Coordinate;
+  snapped: Coordinate;
+  displacementMeters: number;
 };
 
 export type BushMeshRoutePlan = {
@@ -59,12 +81,17 @@ export type BushMeshRoutePlan = {
   distanceMeters: number;
   estimatedDurationSeconds: number | null;
   sourceDataVersion: string | null;
+  graphSha256?: string;
+  legs?: BushMeshRouteLeg[];
+  endpoints?: BushMeshRouteEndpoint[];
 };
 
 export type BushMeshRouteEngineCapabilities = {
   profiles: BushMeshRouteProfile[];
   supportedAvoidances: BushMeshRouteAvoidance[];
   worksOffline: boolean;
+  avoidanceGuarantees?: Partial<Record<BushMeshRouteAvoidance,
+    'preference' | 'qualified-exclusion'>>;
 };
 
 export interface BushMeshOfflineRouteEngine {
@@ -105,6 +132,9 @@ export function validateRouteRequest(request: BushMeshRouteRequest): void {
   ) {
     throw new Error('Bushmesh route waypoint metadata is invalid.');
   }
+  if(new Set(request.via.map(point=>point.id)).size!==request.via.length) {
+    throw new Error('Bushmesh route waypoint identities contain duplicates.');
+  }
   if (
     !['4wd-standard', '4wd-conservative', 'car', 'walking'].includes(
       request.profile,
@@ -114,6 +144,9 @@ export function validateRouteRequest(request: BushMeshRouteRequest): void {
   }
 
   const avoid = new Set(request.avoid);
+  if (request.avoid.some(a => !['ferry','toll','unsealed','seasonal-track','private-road'].includes(a))) {
+    throw new Error('Unknown Bushmesh route avoidance.');
+  }
   if (avoid.size !== request.avoid.length) {
     throw new Error('Bushmesh route avoidances contain duplicates.');
   }
@@ -179,29 +212,28 @@ export function routeCoveragePoints(
     throw new Error('Route coverage spacing must be positive.');
   }
 
+  if (!validCoordinate(geometry[0])) {
+    throw new Error('Route geometry contains an invalid coordinate.');
+  }
   const points: MapCoordinate[] = [{...geometry[0]}];
-  let anchor = geometry[0];
-
-  for (let index = 1; index < geometry.length; index += 1) {
-    const point = geometry[index];
-    if (!validCoordinate(point)) {
-      throw new Error('Route geometry contains an invalid coordinate.');
+  // Preserve every vertex and subdivide sparse segments. The continuous
+  // rectangle-union check remains the authoritative coverage gate.
+  for (let index=1;index<geometry.length;index++) {
+    const a=geometry[index-1], b=geometry[index];
+    if (!validCoordinate(b)) throw new Error('Route geometry contains an invalid coordinate.');
+    const longitudeDelta=((b.longitude-a.longitude+540)%360)-180;
+    // Upper bound for the length of the interpolated latitude/longitude path.
+    const bound=6371000*Math.PI/180*(Math.abs(b.latitude-a.latitude)+Math.abs(longitudeDelta));
+    const parts=Math.max(1,Math.ceil(bound/maxSpacingMeters));
+    if (!Number.isSafeInteger(parts) || points.length+parts>200000) {
+      throw new Error('Route coverage point limit exceeded.');
     }
-
-    if (distanceMeters(anchor, point) >= maxSpacingMeters) {
-      points.push({...point});
-      anchor = point;
+    for (let j=1;j<parts;j++) {
+      const fraction=j/parts;
+      points.push({latitude:a.latitude+(b.latitude-a.latitude)*fraction,
+        longitude:((a.longitude+longitudeDelta*fraction+540)%360)-180});
     }
+    points.push({...b});
   }
-
-  const last = geometry[geometry.length - 1];
-  const retainedLast = points[points.length - 1];
-  if (
-    retainedLast.latitude !== last.latitude ||
-    retainedLast.longitude !== last.longitude
-  ) {
-    points.push({...last});
-  }
-
   return points;
 }

@@ -91,6 +91,7 @@ export type OperationalMapControls = {
   /** Local user-authored waypoint controls; no additional location provider. */
   onSaveWaypoint?: (coordinate: MapCoordinate) => void;
   waypointSavingEnabled?: boolean;
+  onSelectDestination?: (coordinate: MapCoordinate) => void;
   navigationSummary?: string;
   preferredMapId?: string | null;
   settingsSaving?: boolean;
@@ -839,6 +840,9 @@ export function ConvoyMap({
           {optionsOpen && !settingsPage ? (
             <ScrollView testID="convoy-map-options" style={styles.operationalOptions}
               contentContainerStyle={styles.operationalOptionsContent} keyboardShouldPersistTaps="handled">
+              {operationalControls.onSelectDestination ? <MapButton label="SELECT MAP CENTRE AS DESTINATION" disabled={!center} onPress={() => {
+                if (center) {setOptionsOpen(false); operationalControls.onSelectDestination?.(center);}
+              }} /> : null}
               {operationalControls.onSaveWaypoint ? <>
                 <MapButton label="SAVE MAP CENTRE AS WAYPOINT" disabled={!center || !operationalControls.waypointSavingEnabled}
                   onPress={() => {

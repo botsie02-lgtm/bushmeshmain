@@ -1,0 +1,109 @@
+name: Worker 3 compatible native routing feasibility
+on:
+  push:
+    branches: [feature/convoy-offline-navigation-v2]
+    paths:
+      - 'android/routing-feasibility/**'
+      - 'android/routing-bridge/**'
+      - 'android/settings.gradle'
+      - 'tools/routing/**'
+      - '.github/workflows/convoy-offline-routing-v2.yml'
+  workflow_dispatch:
+concurrency:
+  group: worker3-routing-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47001359684
+          name: routing-high-country-5264dbd709d296fcdebc4e0fd2abd06fd774a61f
+          path: routing-output
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47011859021
+          name: routing-android-evidence-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
+          path: retained-routing-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47011859021
+          name: routing-native-symbols-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
+          path: retained-routing-symbols
+      - name: Stage graph and build isolated release APK
+        run: |
+          (cd routing-output && sha256sum -c SHA256SUMS)
+          echo '4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e  routing-output/graph.tar' | sha256sum -c
+          bash tools/routing/prepare-compatible-source.sh
+          mkdir -p android/routing-feasibility/src/main/assets/routing
+          cp routing-output/{graph.tar,config.json,manifest.json} android/routing-feasibility/src/main/assets/routing/
+          cp routing-evidence/{VALHALLA-COPYING,VALHALLA-MOBILE-LICENSE.md,VALHALLA-MODELS-LICENSE.md,OSM-LICENCES.txt} android/routing-feasibility/src/main/assets/routing/
+          cd android
+          set -o pipefail
+          mkdir -p ../routing-evidence
+          bash ./gradlew :routingFeasibility:routingFingerprints :routingFeasibility:assembleRelease :routingFeasibility:assembleReleaseAndroidTest -ProutingFeasibility --no-daemon 2>&1 | tee ../routing-evidence/compatible-build.txt
+      - name: Verify APK ABI and alignment
+        run: |
+          set -eo pipefail
+          mkdir -p routing-evidence
+          apk="$(find android/routing-feasibility/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -f "$apk"
+          unzip -l "$apk" | tee routing-evidence/apk-inventory.txt
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            grep -F "lib/$abi/libvalhalla-wrapper.so" routing-evidence/apk-inventory.txt
+          done
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk" | tee routing-evidence/zipalign.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | tee routing-evidence/signature.txt
+          stat -c 'APK_BYTES %s' "$apk" | tee routing-evidence/apk-size.txt
+          sha256sum "$apk" | tee routing-evidence/APK-SHA256.txt
+          python3 tools/routing/check-elf.py "$apk" | tee routing-evidence/elf.txt
+          python3 tools/routing/inspect-compatible-apk.py "$apk" | tee routing-evidence/apk-payload.txt
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          script: bash tools/routing/run-android-proof.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-android-evidence-${{ github.sha }}
+          path: routing-evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-native-symbols-${{ github.sha }}
+          path: routing-symbols/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routing-isolated-research-apk-${{ github.sha }}
+          path: android/routing-feasibility/build/outputs/apk/release/*.apk
+          if-no-files-found: error

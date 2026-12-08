@@ -1,0 +1,62 @@
+import React, {useEffect, useState} from 'react';
+import {Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {ActiveDrivingGuidance, DestinationSheet, OfflineDestinationSearch, PositionIndicator, RoutePreview} from '../navigationUI/NavigationPresentation';
+import {projectCoordinateEntry, projectPosition} from '../navigationUI/presentationAdapters';
+import {parseDestinationCoordinate} from '../../maps/search/offlineDestinationTypes';
+import type {MapCoordinate} from '../../maps/offlineMapPacks';
+import {useLocationSession} from '../../state/LocationSessionContext';
+import {useRouteSession} from '../../state/RouteSessionContext';
+import {eligibleNavigationFix} from '../../navigation/navigationEligibility';
+import {navigationInput} from '../../state/CanonicalRouteSessionProvider';
+import {colors} from '../../theme/colors';
+
+type Selection = {coordinate: MapCoordinate; name: string | null; detail: string};
+export function OperationalDestinationPanel({mapSelection, save, canSave}: {
+  mapSelection: MapCoordinate | null; save: (coordinate: MapCoordinate) => Promise<boolean>; canSave: boolean;
+}) {
+  const route = useRouteSession();
+  const {selectedPosition} = useLocationSession();
+  const [selection, setSelection] = useState<Selection | null>(() => mapSelection ? {coordinate: mapSelection, name: null, detail: 'Selected map centre'} : null);
+  const [query, setQuery] = useState('');
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    if (mapSelection) setSelection({coordinate: mapSelection, name: null, detail: 'Selected map centre'});
+  }, [mapSelection]);
+  const fix = eligibleNavigationFix(navigationInput(selectedPosition), Date.now(), performance.now());
+  const position = projectPosition(selectedPosition ?? null, fix);
+  const capabilities = route.engineInfo ? {worksOffline: true, profiles: route.engineInfo.profiles, supportedAvoidances: route.engineInfo.avoidances} : null;
+  const blocked = route.navigating ? 'End active navigation before selecting a new route' :
+    route.status === 'planning' ? 'Route calculation in progress' :
+    !route.engineInfo ? 'Verified offline routing graph unavailable' : !fix ? 'Fresh phone GPS required' : null;
+  const parsed = projectCoordinateEntry(query, parseDestinationCoordinate);
+  return <View style={{gap: 8}}>
+    <PositionIndicator appearance="night" {...position} />
+    <OfflineDestinationSearch appearance="night" query="" onQueryChange={() => undefined} available={false}
+      unavailableReason="Verified offline search bridge not installed" searching={false} rows={[]} />
+    <Text style={{color: colors.textPrimary}}>Enter latitude, longitude</Text>
+    <TextInput accessibilityLabel="Destination coordinates" value={query} onChangeText={setQuery}
+      autoCorrect={false} maxLength={80} placeholder="-37.05, 146.09" placeholderTextColor={colors.textSecondary}
+      style={{color: colors.textPrimary, borderColor: colors.border, borderWidth: 1, minHeight: 48, padding: 8}} />
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Select entered coordinates"
+      accessibilityState={{disabled: !parsed}} disabled={!parsed} onPress={() => {
+        if (parsed) {setSelection({...parsed, detail: 'User-entered coordinate'}); setMessage('');}
+      }} style={{minHeight: 48, justifyContent: 'center'}}>
+      <Text style={{color: colors.textPrimary}}>Select entered coordinates</Text>
+    </TouchableOpacity>
+    {selection ? <DestinationSheet appearance="night" coordinate={selection.coordinate} name={selection.name}
+      detail={selection.detail} navigationBlockedReason={blocked} navigate={{onPress: () => {
+        if (!blocked && !route.navigating) void route.planTo(selection.coordinate);
+      }}} save={{disabledReason: canSave ? null : 'Waypoint storage unavailable', onPress: () => {
+        if (canSave) void save(selection.coordinate).then(ok => setMessage(ok ? 'Waypoint saved locally' : 'Waypoint not saved')).catch(() => setMessage('Waypoint not saved'));
+      }}} dismiss={{onPress: () => setSelection(null)}} /> : null}
+    {route.status === 'preview' && route.activePlan ? <RoutePreview appearance="night" plan={route.activePlan}
+      capabilities={capabilities} routingAvailable={!!route.engineInfo} positionEligible={!!fix}
+      start={{onPress: () => {if (!route.startNavigation(route.activePlan!.id)) setMessage('Route start rejected: check current position and preview');}}}
+      close={{onPress: () => {void route.clearRoute();}}} /> : null}
+    {route.navigating || route.status === 'arrived' ? <ActiveDrivingGuidance appearance="night"
+      progress={route.progress} routingAvailable={!!route.engineInfo} positionEligible={!!fix}
+      remainingDurationSeconds={null} statusDetail={route.errorMessage}
+      cancel={{onPress: () => {void route.clearRoute();}}} /> : null}
+    {route.errorMessage || message ? <Text accessibilityLiveRegion="polite" style={{color: colors.textPrimary}}>{route.errorMessage || message}</Text> : null}
+  </View>;
+}

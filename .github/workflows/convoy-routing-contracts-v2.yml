@@ -1,0 +1,37 @@
+name: Worker 3 navigation contract tests
+on:
+  push:
+    branches: [feature/convoy-offline-navigation-v2]
+    paths:
+      - 'src/navigation/**'
+      - 'src/state/RouteSessionContext.tsx'
+      - '__tests__/offlineRoutingV2Contracts.test.ts'
+      - '__tests__/worker7RouteProbe.test.ts'
+      - 'tools/routing/nativeRouteProof.ts'
+      - '.github/workflows/convoy-routing-contracts-v2.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --runInBand __tests__/offlineRoutingV2Contracts.test.ts __tests__/worker7RouteProbe.test.ts
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47010101097
+          name: routing-android-evidence-6262e68a4cd20cd41a0a5a699cb99071344a5955
+          path: routing-proof-input
+      - run: |
+          echo '711b94dad82a044046009b8c6a1bcc0173800bd35ec09b310a968d87d3f9bdc1  routing-proof-input/routing-proof.json' | sha256sum -c
+          npm test -- --runInBand --testMatch '**/tools/routing/nativeRouteProof.ts'
+      - run: npx tsc --noEmit

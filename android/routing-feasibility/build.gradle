@@ -1,0 +1,62 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+android {
+    namespace 'com.bushmeshmain.routingfeasibility'
+    compileSdk rootProject.ext.compileSdkVersion
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    defaultConfig {
+        applicationId 'com.bushmeshmain.routingfeasibility'
+        minSdk rootProject.ext.minSdkVersion
+        targetSdk rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName '0.1-research'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        ndk { abiFilters 'arm64-v8a','armeabi-v7a','x86_64','x86' }
+    }
+    signingConfigs {
+        research {
+            storeFile file('../app/debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.research; minifyEnabled false } }
+    testBuildType 'release'
+    sourceSets.main.java.srcDirs += ['build/compat-source/wrapper', 'build/compat-source/models', 'build/compat-source/config']
+    sourceSets.main.resources.srcDirs += ['build/compat-source/resources']
+    sourceSets.main.jniLibs.srcDirs += ['build/compat-source/jniLibs']
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+repositories { google(); mavenCentral() }
+dependencies {
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.1.20'
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'com.stadiamaps:osrm-openapi:0.0.10'
+    implementation 'com.squareup.moshi:moshi-kotlin:1.15.1'
+    implementation 'com.squareup.moshi:moshi-adapters:1.15.1'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'junit:junit:4.13.2'
+}
+tasks.register('routingFingerprints') {
+    doLast {
+        def artifacts = configurations.releaseRuntimeClasspath.resolvedConfiguration.resolvedArtifacts
+        artifacts.sort { it.moduleVersion.id.toString() }.each { a ->
+            def md = java.security.MessageDigest.getInstance('SHA-256')
+            a.file.withInputStream { stream ->
+                byte[] buffer = new byte[65536]
+                int n
+                while ((n = stream.read(buffer)) != -1) md.update(buffer,0,n)
+            }
+            println("ROUTING_DEPENDENCY ${a.moduleVersion.id} ${a.file.name} ${md.digest().encodeHex()}")
+        }
+        assert !artifacts.any { it.moduleVersion.id.group == 'io.github.rallista' }
+        assert artifacts.any { it.moduleVersion.id.toString() == 'org.jetbrains.kotlin:kotlin-stdlib:2.1.20' }
+    }
+}

@@ -1,0 +1,263 @@
+{
+  "workers": [
+    {
+      "worker": 1,
+      "sha": "e1da8373e2e7d524c836800f6a1ed5b2dfc49561"
+    },
+    {
+      "worker": 2,
+      "sha": "320c7b9016c5e7b42032da4004e0fc4cc6d5cf27"
+    },
+    {
+      "worker": 3,
+      "sha": "d97e6b04c95a47d4db66f3ffd36631119d40d64a"
+    },
+    {
+      "worker": 4,
+      "sha": "693ed5e7eb6aa776c36ebf1679ce1f8c7eb2a919"
+    },
+    {
+      "worker": 5,
+      "sha": "a03bf99274865923df1c103487941d660f395fb1"
+    },
+    {
+      "worker": 6,
+      "sha": "d72413e83a3017b64ee7a62ee5f80f4da5f9fdc1"
+    }
+  ],
+  "artifacts": [
+    {
+      "worker": 1,
+      "sha": "e1da8373e2e7d524c836800f6a1ed5b2dfc49561",
+      "run": 47020040567,
+      "id": 15679676106,
+      "digest": "393ee7e6881535fcc8da1e0ef8ae29f2a63d7b87fd74c2c18aaa34c541197c4d",
+      "apk": "df6a10c892ae289e0503163326122129230d6f61d4ae669662a63ef969ac5b76",
+      "package": "com.bushmeshmain.vectorfeasibility",
+      "library": "libmaplibre.so"
+    },
+    {
+      "worker": 3,
+      "sha": "d97e6b04c95a47d4db66f3ffd36631119d40d64a",
+      "run": 47019095666,
+      "id": 15678459432,
+      "digest": "043332ebab83c0b24aafc0483110473a66a41c2351068d1ac1e1bd234ef82771",
+      "apk": "3882f85c407b0ef7dfbd7453581cfc652f9930bc917f5c86e7f5bdb6618398cf",
+      "package": "com.bushmeshmain.routingfeasibility",
+      "library": "libvalhalla-wrapper.so",
+      "apk_member": "routingFeasibility-release.apk"
+    },
+    {
+      "worker": 4,
+      "sha": "693ed5e7eb6aa776c36ebf1679ce1f8c7eb2a919",
+      "run": 47013813819,
+      "id": 15677510250,
+      "digest": "01bdaf4ad312b2e60ad08a0c6741afe31cbec40690390e8068925d0cdcf501ba",
+      "apk": "20db94246f194aa9f4b41c946cf881748124147dd1ddada1fcaaadbba54bb107",
+      "package": "com.bushmeshmain.nodegpsdiagnostic",
+      "library": "libreactnative.so"
+    }
+  ],
+  "search": {
+    "sha": "91fd27a27774b91235a834a81c23aaf15c7c5b14",
+    "run": 47001999432,
+    "id": 15669592714,
+    "digest": "17e3d5ec533c8d0a307a07d9aa229e9fd6b5031f146f82e61de6af4c83d85796",
+    "database": "6703e6a930ff4e9a80f9a32c7ef2d9c53f50e16d057de021b6269b7c2aacd58d"
+  },
+  "graph": {
+    "sha": "5264dbd709d296fcdebc4e0fd2abd06fd774a61f",
+    "run": 47001359684,
+    "id": 15669529194,
+    "digest": "e6f86ac19d743a625c6569422399e5b9d7dc30e3bb7bcbcb28fb194e4462fb57",
+    "graph": "4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e"
+  },
+  "historical_artifacts": [
+    {
+      "worker": 1,
+      "sha": "f64b29f0d8a9bebbde99d837f29b10e1432a73d2",
+      "run": 47003399574,
+      "id": 15671591921,
+      "digest": "1175a2c54b02489050f8a14da54109c1ae71394530df9f5a4e4ffcb59ad3cfc3",
+      "apk": "67bb23d4a04a42b6be047bb7930d0c2ab4112bddcdd6a8ea518fe2b03b28ce8c",
+      "package": "com.bushmeshmain.vectorfeasibility",
+      "library": "libmaplibre.so",
+      "priorAuditRun": 47010595801,
+      "priorAuditArtifact": 15673309642,
+      "disposition": "static pass only; native failure"
+    },
+    {
+      "worker": 4,
+      "sha": "3a15ccd9b721f98c6a56712561d1e04397c2ae2b",
+      "run": 47001637952,
+      "id": 15670362097,
+      "digest": "c539e29e815cc6d02198b0318267306a84e6d97fb23765a690ad98eecc4a7e10",
+      "apk": "da7ac86d12798614e8dd42b75e4ecf16c332ab0864c09fa5231de14c8303e084",
+      "package": "com.bushmeshmain",
+      "library": "libreactnative.so",
+      "priorAuditRun": 47010595801,
+      "priorAuditArtifact": 15674730271,
+      "disposition": "rejected: non-isolated package com.bushmeshmain"
+    },
+    {
+      "worker": 1,
+      "sha": "1f7fe39d780c621f05ffe6187fe1016f1db84b58",
+      "run": 47011235709,
+      "id": 15675788901,
+      "digest": "6a3152ee871232429f72e74f5da7c91128094f8c123436f842ccf68336ee51ca",
+      "apk": "efd2cbdcaa1926517573b6036fc35e6ebe134884f515ee8a1e5db848c9ca9ff0",
+      "package": "com.bushmeshmain.vectorfeasibility",
+      "library": "libmaplibre.so",
+      "priorAuditRun": 47018007761,
+      "priorAuditArtifact": 15677442092,
+      "disposition": "static pass; originating glyph/sprite callback failure"
+    },
+    {
+      "worker": 3,
+      "sha": "0c1591fb0fdda39d7a71982e258e6f9b54f264ba",
+      "run": 47011859021,
+      "id": 15675144344,
+      "digest": "28e96d59178d4465906e6936c2dbcb20c8c5332ada7956108a2d07d90d377677",
+      "apk": "21465ec9ad016cd249491ed5143c107ace2b94471d5b5edb4c449d72c1d4db22",
+      "package": "com.bushmeshmain.routingfeasibility",
+      "library": "libvalhalla-wrapper.so",
+      "apk_member": "routingFeasibility-release.apk",
+      "priorAuditRun": 47018007761,
+      "priorAuditArtifact": 15677294644,
+      "disposition": "accepted isolated native research; superseded for current audit"
+    }
+  ],
+  "runtime": [
+    {
+      "worker": 3,
+      "sha": "d97e6b04c95a47d4db66f3ffd36631119d40d64a",
+      "run": 47019095666,
+      "id": 15678750450,
+      "digest": "386ee35c2e59d1e1c305b6d38740a9244431263a6a80eea5399c778eed5193ec",
+      "apk": "3882f85c407b0ef7dfbd7453581cfc652f9930bc917f5c86e7f5bdb6618398cf",
+      "apk_artifact": {
+        "worker": 3,
+        "sha": "d97e6b04c95a47d4db66f3ffd36631119d40d64a",
+        "run": 47019095666,
+        "id": 15678459432,
+        "digest": "043332ebab83c0b24aafc0483110473a66a41c2351068d1ac1e1bd234ef82771",
+        "apk": "3882f85c407b0ef7dfbd7453581cfc652f9930bc917f5c86e7f5bdb6618398cf",
+        "package": "com.bushmeshmain.routingfeasibility",
+        "library": "libvalhalla-wrapper.so",
+        "apk_member": "routingFeasibility-release.apk"
+      }
+    },
+    {
+      "worker": 4,
+      "sha": "693ed5e7eb6aa776c36ebf1679ce1f8c7eb2a919",
+      "run": 47013813819,
+      "id": 15676680370,
+      "digest": "4c6a402455e5f9448e24ad4a86959dbed4f3c227aefd1732082c09dd9bcb360d",
+      "apk": "20db94246f194aa9f4b41c946cf881748124147dd1ddada1fcaaadbba54bb107",
+      "apk_artifact": {
+        "worker": 4,
+        "sha": "693ed5e7eb6aa776c36ebf1679ce1f8c7eb2a919",
+        "run": 47013813819,
+        "id": 15677510250,
+        "digest": "01bdaf4ad312b2e60ad08a0c6741afe31cbec40690390e8068925d0cdcf501ba",
+        "apk": "20db94246f194aa9f4b41c946cf881748124147dd1ddada1fcaaadbba54bb107",
+        "package": "com.bushmeshmain.nodegpsdiagnostic",
+        "library": "libreactnative.so"
+      },
+      "input": {
+        "sha": "693ed5e7eb6aa776c36ebf1679ce1f8c7eb2a919",
+        "run": 47013813819,
+        "id": 15676167684,
+        "digest": "4ded2b2d139e8d7ed625d3a86afc441f0de56ddc833aff2c019ae0068f67d95c"
+      }
+    }
+  ],
+  "historical_failures": [
+    {
+      "worker": 1,
+      "sha": "e1da8373e2e7d524c836800f6a1ed5b2dfc49561",
+      "run": 47020040567,
+      "job": 143964839264,
+      "artifact": 15679940843,
+      "failure": "Actual labels pixels absent in instance 2: changed=0"
+    },
+    {
+      "worker": 2,
+      "sha": "34afcff91f165be8d9ee03fa2d7fea26fb4eb481",
+      "run": 47017231863,
+      "job": 143949645838,
+      "failure": "/usr/bin/sh: 1: set: Illegal option -o pipefail"
+    },
+    {
+      "worker": 2,
+      "sha": "f7480ca503a770e88b4b4a898fd3dfbe7d87862e",
+      "run": 47017893109,
+      "job": 143951914310,
+      "failure": "Foojay resolver plugin 0.5.0 resolution failed"
+    },
+    {
+      "worker": 3,
+      "sha": "d97e6b04c95a47d4db66f3ffd36631119d40d64a",
+      "run": 47019095740,
+      "job": 143956201957,
+      "artifact": 15678606949,
+      "failure": "generated entry point BuildConfig and unavailable BLE/safe area packages"
+    }
+  ],
+  "pending_followups": [
+    {
+      "worker": 2,
+      "sha": "66bd505561ea760678ae7f32b04bede075119488",
+      "run": 47028017095,
+      "status": "observed in progress"
+    },
+    {
+      "worker": 2,
+      "sha": "320c7b9016c5e7b42032da4004e0fc4cc6d5cf27",
+      "runs": [
+        47028364761,
+        47028364808
+      ],
+      "status": "newest observed candidate; native qualification pending"
+    },
+    {
+      "worker": 3,
+      "sha": "a01086d01184c34f9ec59faa946d3a704a7b2027",
+      "runs": [
+        47028284982,
+        47028284975
+      ],
+      "status": "newer bridge correction; not accepted pending completed exact artifact evidence"
+    }
+  ],
+  "physical_gps": {
+    "source": "Master Coordination user report; not independently observed or artifact-backed",
+    "sha": "693ed5e7eb6aa776c36ebf1679ce1f8c7eb2a919",
+    "artifact": 15677510250,
+    "device": "Galaxy S22+",
+    "node": "Heltec T114",
+    "firmware": "v1.14.1-467959c",
+    "build": "20-Mar-2026",
+    "protocol": 10,
+    "settings": {
+      "enabled": true,
+      "response_bytes": 6,
+      "elapsed_ms_approx": 317
+    },
+    "telemetry": {
+      "response_bytes": 23,
+      "elapsed_ms_approx": 187,
+      "coordinates_present": true
+    },
+    "display": {
+      "gps_on": true,
+      "fix": false,
+      "satellites": 0
+    },
+    "receiver_diagnostics": "blocked by protocol gate",
+    "navigation_eligible": false,
+    "phone_gps_acquired": true,
+    "displayed_age_seconds": -6.7,
+    "disposition": "partial physical communication and Android acquisition only; no qualified node fix; negative age unresolved"
+  }
+}

@@ -18,6 +18,7 @@ import {useOperationalFieldTracking} from './fieldLocation/useOperationalFieldTr
 import {OperationalMessageWindow, DEFAULT_OVERLAY_DURATION_MS, OVERLAY_DURATIONS_MS, type IncomingConvoyNotice} from './operationalMessageWindow';
 import {conversationKey, equalScope} from '../screens/radioMessenger/messengerModel';
 import {useConvoyWaypoints} from './navigation/ConvoyWaypointPanel';
+import type {MapCoordinate} from '../maps/offlineMapPacks';
 import type {ConvoyMapFix} from '../maps/convoyMapModel';
 import {bindingFor, bindingMatches, bindingScope, resolveMicrophoneChat, submitConvoyVoice, unresolvedVoiceSubmission} from './convoyVoiceSubmission';
 
@@ -42,10 +43,12 @@ function Choice({label, detail, selected, onPress, disabled = false}: {label: st
 
 /** Operational Convoy UI only. Uses the same radio catalogue, owning service,
  * encrypted journal and finite native dictation as Radio; no background listener. */
-export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel}: {
+export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel, destinationPanel}: {
   map: React.ReactElement<ConvoyMapProps>; nativeNavigationFix?: ConvoyMapFix | null; tripPanel?: React.ReactNode;
+  destinationPanel?: (coordinate: MapCoordinate | null, save: (coordinate: MapCoordinate) => Promise<boolean>, canSave: boolean) => React.ReactNode;
 }) {
   const navigation = useConvoyWaypoints(nativeNavigationFix, map.props.nowMs);
+  const [selectedDestination, setSelectedDestination] = useState<MapCoordinate | null>(null);
   const management = useChatManagement();
   const radio = useRadioConnection();
   const history = useBushMesh();
@@ -395,6 +398,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
         </View>
       </View> : null,
     waypointSavingEnabled: navigation.canSave,
+    onSelectDestination: destinationPanel ? coordinate => {setSelectedDestination(coordinate); changePage('navigation');} : undefined,
     navigationSummary: navigation.summary,
     onSaveWaypoint: coordinate => {
       changePage('navigation');
@@ -407,7 +411,7 @@ export function ConvoyOperationalMap({map, nativeNavigationFix = null, tripPanel
     settingsPanels: {
       radio: radioPanel, speech: <VoiceAudioSettings />, offline: <MapPackCatalogPanel />,
       gps: <><DeviceGpsSettingsPanel />{tracking.panel}</>,
-      navigation: <>{navigation.panel}{tripPanel}</>,
+      navigation: <>{destinationPanel?.(selectedDestination, navigation.save, navigation.canSave)}{navigation.panel}{tripPanel}</>,
       convoy: <View style={styles.panel}><Text style={styles.label}>Travel groups & vehicle profile</Text><Text style={styles.detail}>Create, join, change or leave a private travel group through Convoy selection. Private-channel participants are not authenticated members.</Text><Text style={styles.detail}>{tracking.sharing ? tracking.sharing.label : 'Vehicle location sharing is off'}</Text></View>,
       display: error ? <Text style={styles.detail}>{error}</Text> : null,
     },

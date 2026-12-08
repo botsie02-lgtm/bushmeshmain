@@ -23,6 +23,9 @@ jobs:
           mkdir -p qualification
           node src/convoy/sharedNavigation/qualification.cjs 2>&1 | tee qualification/bmnav.log
           node src/convoy/sharedNavigation/restartQualification.cjs 2>&1 | tee qualification/bmnav-restart.log
+      - name: Accepted Wave 5 security guard
+        if: success() || failure()
+        run: python3 tools/integration/wave5_security_gate.py
       - name: TypeScript
         if: success() || failure()
         run: |

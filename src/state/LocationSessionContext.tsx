@@ -42,6 +42,8 @@ import {useBushMesh} from './BushMeshContext';
 import {useConvoy} from './ConvoyContext';
 import {useRadioSession} from './RadioSessionContext';
 import {tripStore} from '../convoy/navigation/tripStore';
+import {androidPositionObservation, selectPositionV2} from '../location/PositionSourceCoordinator';
+import type {PositionObservationV2, SelectedPositionV2} from '../location/positionSourceContracts';
 
 export type LocationSessionStatus =
   | 'stopped'
@@ -67,6 +69,8 @@ type LocationSessionContextValue = {
   providerLabel: string | null;
   nativeSource: boolean;
   latestFix: BushMeshLocationFix | null;
+  /** Additive read-only canonical projection; existing Android lifecycle unchanged. */
+  selectedPosition: SelectedPositionV2;
   lastPlan: PositionPlanResult | null;
   transmittedPlanCount: number;
   rejectedFixCount: number;
@@ -121,6 +125,20 @@ export function LocationSessionProvider({
   const [providerLabel, setProviderLabel] = useState<string | null>(null);
   const [nativeSource,setNativeSource]=useState(false);
   const [latestFix, setLatestFix] = useState<BushMeshLocationFix | null>(null);
+  const [canonicalFix, setCanonicalFix] = useState<PositionObservationV2 | null>(null);
+  const [lastKnownCanonical, setLastKnownCanonical] = useState<PositionObservationV2 | null>(null);
+  const [positionClock, setPositionClock] = useState(0);
+  useEffect(() => {
+    if (!canonicalFix) return;
+    const timer = setInterval(() => {
+      setPositionClock(value => value + 1);
+      if (canonicalFix.fixAgeUpperBoundMs === null ||
+          canonicalFix.fixAgeUpperBoundMs + performance.now() - canonicalFix.receivedMonotonicMs > 5000) {
+        clearInterval(timer);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [canonicalFix]);
   const [lastPlan, setLastPlan] = useState<PositionPlanResult | null>(null);
   const [transmittedPlanCount, setTransmittedPlanCount] = useState(0);
   const [rejectedFixCount, setRejectedFixCount] = useState(0);
@@ -277,6 +295,7 @@ export function LocationSessionProvider({
   ]);
 
   const clearTrack = useCallback(() => {
+    setLastKnownCanonical(null);
     trackRecorderRef.current.clear();
     lastAcceptedFixTimestampRef.current = null;
     refreshTrackSnapshot();
@@ -307,6 +326,7 @@ export function LocationSessionProvider({
     stopProviderRef.current = null;
     plannerRef.current.reset();
     latestFixRef.current = null;
+    setCanonicalFix(null);
     setProviderLabel(null);
     setNativeSource(false);
     setLatestFix(null);
@@ -534,6 +554,7 @@ export function LocationSessionProvider({
       lastAcceptedFixTimestampRef.current =
         trackRecorderRef.current.snapshot().lastRecordedAtMs;
       latestFixRef.current = null;
+    setCanonicalFix(null);
       setProviderLabel(provider.label);
       setNativeSource(provider === androidGpsLocationProvider);
       setLatestFix(null);
@@ -546,6 +567,11 @@ export function LocationSessionProvider({
       stopProviderRef.current = provider.start(fix => {
         if (generation !== providerGeneration.current) return;
         handleFix(fix);
+        if (provider === androidGpsLocationProvider && latestFixRef.current === fix) {
+          const observation = androidPositionObservation(fix, generation, Date.now(), performance.now());
+          setCanonicalFix(observation);
+          if (observation.validity === 'valid') setLastKnownCanonical(observation);
+        }
         if (provider === androidGpsLocationProvider && fix.nativeVerified === true &&
             latestFixRef.current === fix) {
           tripStore.ingest(fix, true).catch(() => undefined);
@@ -553,6 +579,7 @@ export function LocationSessionProvider({
       }, error => {
         if (generation !== providerGeneration.current) return;
         nativeGpsRunning.current = false;
+        setCanonicalFix(null);
         tripStore.markGap();
         setStatus('error');
         setLastError(error.message);
@@ -599,12 +626,21 @@ export function LocationSessionProvider({
     startProvider(createDefaultSimulatedRoute());
   }, [startProvider]);
 
+  const selectedPosition = useMemo(() => selectPositionV2({
+    preference: 'android-phone', android: canonicalFix, historical: lastKnownCanonical,
+    generation: providerGeneration.current, revision: providerGeneration.current,
+    wall: Date.now(), monotonic: performance.now(),
+    // Re-evaluate age even if no new GPS callbacks arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [canonicalFix, lastKnownCanonical, positionClock, status]);
+
   const value = useMemo<LocationSessionContextValue>(
     () => ({
       status,
       providerLabel,
       nativeSource,
       latestFix,
+      selectedPosition,
       lastPlan,
       transmittedPlanCount,
       rejectedFixCount,
@@ -629,6 +665,7 @@ export function LocationSessionProvider({
       providerLabel,
       nativeSource,
       latestFix,
+      selectedPosition,
       lastPlan,
       transmittedPlanCount,
       rejectedFixCount,

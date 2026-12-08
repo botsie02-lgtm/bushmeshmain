@@ -1,0 +1,144 @@
+name: Worker 3 isolated React Native routing bridge
+on:
+  push:
+    branches: [feature/convoy-offline-navigation-v2]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: worker3-bridge-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  application:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - run: npm ci
+      - name: Full application regression
+        run: npm test -- --runInBand
+      - name: TypeScript
+        if: always()
+        run: npx tsc --noEmit
+      - name: ESLint
+        if: always()
+        run: npm run lint
+  bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47001359684
+          name: routing-high-country-5264dbd709d296fcdebc4e0fd2abd06fd774a61f
+          path: routing-output
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47011859021
+          name: routing-android-evidence-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
+          path: retained-routing-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47011859021
+          name: routing-native-symbols-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
+          path: retained-routing-symbols
+      - uses: actions/checkout@v4
+        with:
+          ref: 320c7b9016c5e7b42032da4004e0fc4cc6d5cf27
+          path: retained-regional-source
+          sparse-checkout: |
+            android/app/src/main/java/com/bushmeshmain/regional
+            tools/maps/v2/stage-routing-proof.py
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47001999432
+          name: high-country-search-feasibility-91fd27a27774b91235a834a81c23aaf15c7c5b14
+          path: retained-regional-search
+      - name: Stage graph and build isolated release APK
+        run: |
+          (cd routing-output && sha256sum -c SHA256SUMS)
+          echo '4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e  routing-output/graph.tar' | sha256sum -c
+          bash tools/routing/prepare-compatible-source.sh
+          mkdir -p android/routing-bridge/src/main/assets/routing
+          cp routing-output/{graph.tar,config.json,manifest.json} android/routing-bridge/src/main/assets/routing/
+          cp routing-evidence/{VALHALLA-COPYING,VALHALLA-MOBILE-LICENSE.md,VALHALLA-MODELS-LICENSE.md,OSM-LICENCES.txt} android/routing-bridge/src/main/assets/routing/
+          test "$(git -C retained-regional-source rev-parse HEAD)" = 320c7b9016c5e7b42032da4004e0fc4cc6d5cf27
+          python3 retained-regional-source/tools/maps/v2/stage-routing-proof.py routing-output retained-regional-search/manifest.json android/routing-bridge/src/androidTest/assets/regional-routing
+          sha256sum android/routing-bridge/src/androidTest/assets/regional-routing/manifest.json | tee routing-evidence/regional-routing-manifest.sha256
+          sha256sum package-lock.json retained-regional-source/android/app/src/main/java/com/bushmeshmain/regional/*.kt retained-regional-source/tools/maps/v2/stage-routing-proof.py > routing-evidence/autolink-source-fingerprints.txt
+          cd android
+          set -o pipefail
+          mkdir -p ../routing-evidence
+          bash ./gradlew :app:routingFingerprints :app:assembleDebug :app:assembleRelease :app:assembleReleaseAndroidTest -ProutingBridgeProof --no-daemon 2>&1 | tee ../routing-evidence/compatible-build.txt
+      - name: Retain generated autolinking and resolved dependency evidence
+        run: |
+          cp android/build/generated/autolinking/autolinking.json routing-evidence/
+          cp android/routing-bridge/build/generated/autolinking/src/main/java/com/facebook/react/{PackageList,ReactNativeApplicationEntryPoint}.java routing-evidence/
+          (cd android && bash ./gradlew :app:dependencies --configuration releaseRuntimeClasspath -ProutingBridgeProof --no-daemon) > routing-evidence/release-runtime-dependencies.txt
+      - name: Verify APK ABI and alignment
+        run: |
+          set -eo pipefail
+          mkdir -p routing-evidence
+          apk="$(find android/routing-bridge/build/outputs/apk/release -name '*.apk' -print -quit)"
+          test -f "$apk"
+          unzip -l "$apk" | tee routing-evidence/apk-inventory.txt
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            grep -F "lib/$abi/libvalhalla-wrapper.so" routing-evidence/apk-inventory.txt
+          done
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk" | tee routing-evidence/zipalign.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | tee routing-evidence/signature.txt
+          stat -c 'APK_BYTES %s' "$apk" | tee routing-evidence/apk-size.txt
+          sha256sum "$apk" | tee routing-evidence/APK-SHA256.txt
+          python3 tools/routing/check-elf.py "$apk" | tee routing-evidence/elf.txt
+          python3 tools/routing/inspect-bridge-apk.py "$apk" | tee routing-evidence/apk-payload.txt
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          script: bash tools/routing/run-bridge-proof.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-bridge-evidence-${{ github.sha }}
+          path: routing-evidence/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: routing-bridge-symbols-${{ github.sha }}
+          path: routing-symbols/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routing-bridge-apk-${{ github.sha }}
+          path: android/routing-bridge/build/outputs/apk/release/*.apk
+          if-no-files-found: error
