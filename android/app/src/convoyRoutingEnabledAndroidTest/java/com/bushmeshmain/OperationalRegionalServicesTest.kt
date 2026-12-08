@@ -1,0 +1,43 @@
+package com.bushmeshmain
+
+import androidx.test.platform.app.InstrumentationRegistry
+import com.bushmeshmain.regional.BundledRegionalAssets
+import com.bushmeshmain.regional.RegionalDestinationSearch
+import com.bushmeshmain.regional.RegionalPackageStore
+import com.bushmeshmain.routingfeasibility.RoutingBackend
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class OperationalRegionalServicesTest {
+    @Test fun bundledSearchAndActualRouting() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        BundledRegionalAssets.search(context).use { lease ->
+            assertEquals("Bright",RegionalDestinationSearch.search(lease,"Bright").first().name)
+            assertTrue(RegionalDestinationSearch.search(lease,"Blue Rag Range").isNotEmpty())
+        }
+        val backend = RoutingBackend(context,BundledRoutingGraphSource(context))
+        fun await(submit: ((Result<JSONObject>)->Unit)->Long): JSONObject {
+            val latch=CountDownLatch(1)
+            var result: Result<JSONObject>?=null
+            submit { result=it; latch.countDown() }
+            assertTrue("Native operation timed out",latch.await(60,TimeUnit.SECONDS))
+            return checkNotNull(result).getOrThrow()
+        }
+        try {
+            assertEquals(BundledRegionalAssets.ROUTING_SHA,await { backend.readiness(it) }.getString("manifestSha256"))
+            val route=await { backend.routeLocations(listOf(Pair(-37.053,146.088),Pair(-37.1031962,146.2501845)),false,it) }
+            assertEquals(RoutingBackend.GRAPH_SHA,route.getString("graphSha256"))
+            assertTrue(route.getDouble("distanceMeters")>1000)
+            assertTrue(route.getJSONArray("geometry").length()>2)
+            assertNull(RegionalPackageStore.acquire(context.filesDir,BundledRegionalAssets.ROUTING_ID))
+            assertFalse(RegionalPackageStore.remove(context.filesDir,BundledRegionalAssets.ROUTING_ID))
+            assertEquals("released",await { backend.releaseGraph(it) }.getString("state"))
+        } finally {
+            backend.close()
+            assertTrue(backend.awaitClosed(60000))
+        }
+    }
+}

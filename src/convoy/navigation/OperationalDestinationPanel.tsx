@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {ActiveDrivingGuidance, DestinationSheet, OfflineDestinationSearch, PositionIndicator, RoutePreview} from '../navigationUI/NavigationPresentation';
 import {projectCoordinateEntry, projectPosition} from '../navigationUI/presentationAdapters';
@@ -8,6 +8,7 @@ import {useLocationSession} from '../../state/LocationSessionContext';
 import {useRouteSession} from '../../state/RouteSessionContext';
 import {eligibleNavigationFix} from '../../navigation/navigationEligibility';
 import {navigationInput} from '../../state/CanonicalRouteSessionProvider';
+import {createRegionalSearchPort, type NativeDestination} from '../../native/NativeRegionalSearch';
 import {colors} from '../../theme/colors';
 
 type Selection = {coordinate: MapCoordinate; name: string | null; detail: string};
@@ -19,6 +20,30 @@ export function OperationalDestinationPanel({mapSelection, save, canSave}: {
   const [selection, setSelection] = useState<Selection | null>(() => mapSelection ? {coordinate: mapSelection, name: null, detail: 'Selected map centre'} : null);
   const [query, setQuery] = useState('');
   const [message, setMessage] = useState('');
+  const searchPort = useMemo(createRegionalSearchPort, []);
+  const [searchReady, setSearchReady] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [rows, setRows] = useState<NativeDestination[]>([]);
+  useEffect(() => {
+    let active = true;
+    if (searchPort) void searchPort.ready().then(ready => {if (active) setSearchReady(ready);}).catch(() => undefined);
+    return () => {active = false;};
+  }, [searchPort]);
+  useEffect(() => {
+    let active = true;
+    setRows([]);
+    setSearchError(null);
+    setSearching(!!searchQuery.trim() && searchReady);
+    if (!searchPort || !searchReady || !searchQuery.trim()) return () => {active = false;};
+    const timer = setTimeout(() => {
+      void searchPort.search(searchQuery).then(next => {if (active) setRows(next);})
+        .catch(() => {if (active) setSearchError('Verified offline search unavailable');})
+        .finally(() => {if (active) setSearching(false);});
+    }, 300);
+    return () => {active = false; clearTimeout(timer);};
+  }, [searchPort, searchReady, searchQuery]);
   useEffect(() => {
     if (mapSelection) setSelection({coordinate: mapSelection, name: null, detail: 'Selected map centre'});
   }, [mapSelection]);
@@ -31,8 +56,11 @@ export function OperationalDestinationPanel({mapSelection, save, canSave}: {
   const parsed = projectCoordinateEntry(query, parseDestinationCoordinate);
   return <View style={{gap: 8}}>
     <PositionIndicator appearance="night" {...position} />
-    <OfflineDestinationSearch appearance="night" query="" onQueryChange={() => undefined} available={false}
-      unavailableReason="Verified offline search bridge not installed" searching={false} rows={[]} />
+    <OfflineDestinationSearch appearance="night" query={searchQuery} onQueryChange={value => setSearchQuery(value.slice(0,240))}
+      available={searchReady} unavailableReason="Verified High Country search data unavailable" searching={searching} error={searchError}
+      rows={rows.map(row => ({key: row.id, title: row.name, detail: [row.category,row.locality,row.locationKind,'Access: '+row.access].filter(Boolean).join(' · '),
+        select: {onPress: () => {setSelection({coordinate:{latitude:row.latitude,longitude:row.longitude},name:row.name,
+          detail: row.locationKind+' · Access: '+row.access+' · High Country offline index'});setMessage('');}}}))} />
     <Text style={{color: colors.textPrimary}}>Enter latitude, longitude</Text>
     <TextInput accessibilityLabel="Destination coordinates" value={query} onChangeText={setQuery}
       autoCorrect={false} maxLength={80} placeholder="-37.05, 146.09" placeholderTextColor={colors.textSecondary}
@@ -55,7 +83,7 @@ export function OperationalDestinationPanel({mapSelection, save, canSave}: {
       close={{onPress: () => {void route.clearRoute();}}} /> : null}
     {route.navigating || route.status === 'arrived' ? <ActiveDrivingGuidance appearance="night"
       progress={route.progress} routingAvailable={!!route.engineInfo} positionEligible={!!fix}
-      remainingDurationSeconds={null} statusDetail={route.errorMessage}
+      remainingDurationSeconds={route.progress?.estimatedRemainingDurationSeconds ?? null} statusDetail={route.errorMessage}
       cancel={{onPress: () => {void route.clearRoute();}}} /> : null}
     {route.errorMessage || message ? <Text accessibilityLiveRegion="polite" style={{color: colors.textPrimary}}>{route.errorMessage || message}</Text> : null}
   </View>;

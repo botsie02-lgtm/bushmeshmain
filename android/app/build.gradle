@@ -55,7 +55,19 @@ if (nodeGpsDiagnostic && project.hasProperty("radioRedesignFieldTest")) {
     throw new GradleException("Diagnostic and radio field-test identities are mutually exclusive.")
 }
 
+def convoyNativeRouting = project.hasProperty("convoyNativeRouting")
+if (convoyNativeRouting && (nodeGpsDiagnostic || project.hasProperty("radioRedesignFieldTest"))) {
+    throw new GradleException("Integrated native routing build must not reuse a diagnostic identity")
+}
+
 android {
+    sourceSets.main.java.srcDirs += [convoyNativeRouting ? 'src/convoyRoutingEnabled/java' : 'src/convoyRoutingDisabled/java']
+    if (convoyNativeRouting) {
+        sourceSets.main.java.srcDirs += ['../routing-feasibility/build/compat-source/operational', '../routing-feasibility/build/compat-source/wrapper', '../routing-feasibility/build/compat-source/models', '../routing-feasibility/build/compat-source/config']
+        sourceSets.main.resources.srcDirs += ['../routing-feasibility/build/compat-source/resources']
+        sourceSets.main.jniLibs.srcDirs += ['../routing-feasibility/build/compat-source/jniLibs']
+        sourceSets.androidTest.java.srcDirs += ['src/convoyRoutingEnabledAndroidTest/java']
+    }
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
@@ -107,6 +119,12 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    if (convoyNativeRouting) {
+        implementation("org.jetbrains.kotlin:kotlin-stdlib:2.1.20")
+        implementation("com.stadiamaps:osrm-openapi:0.0.10")
+        implementation("com.squareup.moshi:moshi-kotlin:1.15.1")
+        implementation("com.squareup.moshi:moshi-adapters:1.15.1")
+    }
 
     // Android Auto messaging notifications are built on NotificationCompat,
     // MessagingStyle, Person and RemoteInput from AndroidX Core.
@@ -121,6 +139,19 @@ dependencies {
         implementation("com.facebook.react:hermes-android")
     } else {
         implementation jscFlavor
+    }
+}
+
+if (convoyNativeRouting) {
+    tasks.matching { it.name == 'preBuild' }.configureEach {
+        doFirst {
+            ['RoutingBackend.kt','RoutingGraphLease.kt','BushMeshRoutingModule.kt'].each { name ->
+                if (!file("../routing-feasibility/build/compat-source/operational/$name").isFile()) throw new GradleException("Missing verified routing source: $name")
+            }
+            ['arm64-v8a','armeabi-v7a','x86_64','x86'].each { abi ->
+                if (!file("../routing-feasibility/build/compat-source/jniLibs/$abi/libvalhalla-wrapper.so").isFile()) throw new GradleException("Missing native routing ABI: $abi")
+            }
+        }
     }
 }
 

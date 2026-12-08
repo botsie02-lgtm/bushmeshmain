@@ -92,6 +92,20 @@ jobs:
           run-id: 47001359684
           name: routing-high-country-5264dbd709d296fcdebc4e0fd2abd06fd774a61f
           path: retained-routing
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47011859021
+          name: routing-android-evidence-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
+          path: retained-routing-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47011859021
+          name: routing-native-symbols-0c1591fb0fdda39d7a71982e258e6f9b54f264ba
+          path: retained-routing-symbols
       - name: Stage exact graph and configuration for qualification only
         run: |
           python3 tools/maps/v2/stage-routing-proof.py retained-routing android/app/src/androidTest/assets/regional-proof/search/manifest.json android/app/src/androidTest/assets/regional-proof/routing
@@ -149,16 +163,42 @@ jobs:
           (cd generated-maps && sha256sum -c australia.sha256 && sha256sum -c melbourne.sha256 && sha256sum -c high-country.sha256)
           mkdir -p android/app/src/main/assets/bushmesh-maps
           cp generated-maps/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
+      - name: Stage exact integrated regional assets and Valhalla native sources
+        run: |
+          set -euo pipefail
+          echo 'e3cc1521a9641fbafa56541e661db49b56075b69479f0b342041b3e819760e5e  android/app/src/androidTest/assets/regional-proof/routing/manifest.json' | sha256sum -c
+          mkdir -p android/app/src/main/assets/bushmesh-regional
+          cp -r android/app/src/androidTest/assets/regional-proof/{search,routing} android/app/src/main/assets/bushmesh-regional/
+          mv retained-routing routing-output
+          bash tools/routing/prepare-compatible-source.sh
+          target=android/routing-feasibility/build/compat-source/operational
+          mkdir -p "$target"
+          cp android/routing-feasibility/src/main/java/com/bushmeshmain/routingfeasibility/{RoutingBackend.kt,RoutingGraphLease.kt} "$target/"
+          cp android/routing-bridge/src/main/java/com/bushmeshmain/routingfeasibility/BushMeshRoutingModule.kt "$target/"
+          cp routing-evidence/{VALHALLA-COPYING,VALHALLA-MOBILE-LICENSE.md,VALHALLA-MODELS-LICENSE.md,OSM-LICENCES.txt} android/app/src/main/assets/bushmesh-regional/routing/
+          sha256sum "$target"/*.kt | tee routing-evidence/operational-bridge-inputs.txt
       - name: Resolve unchanged Gradle toolchain with bounded repository retry
         run: bash tools/maps/v2/gradle-preflight.sh
       - name: Compile baseline debug app and regional instrumentation
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -PconvoyNativeRouting --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
       - name: Compile release APK with unchanged raster integrity gate
         working-directory: android
-        run: ./gradlew :app:assembleRelease --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
+        run: ./gradlew :app:assembleRelease -PconvoyNativeRouting --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
+      - name: Inspect actual integrated native binary and ABI alignment
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          unzip -l "$apk" | tee routing-evidence/integrated-apk-inventory.txt
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            grep -F "lib/$abi/libvalhalla-wrapper.so" routing-evidence/integrated-apk-inventory.txt
+          done
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk" | tee routing-evidence/integrated-zipalign.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | tee routing-evidence/integrated-signature.txt
+          sha256sum "$apk" | tee routing-evidence/integrated-apk-sha.txt
+          python3 tools/routing/check-elf.py "$apk" | tee routing-evidence/integrated-elf.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -172,7 +212,7 @@ jobs:
           arch: x86_64
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: bash tools/maps/v2/run-native-proof.sh
+          script: bash tools/maps/v2/run-native-proof.sh && bash tools/routing/run-operational-regional-proof.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -185,4 +225,6 @@ jobs:
             regional-restart-prepare.txt
             regional-restart-verify.txt
             regional-logcat.txt
+            operational-regional-proof.txt
+            routing-evidence/
           if-no-files-found: ignore
