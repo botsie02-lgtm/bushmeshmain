@@ -205,22 +205,56 @@ class VectorFeasibilityUiTest {
           }
           return checkNotNull(b){"TextureView returned no rendered pixels"}
         }
-        fun nextFrame(ids:List<String>,hidden:Boolean,action:()->Unit){
+        // Native 13.6.1 Map::Impl::onDidFinishRenderingFrame emits Full
+        // even when placement/fade needs another repaint. The map-idle
+        // event follows only when those transitions have finished. Capture
+        // against that state, never accept the first nonempty feature query.
+        // Do not poll for positive pixels or force repeated repaints.
+        fun geographicIdle(stage:String,action:()->Unit):Int{
+          val idle=CountDownLatch(1)
           var before=0
-          i.runOnMainSync{sameGeneration();assertTrue("Detail camera changed",detailCameraMatches());before=e.fullFrames;action();map.triggerRepaint()}
-          val deadline=SystemClock.uptimeMillis()+10000
-          var done=false
-          while(!done&&SystemClock.uptimeMillis()<deadline){
+          var idleFrame=0
+          val listener=MapView.OnDidBecomeIdleListener{
+            sameGeneration()
+            if(detailCameraMatches()&&e.lastFrameFully&&e.fullFrames>before){
+              idleFrame=e.fullFrames
+              idle.countDown()
+            }
+          }
+          try{
             i.runOnMainSync{
               sameGeneration()
-              val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
-              val queryEmpty=map.queryRenderedFeatures(rect,*ids.toTypedArray()).isEmpty()
-              done=detailCameraMatches() && e.lastFrameFully && e.fullFrames>before && queryEmpty==hidden
-              if(!done)map.triggerRepaint()
+              assertTrue("Detail camera changed",detailCameraMatches())
+              before=e.fullFrames
+              v.addOnDidBecomeIdleListener(listener)
+              Log.i("BushMeshVectorTest","GEOGRAPHIC_IDLE_COMMAND name=$name stage=$stage instance=${e.instance} epoch=$styleEpoch floor=$before elapsedNanos=${SystemClock.elapsedRealtimeNanos()}")
+              action()
+              map.triggerRepaint()
             }
-            if(!done)SystemClock.sleep(100)
+            val settled=idle.await(10,TimeUnit.SECONDS)
+            i.runOnMainSync{
+              sameGeneration()
+              Log.i("BushMeshVectorTest","GEOGRAPHIC_IDLE_READBACK name=$name stage=$stage instance=${e.instance} epoch=$styleEpoch floor=$before idleFrame=$idleFrame frame=${e.fullFrames} fully=${e.lastFrameFully} settled=$settled camera=${map.cameraPosition} elapsedNanos=${SystemClock.elapsedRealtimeNanos()}")
+              assertTrue("Geographic $stage requires post-action native map idle",
+                settled&&detailCameraMatches()&&e.lastFrameFully&&idleFrame>before)
+            }
+            return before
+          }finally{
+            i.runOnMainSync{v.removeOnDidBecomeIdleListener(listener)}
           }
-          assertTrue("Expected full native frame after layer visibility change",done)
+        }
+        fun nextFrame(ids:List<String>,hidden:Boolean,action:()->Unit){
+          val before=geographicIdle("${ids.joinToString(",")}:${if(hidden)"hidden" else "restored"}",action)
+          // Independent original rendered-feature gate, now after idle.
+          // Neither the idle event nor a later SDK capture substitutes for it.
+          i.runOnMainSync{
+            sameGeneration()
+            val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+            val rendered=map.queryRenderedFeatures(rect,*ids.toTypedArray())
+            Log.i("BushMeshVectorTest","GEOGRAPHIC_VISIBILITY_READBACK name=$name ids=$ids hidden=$hidden frame=${e.fullFrames} features=${rendered.map{it.getProperty("name")}.distinct()}")
+            assertTrue("Expected full native frame after layer visibility change",
+              detailCameraMatches()&&e.lastFrameFully&&e.fullFrames>before&&rendered.isEmpty()==hidden)
+          }
         }
         fun saveImage(kind:String,state:String,b:Bitmap){
           File(output,"$name-$kind-$state.png").outputStream().use{assertTrue(b.compress(Bitmap.CompressFormat.PNG,100,it))}
@@ -540,9 +574,23 @@ class VectorFeasibilityUiTest {
         // A genuine road layer is the positive capture/visibility control, not a synthetic symbol.
         val roadIds=if(planetiler)listOf("roads","major-roads","tracks") else listOf("roads")
         for((kind,ids) in listOf("roads-control" to roadIds,"labels" to labelIds,"sprites" to spriteIds)){
+          geographicIdle("$kind-visible"){}
+          fun captureReadback(state:String,texture:Bitmap,sdk:Bitmap){
+            // Record actual paired-image disagreement, not a replacement
+            // criterion. Keep independent original hide/restore comparisons.
+            val disagreement=diff(texture,sdk)
+            i.runOnMainSync{
+              sameGeneration()
+              assertTrue("Paired capture must retain detail camera",detailCameraMatches())
+              val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+              val placed=map.queryRenderedFeatures(rect,*ids.toTypedArray()).map{it.getProperty("name")}.distinct()
+              Log.i("BushMeshVectorTest","GEOGRAPHIC_CAPTURE_PAIR name=$name kind=$kind state=$state instance=${e.instance} epoch=$styleEpoch frame=${e.fullFrames} fully=${e.lastFrameFully} textureVsSdk=$disagreement placed=$placed elapsedNanos=${SystemClock.elapsedRealtimeNanos()}")
+            }
+          }
           val original=stableImage()
           saveImage(kind,"visible",original)
           val sdkOriginal=snapshot(kind,"visible")
+          captureReadback("visible",original,sdkOriginal)
           val visibility=mutableMapOf<String,String>()
           try{
             nextFrame(ids,true){
@@ -563,6 +611,7 @@ class VectorFeasibilityUiTest {
             val hidden=stableImage()
             saveImage(kind,"hidden",hidden)
             val sdkHidden=snapshot(kind,"hidden")
+            captureReadback("hidden",hidden,sdkHidden)
             val sdkChanged=try{diff(sdkOriginal,sdkHidden)}finally{sdkHidden.recycle()}
             val changed=try{diff(original,hidden)}finally{hidden.recycle()}
             nextFrame(ids,false){
@@ -572,6 +621,7 @@ class VectorFeasibilityUiTest {
             val restored=stableImage()
             saveImage(kind,"restored",restored)
             val sdkRestored=snapshot(kind,"restored")
+            captureReadback("restored",restored,sdkRestored)
             val sdkRestoredDiff=try{diff(sdkOriginal,sdkRestored)}finally{sdkRestored.recycle()}
             val restoredDiff=try{diff(original,restored)}finally{restored.recycle()}
             Log.i("BushMeshVectorTest","PIXEL_COMPARISON "+name+" instance="+e.instance+" kind="+kind+" textureChanged="+changed+" textureRestored="+restoredDiff+" sdkChanged="+sdkChanged+" sdkRestored="+sdkRestoredDiff)
