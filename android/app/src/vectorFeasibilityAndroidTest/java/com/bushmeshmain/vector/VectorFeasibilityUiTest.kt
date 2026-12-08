@@ -60,6 +60,7 @@ class VectorFeasibilityUiTest {
       frames.add(metrics.getMetric(FrameMetrics.TOTAL_DURATION))
     }
     i.runOnMainSync{activity.window.addOnFrameMetricsAvailableListener(listener,Handler(thread.looper))}
+    var failureTeardown: (() -> Unit)? = null
     try {
       fun text(tag:String):String {
         var result=""
@@ -113,6 +114,26 @@ class VectorFeasibilityUiTest {
           SystemClock.sleep(150)
         }
         error("Missing enabled control "+label)
+      }
+      // On an assertion failure, use the same normal React unmount and
+      // native post-destruction acknowledgement as the fallback test.
+      // Finishing an Activity alone is asynchronous; AndroidJUnitRunner may
+      // force-stop the process before the wrapper's disposal completes.
+      failureTeardown={
+        if(VectorRenderLeaseRegistry.activeCount()>0){
+          tap("Missing package")
+          await("vector-status"){it.startsWith("RASTER_FALLBACK")}
+        }
+        val until=SystemClock.uptimeMillis()+15000
+        var live=-1
+        do{
+          i.runOnMainSync{live=VectorNativeObserver.liveCount()}
+          if(live==0&&VectorRenderLeaseRegistry.activeCount()==0)break
+          SystemClock.sleep(100)
+        }while(SystemClock.uptimeMillis()<until)
+        assertEquals("Failure teardown must destroy actual native map",0,live)
+        assertEquals("Failure teardown must close all actual leases",0,VectorRenderLeaseRegistry.activeCount())
+        Log.i("BushMeshVectorTest","FAILURE_TEARDOWN_PASS live=$live leases="+VectorRenderLeaseRegistry.activeCount())
       }
       fun ready(previous:String=""):String=await("vector-status"){it.startsWith("VECTOR_READY")&&it!=previous}
       fun requireOverviewEvidence(status:String){
@@ -465,7 +486,6 @@ class VectorFeasibilityUiTest {
           }
           fence("baseline"){}
           i.runOnMainSync{
-            assertTrue("Actual named campsite must be rendered: $expected",named())
             val source=checkNotNull(map.style?.getSource("region") as? VectorSource)
             val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
             val pois=source.querySourceFeatures(arrayOf("poi"),null).mapNotNull{f->
@@ -473,8 +493,11 @@ class VectorFeasibilityUiTest {
               val xy=map.projection.toScreenLocation(LatLng(p.latitude(),p.longitude()))
               if(rect.contains(xy.x,xy.y))f.getProperty("name")?.asString?:f.getProperty("subclass")?.asString else null
             }.distinct()
+            val placed=map.queryRenderedFeatures(rect,"camp-icons").map{it.getProperty("name")?.asString}.distinct()
             Log.i("BushMeshVectorTest","CAMP_VIEWPORT name=$name viewport=$viewport expected=$expected sourcePoiCount=${pois.size} camera=${map.cameraPosition}")
+            Log.i("BushMeshVectorTest","CAMP_BASELINE_READBACK name=$name viewport=$viewport instance=${e.instance} epoch=$styleEpoch frame=${e.fullFrames} fully=${e.lastFrameFully} sourceNames=$pois placedNames=$placed errors=${e.errors}")
             assertTrue("Expected real source campsite",expected in pois)
+            assertTrue("Actual named campsite must be rendered: $expected",named())
           }
           for(part in listOf("icon","text")){
             fun opacity(value:Float){
@@ -567,8 +590,59 @@ class VectorFeasibilityUiTest {
           try{
             detailLatitude=-37.088489620833734
             detailLongitude=146.57229959964752
-            i.runOnMainSync{map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(detailLatitude,detailLongitude),14.0))}
+            // MapLibre Native 13.6.1 provides a map-idle notification distinct
+            // from camera idle and frame completion. Register BEFORE the
+            // camera command. Do not drive continuous repaints while waiting
+            // for idle or call snapshot from its callback (SDK warns of
+            // recursive idle callbacks). No positive-hit retry is used:
+            // the independent source, placement and pixel assertions follow.
+            val idle=CountDownLatch(1)
+            var floor=0
+            var idleFrame=0
+            val listener=MapView.OnDidBecomeIdleListener{
+              sameGeneration()
+              if(detailCameraMatches()&&e.lastFrameFully&&e.fullFrames>floor){
+                idleFrame=e.fullFrames
+                Log.i("BushMeshVectorTest","SPARSE_MAP_IDLE name=$name instance=${e.instance} epoch=$styleEpoch floor=$floor frame=$idleFrame camera=${map.cameraPosition} elapsedNanos=${SystemClock.elapsedRealtimeNanos()}")
+                idle.countDown()
+              }
+            }
+            i.runOnMainSync{
+              sameGeneration()
+              floor=e.fullFrames
+              v.addOnDidBecomeIdleListener(listener)
+              Log.i("BushMeshVectorTest","SPARSE_CAMERA_COMMAND name=$name instance=${e.instance} epoch=$styleEpoch floor=$floor elapsedNanos=${SystemClock.elapsedRealtimeNanos()} target=$detailLatitude,$detailLongitude")
+              map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(detailLatitude,detailLongitude),14.0))
+            }
+            try{
+              val settled=idle.await(10,TimeUnit.SECONDS)
+              i.runOnMainSync{
+                sameGeneration()
+                val rect=android.graphics.RectF(0f,0f,v.width.toFloat(),v.height.toFloat())
+                val source=checkNotNull(map.style?.getSource("region") as? VectorSource)
+                val candidates=source.querySourceFeatures(arrayOf("poi"),null).mapNotNull{f->
+                  val p=f.geometry() as? Point?:return@mapNotNull null
+                  val xy=map.projection.toScreenLocation(LatLng(p.latitude(),p.longitude()))
+                  if(rect.contains(xy.x,xy.y))"${f.getProperty("name")}@${xy.x},${xy.y}" else null
+                }.distinct()
+                val placed=map.queryRenderedFeatures(rect,"camp-icons").map{it.getProperty("name")}.distinct()
+                Log.i("BushMeshVectorTest","SPARSE_IDLE_READBACK name=$name instance=${e.instance} epoch=$styleEpoch idle=$settled floor=$floor idleFrame=$idleFrame frame=${e.fullFrames} fully=${e.lastFrameFully} camera=${map.cameraPosition} candidates=$candidates placed=$placed errors=${e.errors}")
+                assertTrue("Sparse camera requires actual post-move map idle",settled&&detailCameraMatches()&&idleFrame>floor)
+              }
+            }finally{
+              i.runOnMainSync{v.removeOnDidBecomeIdleListener(listener)}
+            }
             verifyCampsite("sparse","King Hut - Alpine NP")
+          }catch(t:Throwable){
+            // Capture the failing viewport BEFORE the camera restoration.
+            // Evidence collection must not mask the original assertion.
+            runCatching{
+              val actual=image()
+              try{saveImage("camp-sparse","failure-texture",actual)}
+              finally{actual.recycle()}
+              snapshot("camp-sparse","failure").recycle()
+            }.onFailure{Log.e("BushMeshVectorTest","SPARSE_FAILURE_CAPTURE_ERROR",it)}
+            throw t
           }finally{
             detailLatitude=-37.053;detailLongitude=146.085
             i.runOnMainSync{map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(detailLatitude,detailLongitude),14.0))}
@@ -880,6 +954,11 @@ class VectorFeasibilityUiTest {
     } catch(e:Throwable){
       i.uiAutomation.takeScreenshot()?.let{bmp->
         try{File(output,"vector-failure.png").outputStream().use{bmp.compress(Bitmap.CompressFormat.PNG,100,it)}}finally{bmp.recycle()}
+      }
+      try{failureTeardown?.invoke()}
+      catch(cleanup:Throwable){
+        Log.e("BushMeshVectorTest","FAILURE_TEARDOWN_INCOMPLETE",cleanup)
+        e.addSuppressed(cleanup)
       }
       throw e
     } finally{
