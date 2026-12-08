@@ -34,16 +34,16 @@ function Copy({children, palette, heading = false, warning = false}: {
   </Text>;
 }
 
-function Action({label, action, palette, primary = false, blocked, selected}: {
+function Action({label, action, palette, primary = false, blocked, selected, testID}: {
   label: string; action?: PresentationAction; palette: Palette;
-  primary?: boolean; blocked?: string | null; selected?: boolean;
+  primary?: boolean; blocked?: string | null; selected?: boolean; testID?: string;
 }) {
   if (!action) return null;
   const reason = blocked || action.disabledReason;
   const disabled = !!reason;
   const filled = primary && !disabled;
   return <View style={styles.actionGroup}>
-    <TouchableOpacity accessibilityRole="button" accessibilityLabel={label}
+    <TouchableOpacity testID={testID} accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{disabled, ...(selected !== undefined ? {selected} : {})}}
       accessibilityHint={reason || undefined}
       disabled={disabled}
@@ -108,8 +108,8 @@ export function OfflineDestinationSearch({appearance, query, onQueryChange, avai
       : searching ? <Copy palette={palette}>Searching offline…</Copy>
       : error ? <Copy palette={palette} warning>{error}</Copy>
       : query.trim() && rows.length === 0 ? <Copy palette={palette}>No offline results</Copy>
-      : query.trim() ? rows.map(row => <View key={row.key} style={styles.result}>
-        <Action label={row.title} action={row.select} palette={palette}/>
+      : query.trim() ? rows.map((row, index) => <View key={row.key} style={styles.result}>
+        <Action testID={'offline-destination-result-' + index} label={row.title} action={row.select} palette={palette}/>
         {row.detail ? <Copy palette={palette}>{row.detail}</Copy> : null}
       </View>) : null}
   </Section>;

@@ -165,15 +165,18 @@ jobs:
           mkdir -p android/app/src/main/assets/bushmesh-maps
           cp generated-maps/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
 
+      - name: Resolve pinned Gradle toolchain with bounded repository retry
+        run: bash tools/maps/v2/gradle-preflight.sh
+
       - name: Android debug compile
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
 
       - name: Native JVM fixtures (raster; future security providers must add tests)
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
 
       - name: Record debug APK SHA-256
         working-directory: android/app/build/outputs/apk/debug
@@ -197,9 +200,9 @@ jobs:
         working-directory: android
         run: |
           if [[ "$GITHUB_REF" == 'refs/heads/integration/bushmesh-convoy-complete-v1' || "$GITHUB_REF" == 'refs/heads/feature/unified-application-settings-v1' ]]; then
-            ./gradlew :app:assembleRelease -PradioRedesignFieldTest --no-daemon
+            ./gradlew :app:assembleRelease -PradioRedesignFieldTest --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
           else
-            ./gradlew assembleRelease --no-daemon
+            ./gradlew assembleRelease --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
           fi
 
       - name: Verify VIEW PACK is embedded in standalone APK bytecode
@@ -256,3 +259,11 @@ jobs:
             android/app/build/outputs/apk/release/ACCEPTED-MAP-SOURCE.txt
           if-no-files-found: error
           retention-days: 14
+
+      - name: Retain Gradle repository resolution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: general-ci-gradle-preflight-${{ github.sha }}
+          path: regional-gradle-preflight-*.txt
+          if-no-files-found: ignore

@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useState} from 'react';
-import {Text, TextInput, TouchableOpacity, View} from 'react-native';
+import {Keyboard, Text, TextInput, TouchableOpacity, View} from 'react-native';
 import {ActiveDrivingGuidance, DestinationSheet, OfflineDestinationSearch, PositionIndicator, RoutePreview} from '../navigationUI/NavigationPresentation';
 import {projectCoordinateEntry, projectPosition} from '../navigationUI/presentationAdapters';
 import {parseDestinationCoordinate} from '../../maps/search/offlineDestinationTypes';
@@ -54,29 +54,37 @@ export function OperationalDestinationPanel({mapSelection, save, canSave, return
     route.status === 'planning' ? 'Route calculation in progress' :
     !route.engineInfo ? 'Verified offline routing graph unavailable' : !fix ? 'Fresh phone GPS required' : null;
   const parsed = projectCoordinateEntry(query, parseDestinationCoordinate);
+  // Selection is independent of the search query and IME lifecycle. Commit
+  // the actual row first, collapse results, and explicitly dismiss input.
+  const selectDestination = (next: Selection) => {
+    setSelection(next);
+    setMessage('');
+    setSearchQuery('');
+    Keyboard.dismiss();
+  };
   return <View style={{gap: 8}}>
     <PositionIndicator appearance="night" {...position} />
     <OfflineDestinationSearch appearance="night" query={searchQuery} onQueryChange={value => setSearchQuery(value.slice(0,240))}
       available={searchReady} unavailableReason="Verified High Country search data unavailable" searching={searching} error={searchError}
       rows={rows.map(row => ({key: row.id, title: row.name, detail: [row.category,row.locality,row.locationKind,'Access: '+row.access].filter(Boolean).join(' · '),
-        select: {onPress: () => {setSelection({coordinate:{latitude:row.latitude,longitude:row.longitude},name:row.name,
-          detail: row.locationKind+' · Access: '+row.access+' · High Country offline index'});setMessage('');}}}))} />
+        select: {onPress: () => selectDestination({coordinate:{latitude:row.latitude,longitude:row.longitude},name:row.name,
+          detail: row.locationKind+' · Access: '+row.access+' · High Country offline index'})}}))} />
     <Text style={{color: colors.textPrimary}}>Enter latitude, longitude</Text>
     <TextInput accessibilityLabel="Destination coordinates" value={query} onChangeText={setQuery}
       autoCorrect={false} maxLength={80} placeholder="-37.05, 146.09" placeholderTextColor={colors.textSecondary}
       style={{color: colors.textPrimary, borderColor: colors.border, borderWidth: 1, minHeight: 48, padding: 8}} />
-    <TouchableOpacity accessibilityRole="button" accessibilityLabel="Select entered coordinates"
+    <TouchableOpacity testID="operational-select-coordinates" accessibilityRole="button" accessibilityLabel="Select entered coordinates"
       accessibilityState={{disabled: !parsed}} disabled={!parsed} onPress={() => {
-        if (parsed) {setSelection({...parsed, detail: 'User-entered coordinate'}); setMessage('');}
+        if (parsed) selectDestination({...parsed, detail: 'User-entered coordinate'});
       }} style={{minHeight: 48, justifyContent: 'center'}}>
       <Text style={{color: colors.textPrimary}}>Select entered coordinates</Text>
     </TouchableOpacity>
-    {selection ? <DestinationSheet appearance="night" coordinate={selection.coordinate} name={selection.name}
+    {selection ? <View testID="operational-selected-destination"><DestinationSheet appearance="night" coordinate={selection.coordinate} name={selection.name}
       detail={selection.detail} navigationBlockedReason={blocked} navigate={{onPress: () => {
         if (!blocked && !route.navigating) void route.planTo(selection.coordinate);
       }}} save={{disabledReason: canSave ? null : 'Waypoint storage unavailable', onPress: () => {
         if (canSave) void save(selection.coordinate).then(ok => setMessage(ok ? 'Waypoint saved locally' : 'Waypoint not saved')).catch(() => setMessage('Waypoint not saved'));
-      }}} dismiss={{onPress: () => setSelection(null)}} /> : null}
+      }}} dismiss={{onPress: () => setSelection(null)}} /></View> : null}
     {route.status === 'preview' && route.activePlan ? <RoutePreview appearance="night" plan={route.activePlan}
       capabilities={capabilities} routingAvailable={!!route.engineInfo} positionEligible={!!fix}
       start={{onPress: () => {if (!route.startNavigation(route.activePlan!.id)) setMessage('Route start rejected: check current position and preview'); else returnToMap();}}}

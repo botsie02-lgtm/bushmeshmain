@@ -989,7 +989,7 @@ export function ConvoyMap({
                   gps: 'GPS & tracking', convoy: 'Convoy management', speech: 'Voice & audio', navigation: 'Waypoints & navigation',
                 } as const)[settingsPage]}</Text>
               </View>
-              <ScrollView key={settingsPage} testID="convoy-settings-scroll" style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps="handled">
+              <ScrollView key={settingsPage} testID="convoy-settings-scroll" style={styles.settingsScroll} contentContainerStyle={styles.settingsBody} keyboardShouldPersistTaps={settingsPage === 'navigation' ? 'always' : 'handled'}>
                 {settingsPage === 'hub' ? ([
                   ['speech', 'Voice & audio', 'Auto-read, local voices and dictation'],
                   ['display', 'Map & display', mapSelectionLabel + ' · ' + orientation],

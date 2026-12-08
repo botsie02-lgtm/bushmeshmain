@@ -9,7 +9,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.KeyEvent
+import android.view.WindowInsets
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
@@ -105,6 +105,25 @@ class OperationalNavigationUiTest {
             instrumentation.waitForIdleSync()
         }
         fun press(value: String, scroll: Boolean = true) = tap(button(value,true,scroll))
+        // Query actual window-inset state on the main thread rather than
+        // sampling accessibility windows once during keyboard animation.
+        fun imeVisible(): Boolean {
+            var visible = false
+            instrumentation.runOnMainSync {
+                visible = activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            }
+            return visible || automation.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        }
+        fun awaitIme(expected: Boolean) {
+            val deadline=SystemClock.uptimeMillis()+15_000L
+            var stable=0
+            while (SystemClock.uptimeMillis()<deadline) {
+                stable=if (imeVisible()==expected) stable+1 else 0
+                if (stable>=3) return
+                SystemClock.sleep(150)
+            }
+            error("UI phase $phase: IME did not settle visible=$expected")
+        }
         fun input(value: String, content: String) {
             val node=await(value,true) { label(it,value) && it.isEditable && it.isEnabled }
             tap(node)
@@ -114,16 +133,85 @@ class OperationalNavigationUiTest {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,content)
                 }))
             await("entered $value",false) { it.isEditable && it.text?.toString()==content }
-            if (automation.windows.any { it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD }) {
-                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                instrumentation.waitForIdleSync()
+            awaitIme(true)
+            android.util.Log.i("BushMeshNavUiProof","NAV_UI_INPUT_SETTLED label=$value ime=true")
+        }
+        // Only tap a real fully visible native control, with its accessibility
+        // bounds inside the actual clipped native view and outside the IME.
+        // A partially visible or stale accessibility node is not a touch target.
+        fun verifiedBounds(node: AccessibilityNodeInfo, prefix: String): Rect? {
+            val tag=node.viewIdResourceName?.substringAfterLast('/') ?: return null
+            if (!tag.startsWith(prefix)) return null
+            val accessible=Rect()
+            node.getBoundsInScreen(accessible)
+            var native: Rect? = null
+            instrumentation.runOnMainSync {
+                val view=activity.window.decorView.findViewWithTag<View>(tag)
+                if (view != null && view.isShown && view.isEnabled && view.isAttachedToWindow && view.width>0 && view.height>0) {
+                    val local=Rect()
+                    if (view.getLocalVisibleRect(local) && local.width()==view.width && local.height()==view.height) {
+                        val xy=IntArray(2)
+                        view.getLocationOnScreen(xy)
+                        local.offset(xy[0],xy[1])
+                        native=local
+                    }
+                }
             }
+            val rect=native ?: return null
+            if (!rect.contains(accessible.centerX(),accessible.centerY())) return null
+            for (window in automation.windows.filter { it.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD }) {
+                val keyboard=Rect()
+                window.getBoundsInScreen(keyboard)
+                if (Rect.intersects(rect,keyboard)) return null
+            }
+            return rect
         }
         fun capture(name: String) {
             val image=checkNotNull(automation.takeScreenshot())
             try {
                 File(dir,name+".png").outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
             } finally { image.recycle() }
+        }
+        fun pressInputSelection(value: String, prefix: String) {
+            val deadline=SystemClock.uptimeMillis()+40_000L
+            var direction=AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            var previous: Rect?=null
+            var previousTag: String?=null
+            var attempts=0
+            while (SystemClock.uptimeMillis()<deadline) {
+                val tree=root()
+                val node=find(tree) { label(it,value) && it.isEnabled && it.isClickable && verifiedBounds(it,prefix)!=null }
+                val bounds=node?.let { verifiedBounds(it,prefix) }
+                val tag=node?.viewIdResourceName
+                if (bounds!=null && node!=null) {
+                    if (bounds==previous && tag==previousTag) {
+                        assertTrue("Selection must be tested with the keyboard still visible",imeVisible())
+                        capture("before-selection-"+prefix.trimEnd('-'))
+                        android.util.Log.i("BushMeshNavUiProof","NAV_UI_TOUCH_TARGET label=$value id=$tag visible=$bounds ime=true")
+                        tap(node)
+                        // No retrying clicks or direct accessibility ACTION_CLICK:
+                        // one physical tap must commit selection and dismiss IME.
+                        awaitIme(false)
+                        android.util.Log.i("BushMeshNavUiProof","NAV_UI_SELECTION_IME_DISMISSED label=$value")
+                        return
+                    }
+                    previous=bounds
+                    previousTag=tag
+                } else {
+                    previous=null
+                    previousTag=null
+                    if (attempts<50) {
+                        val container=scrollContainer(tree)
+                        if (container!=null) {
+                            attempts++
+                            if (!container.performAction(direction)) direction=if (direction==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        }
+                    }
+                }
+                SystemClock.sleep(250)
+            }
+            error("UI phase $phase: stable fully visible touch target $value unavailable, scroll attempts=$attempts")
         }
         fun record(name: String) {
             capture(name)
@@ -171,7 +259,11 @@ class OperationalNavigationUiTest {
             phase="search without permission"
             openNavigation()
             input("Search offline destinations","Bright")
-            press("Bright")
+            pressInputSelection("Bright","offline-destination-result-")
+            contains("High Country offline index",true)
+            android.util.Log.i("BushMeshNavUiProof","NAV_UI_DESTINATION_COMMITTED source=actual-offline-search")
+            // Scrolling and keyboard dismissal must not erase selected state.
+            text("Fresh phone GPS required",true)
             contains("High Country offline index",true)
             text("Fresh phone GPS required",true)
             button("Navigate",false)
@@ -198,7 +290,8 @@ class OperationalNavigationUiTest {
             // coordinates. The search result above is separately demonstrated;
             // do not assume a named representative POI is road-snappable.
             input("Destination coordinates","-37.1031962, 146.2501845")
-            press("Select entered coordinates")
+            pressInputSelection("Select entered coordinates","operational-select-coordinates")
+            text("User-entered coordinate",true)
             press("Navigate")
             text("Route preview",true)
             contains("Route distance:",true)
