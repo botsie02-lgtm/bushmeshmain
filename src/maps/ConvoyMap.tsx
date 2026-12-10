@@ -37,6 +37,8 @@ import {
 } from './convoyMapModel';
 import {MapCoordinate} from './offlineMapPacks';
 import {fitRouteCamera} from './routeCameraFit';
+import {OperationalVectorMap, operationalVectorAvailable} from './vector/OperationalVectorMap';
+import type {RendererCamera, RendererScene, RendererPressEvent} from './vector/rendererContract';
 import {nativeOfflineTileSource} from './nativeOfflineTileSource';
 import {BUILTIN_AUSTRALIA_ID} from '../native/NativeMapPacks';
 import {tileIntersectsMapPack} from './convoyMapModel';
@@ -194,6 +196,9 @@ export function ConvoyMap({
   onBrowsingCameraChange,
 }: ConvoyMapProps): React.JSX.Element {
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [vectorRequested, setVectorRequested] = useState(false);
+  const [vectorNight, setVectorNight] = useState(false);
+  const vectorRevision = useRef(0);
   const [clockMs, setClockMs] = useState(() => nowMs ?? Date.now());
   const [viewport, setViewport] = useState<ConvoyMapViewport>({width: 320, height});
   const [cameraMode, setCameraMode] = useState<ConvoyMapCameraMode>('follow-self');
@@ -276,8 +281,8 @@ export function ConvoyMap({
   );
   const builtIn = useMemo(() => selectRenderableMapPack(packCatalog, BUILTIN_AUSTRALIA_ID), [packCatalog]);
   const overview = useMemo(() => builtIn ? mapPackBoundsCenter(builtIn.manifest) : null, [builtIn]);
-  const liveFields = liveFieldPositions.filter(field => !field.simulated && field.trust === 'unverified-channel' &&
-    isValidMapCoordinate(field.coordinate));
+  const liveFields = useMemo(() => liveFieldPositions.filter(field => !field.simulated && field.trust === 'unverified-channel' &&
+    isValidMapCoordinate(field.coordinate)), [liveFieldPositions]);
   const followingField = liveFields.find(f => f.id === fieldFollowId && f.freshness === 'recent');
   const selectedField = liveFields.find(f => f.id === selectedFieldId);
   useEffect(() => {
@@ -328,6 +333,30 @@ export function ConvoyMap({
     );
   }, [pack, builtIn, maxDisplayZoom, cameraMode, center, zoom, scene, viewport]);
 
+  const vectorCoverage = !!center && center.latitude >= -37.55 && center.latitude <= -36.65 &&
+    center.longitude >= 146.05 && center.longitude <= 147.65;
+  const useVector = !!operationalControls && vectorRequested && operationalVectorAvailable() && vectorCoverage && !showFieldPositions;
+  const vectorScene = useMemo<RendererScene>(() => ({
+    revision: ++vectorRevision.current, authorisedScene: scene,
+    liveFieldPositions: liveFields.filter(field => Number.isFinite(field.receivedAtMs) &&
+      field.receivedAtMs <= (nowMs ?? clockMs) + 30000).slice(0,44).map(field => ({...field, label: 'UNVERIFIED RADIO · '+field.label})),
+    // Keep the restricted diagnostic display on the raster path.
+    diagnosticFieldPositions: [], overlays, selectedFeatureId: selectedFieldId,
+  }), [scene, liveFields, nowMs, clockMs, overlays, selectedFieldId]);
+  const vectorCamera: RendererCamera | null = center ? {
+    center, zoom: displayZoom, bearingDegrees: -camera.rotationDegrees, pitchDegrees: 0,
+    mode: followingField ? 'follow-vehicle' : cameraMode, orientation,
+  } : null;
+  const vectorPress = (event: RendererPressEvent) => {
+    if (optionsOpen || settingsPage || applicationSettingsVisible || !isValidMapCoordinate(event.coordinate)) return;
+    const fieldHit = event.hits.find(hit => hit.kind === 'field-vehicle' && liveFields.some(field => field.id === hit.featureId));
+    if (fieldHit) {setSelectedFieldId(fieldHit.featureId);setOptionsOpen(true);return;}
+    // Only rendered geographic hits (or an intentional long press at the
+    // coordinate supplied by the native map) can enter local destination UI.
+    if (event.hits.some(hit => hit.kind === 'mapped-place' || hit.kind === 'mapped-road' || hit.kind === 'waypoint')) {
+      operationalControls?.onSelectDestination?.(event.coordinate);
+    }
+  };
   useEffect(() => {
     if (fieldFollowId || fieldFrameCenter || cameraMode !== 'free' || !manualCenter || !onBrowsingCameraChange) return;
     const handle = setTimeout(() => onBrowsingCameraChange({center: manualCenter, zoom: displayZoom}), 350);
@@ -723,6 +752,23 @@ export function ConvoyMap({
   };
   const cameraControls = (
       <View style={styles.controls}>
+        {operationalControls && operationalVectorAvailable() ? <>
+          <MapButton label={vectorRequested ? 'USE OFFLINE RASTER' : 'USE HIGH COUNTRY VECTOR'} selected={vectorRequested}
+            onPress={() => {
+              if (vectorRequested) setVectorRequested(false);
+              else {
+                setShowFieldPositions(false);
+                if (!vectorCoverage) {
+                  setFieldFollowId(null);setFieldFrameCenter(null);setCameraMode('free');
+                  setManualCenter({latitude:-37.053,longitude:146.088});setZoom(13);
+                }
+                setVectorRequested(true);
+              }
+              setOptionsOpen(false);
+            }} />
+          {vectorRequested ? <MapButton label={vectorNight ? 'VECTOR DAY' : 'VECTOR NIGHT'}
+            onPress={() => {setVectorNight(value => !value);setOptionsOpen(false);}} /> : null}
+        </> : null}
         <MapButton label="FOLLOW" selected={cameraMode === 'follow-self'} onPress={() => {
           setFieldFollowId(null); setFieldFrameCenter(null);
           // Preserve a manually chosen pack centre when live GPS is absent.
@@ -793,7 +839,7 @@ export function ConvoyMap({
         pointerEvents={settingsPage || applicationSettingsVisible ? 'none' : 'auto'}
         importantForAccessibility={settingsPage || applicationSettingsVisible ? 'no-hide-descendants' : 'auto'}
         style={[styles.canvas, operationalControls ? styles.operationalCanvas : {height}]}
-        onLayout={onLayout} {...panResponder.panHandlers}>
+        onLayout={onLayout} {...(useVector ? {} : panResponder.panHandlers)}>
         {center ? (
           <View style={[styles.mapPlane, {width: viewport.width, height: viewport.height,
             transform: [{rotate: `${camera.rotationDegrees}deg`}]}]}>
@@ -820,6 +866,17 @@ export function ConvoyMap({
             <Text style={styles.emptyBody}>GPS is unavailable. A last-known fix or authorised convoy update will restore the view.</Text>
           </View>
         )}
+        {useVector && vectorCamera && !showFieldPositions ? <OperationalVectorMap
+          scene={vectorScene} camera={vectorCamera} night={vectorNight}
+          interactionEnabled={!optionsOpen && !settingsPage && !applicationSettingsVisible}
+          onFailure={() => {setVectorRequested(false);setCameraNotice('Verified vector unavailable · using offline raster');}}
+          onPress={vectorPress}
+          onCameraChanged={event => {
+            if (!isValidMapCoordinate(event.camera.center) || !Number.isFinite(event.camera.zoom)) return;
+            setFieldFollowId(null);setFieldFrameCenter(null);setCameraMode('free');
+            setOrientation('north-up');setManualCenter(event.camera.center);
+            setZoom(event.camera.zoom);
+          }} /> : null}
         {optionsOpen && center && operationalControls?.onSaveWaypoint && !settingsPage ?
           <View pointerEvents="none" style={{position: 'absolute', left: '50%', top: '50%', width: 24, height: 24,
             marginLeft: -12, marginTop: -12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.border, borderRadius: 12}}>

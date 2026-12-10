@@ -56,6 +56,11 @@ if (nodeGpsDiagnostic && project.hasProperty("radioRedesignFieldTest")) {
 }
 
 def convoyNativeRouting = project.hasProperty("convoyNativeRouting")
+def convoyNativeVector = project.hasProperty("convoyNativeVector")
+if (convoyNativeVector && !convoyNativeRouting) {
+    throw new GradleException("Operational vector qualification requires the integrated routing build")
+}
+
 if (project.hasProperty("convoyNavigationUiProof") && !convoyNativeRouting) {
     throw new GradleException("UI qualification requires integrated native routing")
 }
@@ -64,6 +69,10 @@ if (convoyNativeRouting && (nodeGpsDiagnostic || project.hasProperty("radioRedes
 }
 
 android {
+    sourceSets.main.java.srcDirs += [convoyNativeVector ? 'src/convoyVectorEnabled/java' : 'src/convoyVectorDisabled/java']
+    if (convoyNativeVector) {
+        sourceSets.main.assets.srcDir("$buildDir/generated/operational-vector-assets")
+    }
     sourceSets.main.java.srcDirs += [convoyNativeRouting ? 'src/convoyRoutingEnabled/java' : 'src/convoyRoutingDisabled/java']
     if (convoyNativeRouting) {
         sourceSets.main.java.srcDirs += ['../routing-feasibility/build/compat-source/operational', '../routing-feasibility/build/compat-source/wrapper', '../routing-feasibility/build/compat-source/models', '../routing-feasibility/build/compat-source/config']
@@ -122,6 +131,8 @@ android {
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
+    implementation("org.maplibre.gl:android-sdk-opengl:13.6.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     if (convoyNativeRouting) {
         implementation("org.jetbrains.kotlin:kotlin-stdlib:2.1.20")
         implementation("com.stadiamaps:osrm-openapi:0.0.10")

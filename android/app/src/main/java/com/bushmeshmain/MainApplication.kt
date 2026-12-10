@@ -19,12 +19,14 @@ class MainApplication : Application(), ReactApplication {
           add(BushMeshRadioServicePackage())
           add(RegionalSearchPackage())
           registerIntegratedRouting(this, applicationContext)
+          registerIntegratedVector(this, applicationContext)
         },
     )
   }
 
   override fun onCreate() {
     super.onCreate()
+    initialiseIntegratedVector(this)
     loadReactNative(this)
   }
 }

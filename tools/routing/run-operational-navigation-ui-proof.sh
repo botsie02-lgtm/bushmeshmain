@@ -25,7 +25,7 @@ cleanup() {
   rc=$?
   kill "$gnss_pid" 2>/dev/null || true
   wait "$gnss_pid" 2>/dev/null || true
-  adb logcat -d -s BushMeshNavUiProof:I BushMeshNavigationSpeech:I AndroidRuntime:E ReactNativeJS:E > navigation-ui-evidence/logcat.txt || true
+  adb logcat -d -s BushMeshNavUiProof:I BushMeshNavigationSpeech:I BushMeshVector:I BushMeshVectorLease:I ReactNativeJS:I AndroidRuntime:E > navigation-ui-evidence/logcat.txt || true
   adb pull /sdcard/Android/data/com.bushmeshmain/files/navigation-ui-proof navigation-ui-evidence/screenshots || true
   adb shell am force-stop com.bushmeshmain || true
   exit "$rc"
@@ -41,3 +41,11 @@ grep -F 'NAVIGATION_ROUTE_SPEECH_COMPLETED' navigation-ui-evidence/phase-log.txt
 adb logcat -d -s BushMeshNavigationSpeech:I > navigation-ui-evidence/navigation-speech-log.txt
 grep -F 'NAVIGATION_TTS_STARTED' navigation-ui-evidence/navigation-speech-log.txt
 grep -F 'NAVIGATION_TTS_COMPLETED' navigation-ui-evidence/navigation-speech-log.txt
+
+grep -F 'OPERATIONAL_VECTOR_AND_RASTER_NAVIGATION_PASS' navigation-ui-evidence/phase-log.txt
+adb logcat -d -s BushMeshVector:I BushMeshVectorLease:I ReactNativeJS:I > navigation-ui-evidence/vector-log.txt
+grep -F 'OPERATIONAL_VECTOR_NETWORK_GUARD_INSTALLED' navigation-ui-evidence/vector-log.txt
+grep -E 'OPERATIONAL_VECTOR_RENDER roads=[1-9][0-9]* labels=[1-9][0-9]* vehicles=[1-9][0-9]* routes=[1-9][0-9]*' navigation-ui-evidence/vector-log.txt
+grep -F 'NATIVE_DESTROYED handle=' navigation-ui-evidence/vector-log.txt
+grep -F 'RELEASED handle=' navigation-ui-evidence/vector-log.txt
+if grep -E 'REMOTE_MAP_REQUEST_BLOCKED|RELEASE_FAILED' navigation-ui-evidence/vector-log.txt; then exit 1; fi

@@ -187,24 +187,46 @@ jobs:
           cp android/routing-bridge/src/main/java/com/bushmeshmain/routingfeasibility/BushMeshRoutingModule.kt "$target/"
           cp routing-evidence/{VALHALLA-COPYING,VALHALLA-MOBILE-LICENSE.md,VALHALLA-MODELS-LICENSE.md,OSM-LICENCES.txt} android/app/src/main/assets/bushmesh-regional/routing/
           sha256sum "$target"/*.kt | tee routing-evidence/operational-bridge-inputs.txt
+      - name: Verify retained accepted renderer artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/${{ github.repository }}/actions/runs/47990709136 --jq '.head_sha + " " + .conclusion' | grep -x '6f93632fa679809ffc6d4a80e15e3ffd766f08ce success'
+          gh api repos/${{ github.repository }}/actions/artifacts/16137646977 --jq '.digest + " " + .workflow_run.head_sha' | grep -x 'sha256:279a273a1462e1d8c46c5e8e6004cdaf1bec15b9c36c07ba3cecbe2b0cd117a5 6f93632fa679809ffc6d4a80e15e3ffd766f08ce'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47990709136
+          name: vector-feasibility-regional-fixture-6f93632fa679809ffc6d4a80e15e3ffd766f08ce
+          path: retained-vector
+      - name: Stage immutable vector package and attach accepted-style native lease hook
+        run: |
+          set -euo pipefail
+          python3 tools/maps/vector_feasibility/stage_operational_candidate.py retained-vector android/app/build/generated/operational-vector-assets/vector-worker2-carto-v1 | tee routing-evidence/vector-package.txt
+          python3 tools/maps/vector_feasibility/install_operational_lease_hook.py | tee routing-evidence/vector-lease-hook.txt
       - name: Resolve unchanged Gradle toolchain with bounded repository retry
         run: bash tools/maps/v2/gradle-preflight.sh
       - name: Compile baseline debug app and regional instrumentation
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -PconvoyNativeRouting --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -PconvoyNativeRouting -PconvoyNativeVector --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
       - name: Compile release APK with unchanged raster integrity gate
         working-directory: android
-        run: ./gradlew :app:assembleRelease -PconvoyNativeRouting --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
+        run: ./gradlew :app:assembleRelease -PconvoyNativeRouting -PconvoyNativeVector --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
       - name: Compile release operational React Native UI instrumentation
         working-directory: android
-        run: ./gradlew :app:assembleReleaseAndroidTest -PconvoyNativeRouting -PconvoyNavigationUiProof --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
+        run: ./gradlew :app:assembleReleaseAndroidTest -PconvoyNativeRouting -PconvoyNativeVector -PconvoyNavigationUiProof --no-daemon --init-script ../tools/maps/v2/regional-gradle-plugin.init.gradle
       - name: Inspect actual integrated native binary and ABI alignment
         run: |
           set -euo pipefail
           apk=android/app/build/outputs/apk/release/app-release.apk
           unzip -l "$apk" | tee routing-evidence/integrated-apk-inventory.txt
+          unzip -p "$apk" assets/vector-worker2-carto-v1/manifest.json | sha256sum | grep -F '9fcc933a404bca27cf14b9bae629b22d1a6b14e7ec72d8f0632c14334e56678a'
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            grep -F "lib/$abi/libmaplibre.so" routing-evidence/integrated-apk-inventory.txt
+          done
           for abi in arm64-v8a armeabi-v7a x86_64 x86; do
             grep -F "lib/$abi/libvalhalla-wrapper.so" routing-evidence/integrated-apk-inventory.txt
           done
