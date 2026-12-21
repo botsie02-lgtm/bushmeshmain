@@ -67,7 +67,6 @@ class OperationalNavigationUiTest {
         fun await(description: String, scroll: Boolean = false, timeout: Long = 40_000L,
                   predicate: (AccessibilityNodeInfo)->Boolean): AccessibilityNodeInfo {
             val deadline = SystemClock.uptimeMillis()+timeout
-            var direction = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
             var attempts = 0
             while (SystemClock.uptimeMillis()<deadline) {
                 val tree = root()
@@ -75,11 +74,15 @@ class OperationalNavigationUiTest {
                 if (scroll && attempts<50) {
                     val container = scrollContainer(tree)
                     if (container != null) {
+                        // Stable accessibility targets may be above the editor
+                        // after removal or restoration. Android ScrollView may
+                        // report a successful forward action at the bottom.
+                        // Scan in both directions without inventing visibility.
+                        val direction = if ((attempts/6)%2==0)
+                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                            else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                         attempts++
-                        if (!container.performAction(direction)) {
-                            direction = if (direction==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        }
+                        container.performAction(direction)
                         SystemClock.sleep(350)
                         continue
                     }
