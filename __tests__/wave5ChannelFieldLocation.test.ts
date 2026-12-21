@@ -353,6 +353,29 @@ describe('operational BMFL2 tracking qualification', () => {
     expect(operationalFieldIntervalMs(previous, {...stationary, speedKmh: 30, accuracyMeters: 90}, 60)).toBe(180_000);
   });
 
+  it('paces a moving 60s sender across two full rolling windows without exhausting the budget early', async () => {
+    let now = START;
+    const radio = new TestChannelRadio();
+    const times: number[] = [];
+    radio.onSend = async () => {times.push(now - START);};
+    const sender = new ChannelFieldLocationSession(radio, () => ({
+      ...fix(now), fix: {...fix(now).fix!, speedKmh: 40},
+    }), () => now, {color: 'orange', cadenceSeconds: 60});
+    sessions.push(sender);
+    expect(await sender.start(consent)).toBe(true);
+    for (let elapsed = 0; elapsed <= 1_200_000; elapsed += 10_000) {
+      now = START + elapsed;
+      await sender.shareLatestFix();
+      expect(times.filter(t => t > elapsed - 600_000).length).toBeLessThanOrEqual(6);
+      expect(elapsed - times[times.length - 1]).toBeLessThan(120_000);
+    }
+    expect(times.slice(0, 2)).toEqual([0, 60_000]);
+    for (let i = 1; i < times.length; i++) {
+      expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(60_000);
+      expect(times[i] - times[i - 1]).toBeLessThanOrEqual(120_000);
+    }
+  });
+
   it('two radios, movement, dropped/delayed/duplicated/reordered packets and lost last-known state', async () => {
     let now = START;
     let gpsA = fix(now);

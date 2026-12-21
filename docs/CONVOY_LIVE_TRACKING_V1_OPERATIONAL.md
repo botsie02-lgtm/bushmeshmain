@@ -53,7 +53,12 @@ identity or membership attributes.
   Stationary or accuracy > 50 m waits at least 180 s. GPS fixes older than
   30 s, future beyond 5 s or accuracy > 100 m are suppressed. Rolling cap:
   six attempts per ten minutes and estimated 15 seconds airtime per ten
-  minutes, with existing framing-overhead estimate. The process-wide
+  minutes, with existing framing-overhead estimate. After the first two
+  attempts, the sender spaces the remaining attempts over the rolling
+  window. With a 60 s minimum, a moving vehicle can report at 0 s
+  and 60 s, then roughly every 100–110 s under ideal conditions.
+  GPS quality, other radio traffic and airtime can delay updates.
+  The process-wide
   ledger survives stop/reconsent, not process death. A clock rollback
   cannot clear outstanding reservations. Failed/uncertain attempts
   consume allowance; never retry the same fix automatically.
@@ -63,6 +68,10 @@ identity or membership attributes.
   Every threshold is based on receiver time and unverified sample claims;
   sender clock and label can be spoofed by any channel-key holder.
 - Remote positions and field-only camera follow/frame are in-memory.
+  When a followed vehicle goes stale, the map holds the last known
+  point and displays “Follow paused”. A fresh update for the same
+  session resumes follow. A lost or removed vehicle clears follow.
+  Select it again to resume if it reappears.
   Ordinary encrypted Radio history may retain incoming coordinate text.
   Local command acceptance is not peer receipt.
 
@@ -113,3 +122,11 @@ GPS loss and restart. Confirm wrong-channel claims do not appear and that
 unverified vehicle markers do not establish membership. Record build/run ID,
 APK checksum, handset/radio/firmware details and actual outcomes. Preserve
 the physically accepted installer until a new candidate qualifies.
+
+For a pacing check, use a passenger to operate the app. Record the
+receive times for a moving sender on the 60 s setting for 20 minutes.
+Compare the sender's attempts with the receiver's observations so radio
+loss can be distinguished from a pause in transmission. With a 180 s
+interval, check that follow pauses after 120 s and resumes on a fresh
+report. Then keep the sender offline for over six minutes. Confirm
+that follow clears and stays off when reports resume.

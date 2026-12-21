@@ -283,17 +283,22 @@ export function ConvoyMap({
   const overview = useMemo(() => builtIn ? mapPackBoundsCenter(builtIn.manifest) : null, [builtIn]);
   const liveFields = useMemo(() => liveFieldPositions.filter(field => !field.simulated && field.trust === 'unverified-channel' &&
     isValidMapCoordinate(field.coordinate)), [liveFieldPositions]);
-  const followingField = liveFields.find(f => f.id === fieldFollowId && f.freshness === 'recent');
+  // A 180-second sender can legitimately go stale between reports. Keep its
+  // last known point in view, but only treat fresh coordinates as live follow.
+  const followTarget = liveFields.find(f => f.id === fieldFollowId &&
+    (f.freshness === 'recent' || f.freshness === 'stale'));
+  const followStatus = followTarget && (followTarget.freshness === 'stale'
+    ? 'Follow paused · last known position · ' : 'Following · ') + followTarget.label;
   const selectedField = liveFields.find(f => f.id === selectedFieldId);
   useEffect(() => {
-    if (fieldFollowId && !followingField) {setFieldFollowId(null); setCameraMode('follow-self');}
+    if (fieldFollowId && !followTarget) {setFieldFollowId(null); setCameraMode('follow-self');}
     if (selectedFieldId && !selectedField) setSelectedFieldId(null);
     if (fieldFrameCenter && !liveFieldPositions.length) {setFieldFrameCenter(null); setCameraMode('follow-self');}
-  }, [fieldFollowId, followingField, selectedFieldId, selectedField, fieldFrameCenter, liveFieldPositions.length]);
+  }, [fieldFollowId, followTarget, selectedFieldId, selectedField, fieldFrameCenter, liveFieldPositions.length]);
   const requestedCamera = useMemo(
-    () => followingField || fieldFrameCenter ? resolveConvoyMapCamera(scene, 'free', 'north-up', followingField?.coordinate ?? fieldFrameCenter) :
+    () => followTarget || fieldFrameCenter ? resolveConvoyMapCamera(scene, 'free', 'north-up', followTarget?.coordinate ?? fieldFrameCenter) :
       resolveConvoyMapCamera(scene, cameraMode, orientation, manualCenter ?? overview),
-    [scene, cameraMode, orientation, manualCenter, overview, followingField, fieldFrameCenter],
+    [scene, cameraMode, orientation, manualCenter, overview, followTarget, fieldFrameCenter],
   );
   const camera = useMemo(() => {
     const next = stabilizeConvoyMapCamera(stableCameraRef.current, requestedCamera, zoom);
@@ -345,7 +350,7 @@ export function ConvoyMap({
   }), [scene, liveFields, nowMs, clockMs, overlays, selectedFieldId]);
   const vectorCamera: RendererCamera | null = center ? {
     center, zoom: displayZoom, bearingDegrees: -camera.rotationDegrees, pitchDegrees: 0,
-    mode: followingField ? 'follow-vehicle' : cameraMode, orientation,
+    mode: followTarget?.freshness === 'recent' ? 'follow-vehicle' : cameraMode, orientation,
   } : null;
   const vectorPress = (event: RendererPressEvent) => {
     if (optionsOpen || settingsPage || applicationSettingsVisible || !isValidMapCoordinate(event.coordinate)) return;
@@ -903,8 +908,10 @@ export function ConvoyMap({
             </TouchableOpacity>
           </View> : null}
           {operationalControls.trackingSharing && !settingsPage ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="Stop position sharing"
+            accessibilityValue={followStatus ? {text: followStatus} : undefined}
             style={styles.trackingIndicator} onPress={operationalControls.trackingSharing.onStop}>
             <Text style={styles.fieldText}>{operationalControls.trackingSharing.label} · STOP</Text>
+            {followStatus ? <Text style={styles.followStatus} numberOfLines={2}>{followStatus}</Text> : null}
           </TouchableOpacity> : null}
           {!!cameraNotice && microphone ? <View pointerEvents="none" style={styles.cameraNotice}><Text style={styles.mapStatus}>{cameraNotice}</Text></View> : null}
           {mapStatus !== 'OFFLINE BASEMAP READY' || (builtIn && displayZoom > builtIn.manifest.maxZoom) ? (
@@ -1142,6 +1149,7 @@ export function ConvoyMap({
 
 const styles = StyleSheet.create({
   trackingIndicator: {position: 'absolute', top: 64, left: 8, maxWidth: '72%', backgroundColor: '#432d08', borderRadius: 8, padding: 10, zIndex: 5},
+  followStatus: {color: colors.warning, fontWeight: '700', fontSize: 12, marginTop: 3},
   operationalContainer: {flex: 1, backgroundColor: '#101D23', position: 'relative'},
   incomingMessageOverlay: {position: 'absolute', top: 116, left: 8, right: 8, maxHeight: '36%'},
   topActions: {position: 'absolute', top: 8, right: 8, gap: 8},

@@ -276,6 +276,19 @@ export class ChannelFieldLocationSession {
     if (recent.length >= CHANNEL_FIELD_MAX_SENDS_PER_WINDOW || this.sequence >= 0xffffffff) {
       return {kind: 'suppressed', reason: 'rate-or-sequence-cap'};
     }
+    if (this.operational && recent.length >= 2) {
+      // Allow an early second fix to establish movement. Then distribute the
+      // remaining attempts until the oldest reservation leaves the window.
+      // Six one-minute attempts in a burst would leave a five-minute gap.
+      const last = recent[recent.length - 1];
+      const remaining = CHANNEL_FIELD_MAX_SENDS_PER_WINDOW - recent.length;
+      const untilRelease = recent[0] + CHANNEL_FIELD_WINDOW_MS - last;
+      const spacing = Math.ceil(Math.max(
+        CHANNEL_FIELD_WINDOW_MS / CHANNEL_FIELD_MAX_SENDS_PER_WINDOW,
+        untilRelease / (remaining + 1),
+      ));
+      if (now - last < spacing) return {kind: 'suppressed', reason: 'rolling-window-spacing'};
+    }
     const modem = this.radio.currentModem();
     if (!modem) return {kind: 'suppressed', reason: 'unknown-modem'};
     const sequence = this.sequence + 1;

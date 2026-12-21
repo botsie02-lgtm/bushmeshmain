@@ -464,8 +464,9 @@ it('operational field vehicles are visible without diagnostics, selectable, stop
     trust: 'unverified-channel' as const, freshness: 'recent' as const, vehicleColor: 'blue' as const,
     speedKmh: 35, headingDegrees: 90};
   let tree!: TestRenderer.ReactTestRenderer;
-  const view = (show: boolean) => <ConvoyMap activeConvoyId={null} authorisedMembers={[member]} selfFix={self}
-    packCatalog={[]} nowMs={now} liveFieldPositions={show ? [field] : []}
+  const view = (show: boolean, freshness: 'recent' | 'stale' | 'lost' = 'recent') =>
+    <ConvoyMap activeConvoyId={null} authorisedMembers={[member]} selfFix={self}
+    packCatalog={[]} nowMs={now} liveFieldPositions={show ? [{...field, freshness}] : []}
     operationalControls={{onOpenConvoy: jest.fn(), trackingSharing: show ? {label: 'UNVERIFIED SHARING ON', onStop: stop} : undefined}} />;
   await act(async () => {tree = TestRenderer.create(view(true));});
   const body = () => JSON.stringify(tree.toJSON());
@@ -479,6 +480,18 @@ it('operational field vehicles are visible without diagnostics, selectable, stop
   expect(body()).toContain('35 km/h');
   expect(body()).toContain('straight-line');
   await act(async () => {press('FOLLOW UNVERIFIED VEHICLE');});
+  expect(body()).toContain('Following');
+  await act(async () => {tree.update(view(true, 'stale'));});
+  expect(body()).toContain('Follow paused · last known position');
+  expect(body()).not.toContain('Following');
+  await act(async () => {tree.update(view(true, 'recent'));});
+  expect(body()).toContain('Following');
+  expect(body()).not.toContain('Follow paused');
+  await act(async () => {tree.update(view(true, 'lost'));});
+  expect(body()).not.toContain('Following');
+  expect(body()).not.toContain('Follow paused');
+  await act(async () => {tree.update(view(true, 'recent'));});
+  expect(body()).not.toContain('Following');
   await act(async () => {press('Stop position sharing');});
   expect(stop).toHaveBeenCalledTimes(1);
   await act(async () => {tree.update(view(false));});
