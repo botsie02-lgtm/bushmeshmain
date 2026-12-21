@@ -121,11 +121,11 @@ function validCoordinate(point: MapCoordinate) {
 }
 
 export function DestinationSheet({appearance, coordinate, name, detail, navigate,
-  share, save, addStop, dismiss, navigationBlockedReason, shareScopeLabel}: {
+  share, save, addStop, dismiss, navigationBlockedReason, addStopBlockedReason, shareScopeLabel}: {
   appearance: Appearance; coordinate: MapCoordinate; name: string | null; detail?: string | null;
   navigate?: PresentationAction; share?: PresentationAction; save?: PresentationAction;
   addStop?: PresentationAction; dismiss: PresentationAction;
-  navigationBlockedReason?: string | null; shareScopeLabel?: string | null;
+  navigationBlockedReason?: string | null; addStopBlockedReason?: string | null; shareScopeLabel?: string | null;
 }) {
   const palette = palettes[appearance];
   const valid = validCoordinate(coordinate);
@@ -139,7 +139,7 @@ export function DestinationSheet({appearance, coordinate, name, detail, navigate
     <Action label="Share destination" action={share} palette={palette}
       blocked={invalid || (!shareScopeLabel ? 'Select and verify a sharing destination' : null)}/>
     <Action label="Save waypoint" action={save} palette={palette} blocked={invalid}/>
-    <Action label="Add stop" action={addStop} palette={palette} blocked={invalid || navigationBlockedReason}/>
+    <Action label="Add stop" action={addStop} palette={palette} blocked={invalid || (addStopBlockedReason === undefined ? navigationBlockedReason : addStopBlockedReason)}/>
     <Action label="Close destination" action={dismiss} palette={palette}/>
   </Section>;
 }

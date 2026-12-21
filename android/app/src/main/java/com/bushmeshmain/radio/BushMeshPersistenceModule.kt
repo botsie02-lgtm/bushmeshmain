@@ -28,6 +28,9 @@ class BushMeshPersistenceModule(
   companion object {
     private const val STORE_NAME = "bushmesh_secure_runtime_v1"
     private const val OUTBOX_KEY = "encrypted_outbox_snapshot"
+    private const val PLANNED_ROUTES_KEY = "encrypted_convoy_planned_routes_v1"
+    private const val PLANNED_ROUTES_KEY_ALIAS = "bushmesh_convoy_planned_routes_aes_v1"
+    private const val PLANNED_ROUTES_AAD = "v1:convoy-planned-routes"
     private const val TRIPS_ALIAS = "bushmesh_convoy_trips_aes_v1"
     private const val TRIPS_AAD = "v1:convoy-trips"
     private const val WAYPOINTS_KEY = "encrypted_convoy_waypoints_v1"
@@ -153,6 +156,27 @@ class BushMeshPersistenceModule(
     } catch (_: Exception) {
       promise.reject("BUSHMESH_TRIPS_SAVE_FAILED", "Trip archive write not confirmed; previous data retained where recoverable.")
     }
+  }
+
+  /** Independently encrypted planned itineraries, never GPS tracks, route
+   *  geometry, radio content or navigation auto-start state. No fallback to
+   *  unprotected preferences when the Android Keystore is unavailable. */
+  @ReactMethod
+  @Synchronized
+  fun loadPlannedRoutes(promise: Promise) {
+    loadSecureValue(PLANNED_ROUTES_KEY, PLANNED_ROUTES_KEY_ALIAS, PLANNED_ROUTES_AAD,
+      "planned routes", "BUSHMESH_PLANNED_ROUTES_LOAD_FAILED", promise)
+  }
+
+  @ReactMethod
+  @Synchronized
+  fun savePlannedRoutes(serialized: String, promise: Promise) {
+    if (serialized.length > 65536) {
+      promise.reject("BUSHMESH_PLANNED_ROUTES_CAPACITY", "Planned route archive exceeds storage limit.")
+      return
+    }
+    saveSecureValue(PLANNED_ROUTES_KEY, PLANNED_ROUTES_KEY_ALIAS, PLANNED_ROUTES_AAD,
+      "planned routes", "BUSHMESH_PLANNED_ROUTES_SAVE_FAILED", serialized, promise)
   }
 
   // Explicitly saved local waypoints are location data, not UI preferences.
