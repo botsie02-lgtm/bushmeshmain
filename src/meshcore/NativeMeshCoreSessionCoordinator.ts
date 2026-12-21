@@ -2,6 +2,7 @@ import {
   redactMeshCoreDiagnosticBytes,
   redactMeshCoreParsedLines,
 } from './meshcoreDiagnostics';
+import {withoutDevicePin} from './meshcoreDeviceInfo';
 import {NativeMeshCoreFrameTransport} from './NativeMeshCoreFrameTransport';
 import {
   NativeMeshCoreResponse,
@@ -49,6 +50,7 @@ export function sanitizeNativeMeshCoreResponseForDiagnostics(
 ): NativeMeshCoreResponse {
   return {
     ...response,
+    deviceInfo: withoutDevicePin(response.deviceInfo),
     bytes: redactMeshCoreDiagnosticBytes(response.bytes),
     parsed: response.parsed
       ? {

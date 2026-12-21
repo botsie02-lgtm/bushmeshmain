@@ -8,7 +8,7 @@ import {NativeMeshCoreSession} from '../src/meshcore/NativeMeshCoreSession';
 import {MeshCoreInboundInbox} from '../src/meshcore/meshcoreInboundInbox';
 import {meshCoreInboundMessageId, meshCoreSha256Hex} from '../src/meshcore/meshcoreInboundIdentity';
 import {meshCoreInboundDiagnostics} from '../src/meshcore/meshcoreInboundDiagnostics';
-import {ParsedChannelMessage} from '../src/meshcore/meshcoreParsers';
+import {parseMeshCorePacketFields, ParsedChannelMessage} from '../src/meshcore/meshcoreParsers';
 import {recoverMeshCoreCarrierProfile} from '../src/convoy/recoveredCarrier';
 import {createMessageSnapshot, decodeMessageSnapshot, encodeMessageSnapshot} from '../src/persistence/messageSnapshot';
 
@@ -128,6 +128,39 @@ function jsGattHarness() {
 
 describe('MeshCore live inbound queue drain / serial command paths', () => {
   beforeEach(() => meshCoreInboundDiagnostics.reset());
+
+  it('rejects oversized UTF-8 messages before either transport writes a channel frame', async () => {
+    const oversized = '🌲'.repeat(34);
+    const native = nativeHarness();
+    await native.session.start();
+    try {
+      await expect(native.session.sendChannelMessage(4, oversized)).rejects.toThrow('136 bytes');
+      expect(native.writes.some(bytes => bytes[0] === 0x03)).toBe(false);
+    } finally {
+      await native.session.stop();
+    }
+    const js = jsGattHarness();
+    try {
+      await expect(js.client.sendChannelMessage(4, oversized)).rejects.toThrow('136 bytes');
+      expect(js.writes.some(bytes => bytes[0] === 0x03)).toBe(false);
+    } finally {
+      js.client.stop();
+    }
+  });
+
+  it('decodes short V3 contact replies and checks the extra header for signed text', () => {
+    const header = [0x10, 8, 0, 0, 1, 2, 3, 4, 5, 6, 0, 0, 40, 60, 80, 100];
+    for (const body of ['Y', 'OK', 'YES']) {
+      const frame = [...header, ...Array.from(Buffer.from(body))];
+      expect(parseMeshCorePacketFields(frame)?.contactMessage).toMatchObject({text: body, snr: 2});
+    }
+    expect(parseMeshCorePacketFields(header)?.contactMessage).toBeUndefined();
+    header[11] = 2;
+    for (let length = 0; length <= 4; length++) {
+      expect(parseMeshCorePacketFields([...header, ...new Array(length).fill(1)])?.contactMessage).toBeUndefined();
+    }
+    expect(parseMeshCorePacketFields([...header, 1, 2, 3, 4, 89])?.contactMessage?.text).toBe('Y');
+  });
 
   it('Android native: 0x83 coalesces, two queued messages and both channel formats reach callbacks', async () => {
     const h = nativeHarness();

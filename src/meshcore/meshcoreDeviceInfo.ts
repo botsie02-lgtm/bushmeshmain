@@ -5,12 +5,19 @@ export type MeshCoreDeviceInfo = {
   maxContacts: number | null;
   maxChannels: number | null;
   blePin: number | null;
+  blePinConfigured?: boolean;
   firmwareBuild: string | null;
   model: string | null;
   version: string | null;
   clientRepeat: number | null;
   pathHashMode: number | null;
 };
+
+// Keep the protocol decoder lossless. Only the status belongs in application state.
+export function withoutDevicePin(info: MeshCoreDeviceInfo | null): MeshCoreDeviceInfo | null {
+  if (!info || info.blePin === null) return info;
+  return {...info, blePinConfigured: info.blePin !== 0, blePin: null};
+}
 
 function readUInt32LE(bytes: number[], offset: number): number | null {
   if (bytes.length < offset + 4) {

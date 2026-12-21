@@ -4,6 +4,8 @@ import {
   redactMeshCoreDiagnosticBytes,
   redactMeshCoreParsedLines,
 } from '../src/meshcore/meshcoreDiagnostics';
+import {parseMeshCoreDeviceInfo, withoutDevicePin} from '../src/meshcore/meshcoreDeviceInfo';
+import {parseMeshCorePacketFields} from '../src/meshcore/meshcoreParsers';
 import {sanitizeNativeMeshCoreResponseForDiagnostics} from '../src/meshcore/NativeMeshCoreSessionCoordinator';
 
 function channelInfo(secret: number[]): number[] {
@@ -56,4 +58,23 @@ describe('MeshCore channel secret diagnostics', () => {
     expect(sanitized.bytes.slice(34, 50)).toEqual(new Array(16).fill(0));
     expect(originalBytes.slice(34, 50)).toEqual(secret);
   });
+});
+
+test('device diagnostics retain capacity and PIN status without exposing the pairing code', () => {
+  const bytes = [0x0d, 13, 32, 40, 0x40, 0xe2, 1, 0, ...new Array(74).fill(0)];
+  const deviceInfo = parseMeshCoreDeviceInfo(bytes);
+  const parsed = parseMeshCorePacketFields(bytes);
+  expect(deviceInfo?.blePin).toBe(123456);
+  expect(parsed?.lines).toContain('BLE PIN: [redacted]');
+  const sanitized = sanitizeNativeMeshCoreResponseForDiagnostics({
+    packetType: 0x0d, label: 'DEVICE_INFO', bytes, parsed, deviceInfo,
+    selfInfo: null, channelData: null, receivedDatagram: null,
+  });
+  expect(sanitized.bytes.slice(4, 8)).toEqual([0, 0, 0, 0]);
+  expect(sanitized.deviceInfo).toMatchObject({blePin: null, blePinConfigured: true, maxChannels: 40});
+  expect(withoutDevicePin(sanitized.deviceInfo)).toEqual(sanitized.deviceInfo);
+  expect(JSON.stringify(sanitized)).not.toContain('123456');
+  expect(bytes.slice(4, 8)).toEqual([0x40, 0xe2, 1, 0]);
+  expect(redactMeshCoreDiagnosticBytes(bytes.slice(0, 6)).slice(4)).toEqual([0, 0]);
+  expect(redactMeshCoreParsedLines(0x0d, ['BLE PIN: 123456'])).toEqual(['BLE PIN: [redacted]']);
 });

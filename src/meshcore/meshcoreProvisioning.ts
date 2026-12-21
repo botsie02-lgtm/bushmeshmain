@@ -1,3 +1,4 @@
+import {isChannelSlot} from './meshcoreChannelLimits';
 import {MeshCoreDeviceInfo} from './meshcoreDeviceInfo';
 import {
   MESHCORE_CHANNEL_SECRET_BYTES,
@@ -43,8 +44,8 @@ export function validateMeshCoreChannelIndex(
   maxChannels: number,
 ): void {
   if (
-    !Number.isInteger(channelIndex) ||
-    channelIndex < 0 ||
+    !isChannelSlot(channelIndex) ||
+    !Number.isInteger(maxChannels) ||
     channelIndex >= maxChannels
   ) {
     throw new Error(

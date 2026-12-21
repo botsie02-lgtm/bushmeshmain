@@ -303,7 +303,7 @@ export function DeviceScreen(): React.JSX.Element {
               Maximum channels: {displayValue(deviceInfo?.maxChannels)} · maximum contacts: {displayValue(deviceInfo?.maxContacts)}
             </Text>
             <Text style={styles.settingText}>
-              BLE PIN: {deviceInfo?.blePin ? 'configured (not displayed)' : 'not reported'}
+              BLE PIN: {deviceInfo?.blePinConfigured ? 'configured (not displayed)' : 'not reported'}
             </Text>
           </View>
 

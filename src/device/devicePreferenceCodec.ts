@@ -1,4 +1,5 @@
 import {RadioProfileWithTx, validateProposedProfile} from './regionProfiles';
+import {validChannelIndex} from '../meshcore/meshcoreChannelLimits';
 import type {FieldVehicleColor} from '../convoy/fieldLocation/channelFieldWire';
 
 export type PreviousVerifiedProfile = {
@@ -22,7 +23,7 @@ export function decodeTravelGroupBinding(value: unknown): TravelGroupBinding | n
   return m && typeof m.radioId === 'string' && m.radioId.length > 0 && m.radioId.length <= 256 &&
     typeof m.configurationId === 'string' && /^[a-f0-9]{64}$/.test(m.configurationId) &&
     Number.isSafeInteger(m.incarnation) && m.incarnation > 0 &&
-    typeof m.channelIndex === 'string' && /^[0-7]$/.test(m.channelIndex) &&
+    validChannelIndex(m.channelIndex) &&
     typeof m.channelName === 'string' && m.channelName.trim() && m.channelName.length <= 80
     ? {radioId: m.radioId, configurationId: m.configurationId, incarnation: m.incarnation, channelIndex: m.channelIndex, channelName: m.channelName} : null;
 }

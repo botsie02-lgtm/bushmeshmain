@@ -1,5 +1,6 @@
 import {NativeModules, Platform} from 'react-native';
 import {Buffer} from 'buffer';
+import {isChannelSlot} from '../../meshcore/meshcoreChannelLimits';
 
 export type ChatConfiguration = {
   id: string;
@@ -124,7 +125,7 @@ export function decodeChatPreferences(serialized: string | null): ChatPreference
     }
     const c = p.configuration;
     if (c !== undefined && (!c || c.id !== id || typeof c.radio !== 'string' || !c.radio ||
-        !Number.isInteger(c.slot) || c.slot < 0 || c.slot > 7 || typeof c.name !== 'string' || !c.name ||
+        !isChannelSlot(c.slot) || typeof c.name !== 'string' || !c.name ||
         typeof c.privateChannel !== 'boolean' || !Number.isSafeInteger(p.incarnation) || p.incarnation! < 1 ||
         typeof p.retired !== 'boolean')) throw new Error('Invalid cached chat configuration.');
     if (p.speechMutedUntilMs !== undefined && (!Number.isSafeInteger(p.speechMutedUntilMs) || p.speechMutedUntilMs < 0)) throw new Error('Invalid speech mute expiry.');

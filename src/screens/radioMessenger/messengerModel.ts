@@ -1,7 +1,8 @@
-import {Buffer} from 'buffer';
+import {validChannelIndex} from '../../meshcore/meshcoreChannelLimits';
 import type {BushMeshChannel, BushMeshChannelMessage} from '../../state/BushMeshContext';
 
-export const MESHCORE_CHANNEL_TEXT_MAX_BYTES = 133;
+export {validChannelIndex};
+export {MESHCORE_CHANNEL_TEXT_MAX_BYTES, validateCarrierText} from '../../meshcore/meshcoreChannelLimits';
 
 /** A stable, non-secret identity supplied by the owning radio/history adapter.
  * Not the slot number, channel label, PSK, or discovered peer identity alone.
@@ -41,10 +42,6 @@ export type MessengerConversation = {
   manualUnread?: boolean;
   unreadCount: number | null;
 };
-
-export function validChannelIndex(index: string): boolean {
-  return /^(?:[0-7])$/.test(index);
-}
 
 export function validScope(scope: RadioConversationScope | null | undefined): scope is RadioConversationScope {
   return !!scope && validChannelIndex(scope.channelIndex) &&
@@ -97,21 +94,6 @@ export function quarantineCount(
   knownIds: ReadonlySet<string>,
 ): number {
   return messages.filter(m => !knownIds.has(m.id)).length;
-}
-
-export function validateCarrierText(value: string): {
-  text: string; bytes: number; valid: boolean; issue: string | null;
-} {
-  const text = value.trim();
-  const bytes = Buffer.byteLength(text, 'utf8');
-  return !text ? {
-    text, bytes, valid: false, issue: 'Enter a message first.',
-  } : bytes > MESHCORE_CHANNEL_TEXT_MAX_BYTES ? {
-    text, bytes, valid: false,
-    issue: 'Message exceeds MeshCore\'s 133 UTF-8 byte limit (' + bytes + ' bytes).',
-  } : {
-    text, bytes, valid: true, issue: null,
-  };
 }
 
 export function deliveryText(message: BushMeshChannelMessage): string {

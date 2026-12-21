@@ -1,3 +1,5 @@
+import {redactMeshCoreDiagnosticBytes} from './meshcoreDiagnostics';
+import {validateCarrierText} from './meshcoreChannelLimits';
 import {BUSHMESH_MESHCORE_DEV_DATA_TYPE} from '../bushmesh/legacyProtocol';
 import {bushMeshRadioSession} from '../radio/BushMeshRadioSession';
 import {
@@ -37,6 +39,7 @@ import {
 import {
   MeshCoreDeviceInfo,
   parseMeshCoreDeviceInfo,
+  withoutDevicePin,
 } from './meshcoreDeviceInfo';
 import {MeshCoreFrameTransport} from './MeshCoreFrameTransport';
 import {MeshCoreLiveQueueDrain} from './MeshCoreLiveQueueDrain';
@@ -70,7 +73,6 @@ import {GPS_DIAGNOSTIC_RESPONSE_TYPES, matchesLocalGpsReply, nodeGpsCommand,
   type NodeGpsProbe} from './meshcoreGpsDiagnostics';
 
 const COMMAND_TIMEOUT_MS = 5_000;
-const MAX_CHANNEL_MESSAGE_CHARS = 133;
 const MAX_CONTACT_RECORDS_PER_SYNC = 500;
 
 export type NativeMeshCoreResponse = {
@@ -450,13 +452,8 @@ export class NativeMeshCoreSession {
   ): Promise<NativeMeshCoreResponse> {
     if (routineGuard && (!this.commandQueue.isIdle() || !routineGuard())) throw new Error('Routine position deferred.');
     this.validateKnownChannelIndex(channelIndex);
-    const cleanMessage = message.trim();
-    if (!cleanMessage) throw new Error('Message is empty.');
-    if (cleanMessage.length > MAX_CHANNEL_MESSAGE_CHARS) {
-      throw new Error(
-        `Message is too long. Keep it under ${MAX_CHANNEL_MESSAGE_CHARS} characters.`,
-      );
-    }
+    const {text: cleanMessage, issue} = validateCarrierText(message);
+    if (issue) throw new Error(issue);
 
     const timestampSeconds = Math.floor(Date.now() / 1000);
     return this.enqueueCommand(`CMD_SEND_CHANNEL_MESSAGE_${channelIndex}`, () =>
@@ -670,7 +667,7 @@ export class NativeMeshCoreSession {
     try {
       parsed = parseMeshCorePacketFields(bytes);
       selfInfo = parseMeshCoreSelfInfo(bytes);
-      deviceInfo = parseMeshCoreDeviceInfo(bytes);
+      deviceInfo = withoutDevicePin(parseMeshCoreDeviceInfo(bytes));
 
       if (decoded.packetType === 0x1b) {
         channelData = parseMeshCoreChannelDataFrame(bytes);
@@ -702,7 +699,7 @@ export class NativeMeshCoreSession {
     const response: NativeMeshCoreResponse = {
       packetType: decoded.packetType,
       label: decoded.label,
-      bytes: [...bytes],
+      bytes: decoded.packetType === 0x0d ? redactMeshCoreDiagnosticBytes(bytes) : [...bytes],
       parsed,
       selfInfo,
       deviceInfo,

@@ -1,3 +1,4 @@
+const DEVICE_INFO_PACKET_TYPE = 0x0d;
 const CHANNEL_INFO_PACKET_TYPE = 0x12;
 const CHANNEL_SECRET_START = 34;
 const CHANNEL_SECRET_BYTES = 16;
@@ -12,6 +13,8 @@ const CONTACT_RECEIVE_TYPES = new Set([0x07, 0x10]);
  */
 export function redactMeshCoreDiagnosticBytes(bytes: number[]): number[] {
   const redacted = [...bytes];
+  // Device info stores the pairing PIN as four little-endian bytes.
+  if (redacted[0] === DEVICE_INFO_PACKET_TYPE) redacted.fill(0, 4, 8);
 
   if (
     redacted[0] === CHANNEL_INFO_PACKET_TYPE &&
@@ -44,6 +47,9 @@ export function redactMeshCoreParsedLines(
   lines: string[] | undefined,
 ): string[] | undefined {
   if (!lines) return undefined;
+  if (packetType === DEVICE_INFO_PACKET_TYPE) {
+    return lines.map(line => line.startsWith('BLE PIN:') ? 'BLE PIN: [redacted]' : line);
+  }
   if (packetType !== CHANNEL_INFO_PACKET_TYPE &&
       !CHANNEL_RECEIVE_TYPES.has(packetType ?? -1) &&
       !CONTACT_RECEIVE_TYPES.has(packetType ?? -1)) {

@@ -12,6 +12,7 @@ import {
   NativeCarMessagingStatus,
   nativeCarMessaging,
 } from '../native/NativeCarMessaging';
+import {validateCarrierText} from '../meshcore/meshcoreChannelLimits';
 import {useBushMesh} from './BushMeshContext';
 
 type CarMessagingContextValue = {
@@ -25,7 +26,6 @@ type CarMessagingContextValue = {
 const CarMessagingContext = createContext<CarMessagingContextValue | null>(null);
 const POLL_INTERVAL_MS = 2_000;
 const MAX_REPLIES_PER_DRAIN = 4;
-const MESHCORE_TEXT_LIMIT = 133;
 
 const initialStatus: NativeCarMessagingStatus = {
   notificationsEnabled: false,
@@ -92,20 +92,9 @@ export function CarMessagingProvider({
       const nowMs = Date.now();
 
       for (const reply of replies) {
-        const text = reply.text.trim();
-        if (!text) {
-          await nativeCarMessaging.markReplyBlocked(
-            reply.id,
-            'Android Auto reply contained no text.',
-          );
-          continue;
-        }
-
-        if (text.length > MESHCORE_TEXT_LIMIT) {
-          await nativeCarMessaging.markReplyBlocked(
-            reply.id,
-            `Voice reply is ${text.length} characters; MeshCore channel text is limited to ${MESHCORE_TEXT_LIMIT}. Open Bushmesh to edit it before sending.`,
-          );
+        const {text, issue} = validateCarrierText(reply.text);
+        if (issue) {
+          await nativeCarMessaging.markReplyBlocked(reply.id, issue);
           continue;
         }
 

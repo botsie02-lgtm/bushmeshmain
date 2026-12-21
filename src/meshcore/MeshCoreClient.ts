@@ -1,3 +1,4 @@
+import {validateCarrierText} from './meshcoreChannelLimits';
 import {BleManager, Device, Subscription} from 'react-native-ble-plx';
 
 import {
@@ -56,6 +57,7 @@ import {
 import {
   MeshCoreDeviceInfo,
   parseMeshCoreDeviceInfo,
+  withoutDevicePin,
 } from './meshcoreDeviceInfo';
 import {
   redactMeshCoreDiagnosticBytes,
@@ -523,15 +525,8 @@ export class MeshCoreClient {
   ): Promise<MeshCoreLogItem> {
     if (routineGuard && (!this.commandQueue.isIdle() || !routineGuard())) throw new Error('Routine position deferred.');
     this.validateKnownChannelIndex(channelIndex);
-    const cleanMessage = message.trim();
-
-    if (!cleanMessage) {
-      throw new Error('Message is empty.');
-    }
-
-    if (cleanMessage.length > 133) {
-      throw new Error('Message is too long. Keep it under 133 characters.');
-    }
+    const {text: cleanMessage, issue} = validateCarrierText(message);
+    if (issue) throw new Error(issue);
 
     const timestampSeconds = Math.floor(Date.now() / 1000);
     const label = `CMD_SEND_CHANNEL_MESSAGE_${channelIndex}`;
@@ -1083,7 +1078,7 @@ export class MeshCoreClient {
     const decoded = decodeMeshCoreBytes(diagnosticBytes);
     const parsed = parseMeshCorePacketFields(bytes);
     const parsedLines = redactMeshCoreParsedLines(decoded.packetType, parsed?.lines);
-    const deviceInfo = parseMeshCoreDeviceInfo(bytes) ?? undefined;
+    const deviceInfo = withoutDevicePin(parseMeshCoreDeviceInfo(bytes)) ?? undefined;
     const selfInfo = parseMeshCoreSelfInfo(bytes) ?? undefined;
 
     let channelData: MeshCoreChannelDataFrame | undefined;

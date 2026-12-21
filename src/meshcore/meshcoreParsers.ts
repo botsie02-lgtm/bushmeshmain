@@ -181,7 +181,6 @@ function parseDeviceInfo(bytes: number[]): ParsedMeshCorePacket {
   if (firmwareVersion >= 3 && bytes.length >= 80) {
     const maxContactsRaw = bytes[2];
     const maxChannels = bytes[3];
-    const blePin = readUInt32LE(bytes, 4);
     const firmwareBuild = readText(bytes, 8, 12);
     const model = readText(bytes, 20, 40);
     const version = readText(bytes, 60, 20);
@@ -189,7 +188,7 @@ function parseDeviceInfo(bytes: number[]): ParsedMeshCorePacket {
     lines.push(`Max Contacts Raw: ${maxContactsRaw}`);
     lines.push(`Max Contacts Estimate: ${maxContactsRaw * 2}`);
     lines.push(`Max Channels: ${maxChannels}`);
-    lines.push(`BLE PIN: ${blePin ?? 'Unavailable'}`);
+    lines.push('BLE PIN: [redacted]');
 
     if (firmwareBuild) {
       lines.push(`Firmware Build: ${firmwareBuild}`);
@@ -318,7 +317,7 @@ function parseContactMessage(bytes: number[]): ParsedMeshCorePacket {
   let snr: number | null = null;
 
   if (isV3) {
-    if (bytes.length < 20) {
+    if (bytes.length < 16) {
       lines.push('Parser Note: Packet is shorter than expected for CONTACT_MSG_RECV_V3.');
       return {
         title: 'Parsed Contact Message',
@@ -350,6 +349,12 @@ function parseContactMessage(bytes: number[]): ParsedMeshCorePacket {
     offset += 4;
   }
 
+  if (bytes.length <= offset) {
+    return {
+      title: isV3 ? 'Parsed Contact Message V3' : 'Parsed Contact Message',
+      lines: [...lines, 'Parser Note: Missing contact message text.'],
+    };
+  }
   const text = readText(bytes, offset);
 
   lines.push(`Public Key Prefix: ${publicKeyPrefix}`);
