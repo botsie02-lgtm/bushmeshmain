@@ -442,6 +442,7 @@ class OperationalNavigationUiTest {
             capture("multi-stop-edited")
             input("Planned route name","High Country multi leg")
             pressInputSelection("Save planned trip","planned-save-action",false)
+            capture("multi-stop-after-save-tap")
             contains("Planned trip saved in encrypted local storage",true)
             contains("Saved road itineraries · 1/8",true)
             press("Clear planned trip")

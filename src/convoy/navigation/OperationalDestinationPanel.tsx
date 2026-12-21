@@ -15,6 +15,17 @@ import {createRegionalSearchPort, type NativeDestination} from '../../native/Nat
 import {colors} from '../../theme/colors';
 
 type Selection = {coordinate: MapCoordinate; name: string | null; detail: string};
+// Stable component identity is essential for the long scrolling editor:
+// replacing TouchableOpacity during keyboard/focus updates can cancel a tap.
+function TripAction({label, onPress, disabled = false, testID}: {
+  label:string;onPress:()=>void;disabled?:boolean;testID?:string;
+}) {
+  return <TouchableOpacity testID={testID} accessibilityRole="button" accessibilityLabel={label}
+    accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
+    style={{minHeight:48,borderWidth:1,borderColor:colors.border,borderRadius:8,padding:10,justifyContent:'center',opacity:disabled?0.5:1}}>
+    <Text style={{color:colors.textPrimary}}>{label}</Text>
+  </TouchableOpacity>;
+}
 export function OperationalDestinationPanel({mapSelection, save, canSave, returnToMap}: {
   mapSelection: MapCoordinate | null; save: (coordinate: MapCoordinate) => Promise<boolean>; canSave: boolean; returnToMap: () => void;
 }) {
@@ -93,12 +104,6 @@ export function OperationalDestinationPanel({mapSelection, save, canSave, return
   };
   const distance = (m: number) => m < 1000 ? Math.round(m) + ' m' : (m/1000).toFixed(1) + ' km';
   const duration = (seconds: number) => Math.ceil(seconds/60) + ' min';
-  const TripAction = ({label, onPress, disabled = false, testID}: {label:string;onPress:()=>void;disabled?:boolean;testID?:string}) =>
-    <TouchableOpacity testID={testID} accessibilityRole="button" accessibilityLabel={label}
-      accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
-      style={{minHeight:48,borderWidth:1,borderColor:colors.border,borderRadius:8,padding:10,justifyContent:'center',opacity:disabled?0.5:1}}>
-      <Text style={{color:colors.textPrimary}}>{label}</Text>
-    </TouchableOpacity>;
   // Selection is independent of the search query and IME lifecycle. Commit
   // the actual row first, collapse results, and explicitly dismiss input.
   const selectDestination = (next: Selection) => {
@@ -169,10 +174,20 @@ export function OperationalDestinationPanel({mapSelection, save, canSave, return
           placeholderTextColor={colors.textSecondary} value={plannedName} maxLength={80}
           onChangeText={setPlannedName} style={{minHeight:48,borderWidth:1,borderColor:colors.border,padding:10,color:colors.textPrimary}}/>
         <TripAction label="Save planned trip" testID="planned-save-action" disabled={plannedBusy||!planned.saved.ready||planned.saved.busy||!plannedName.trim()}
-          onPress={()=>{Keyboard.dismiss();setPlannedBusy(true);void planned.save(plannedName).then(ok=>{
-            setMessage(ok?'Planned trip saved in encrypted local storage.':'Planned trip not saved.');
-            if(ok)setPlannedName('');
-          }).catch(()=>setMessage('Planned trip not saved.')).finally(()=>setPlannedBusy(false));}}/>
+          onPress={()=>{
+            console.info('PLANNED_ROUTE_SAVE_TAPPED');
+            Keyboard.dismiss();
+            setPlannedBusy(true);
+            void planned.save(plannedName).then(ok=>{
+              console.info('PLANNED_ROUTE_SAVE_RESULT '+(ok?'committed':'rejected'));
+              setMessage(ok?'Planned trip saved in encrypted local storage.':'Planned trip not saved.');
+              if(ok)setPlannedName('');
+            }).catch(()=>{
+              console.info('PLANNED_ROUTE_SAVE_RESULT error');
+              setMessage('Planned trip not saved.');
+            }).finally(()=>setPlannedBusy(false));
+          }}/>
+        {plannedBusy ? <Text accessibilityLiveRegion="polite" style={{color:colors.textSecondary}}>Saving planned trip…</Text> : null}
       </>:null}
       <Text style={{color:colors.textSecondary}}>Saved road itineraries · {planned.saved.archive.trips.length}/8 · {planned.saved.ready?'Encrypted local storage ready':'Protected storage unavailable'}. Restoring never starts navigation.</Text>
       {!!planned.saved.error && <Text accessibilityLiveRegion="polite" style={{color:colors.textSecondary}}>{planned.saved.error}</Text>}

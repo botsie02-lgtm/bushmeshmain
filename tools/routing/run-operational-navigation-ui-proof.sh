@@ -85,3 +85,7 @@ for phase in MULTI_STOP_GNSS_ADVANCE_A MULTI_STOP_GNSS_ADVANCE_B MULTI_STOP_GNSS
   grep -F "$phase" navigation-ui-evidence/phase-log.txt
 done
 grep -F 'EMULATOR_GNSS_CONSOLE step=3' navigation-ui-evidence/emulator-gnss-console.txt
+
+adb logcat -d -s ReactNativeJS:I > navigation-ui-evidence/planned-route-js.txt
+grep -F 'PLANNED_ROUTE_SAVE_TAPPED' navigation-ui-evidence/planned-route-js.txt
+grep -F 'PLANNED_ROUTE_SAVE_RESULT committed' navigation-ui-evidence/planned-route-js.txt
