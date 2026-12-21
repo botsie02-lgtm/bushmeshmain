@@ -433,7 +433,7 @@ class OperationalNavigationUiTest {
             capture("multi-stop-restored")
             press("Preview planned trip")
             text("Route preview",true)
-            text("Verified Valhalla route legs · 3",true,120000L)
+            await("Verified Valhalla route legs · 3",true,120000L) { label(it,"Verified Valhalla route legs · 3") }
             contains("Leg 1:",true)
             contains("Leg 2:",true)
             contains("Leg 3:",true)

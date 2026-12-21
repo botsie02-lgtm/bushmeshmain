@@ -116,14 +116,25 @@ jobs:
         run: |
           set -euo pipefail
           gh api repos/${{ github.repository }}/actions/runs/46351522554 --jq '.head_sha + " " + .conclusion' | grep -x '1d6685c96673780b9cf42a9c21a4b4a132b70bc2 success'
+      - name: Verify later qualified APK provenance for the exact accepted national raster
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/${{ github.repository }}/actions/runs/47990709136 --jq '.head_sha + " " + .conclusion' | grep -x '6f93632fa679809ffc6d4a80e15e3ffd766f08ce success'
+          gh api repos/${{ github.repository }}/actions/artifacts/16138330996 --jq '.digest + " " + .workflow_run.head_sha' | grep -x 'sha256:350e24f106c35efc2d2102d0c818bb02ee8a05a624f55fe7bd7323b61e8e6703 6f93632fa679809ffc6d4a80e15e3ffd766f08ce'
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
-          run-id: 46351522554
-          name: australian-map-archives-1d6685c96673780b9cf42a9c21a4b4a132b70bc2
-          path: generated-maps
-      - name: Check exact national and regional fingerprints and decode every raster
+          run-id: 47990709136
+          name: bushmesh-vector-feasibility-APK-NOT-PRODUCTION-6f93632fa679809ffc6d4a80e15e3ffd766f08ce
+          path: recovered-vector-apk
+      - name: Restore byte-identical accepted national raster, retain regional reference metadata
+        run: |
+          set -euo pipefail
+          python3 tools/maps/v2/restore-qualified-apk-raster.py recovered-vector-apk/android/app/build/outputs/apk/release/app-release.apk generated-maps
+      - name: Decode every bundled raster tile and verify regional manifest fingerprints
         run: |
           set -euo pipefail
           python3 -m pip install Pillow==11.3.0
@@ -142,26 +153,31 @@ jobs:
               path = root / (name + ".mbtiles")
               manifest = json.loads((root / (name + ".manifest.json")).read_text())
               manifests[name] = manifest
-              with path.open("rb") as stream:
-                  assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
-              assert path.stat().st_size == size == manifest["expectedBytes"] and manifest["sha256"] == digest
-              with sqlite3.connect(path.as_uri() + "?mode=ro" if path.is_absolute() else "file:" + str(path) + "?mode=ro", uri=True) as db:
-                  assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-                  n = 0
-                  for (data,) in db.execute("SELECT tile_data FROM tiles"):
-                      with Image.open(io.BytesIO(data)) as image:
-                          image.load()
-                          assert image.size == (256, 256) and image.format == "PNG"
-                      n += 1
-                  assert n == count
-              print(f"ACCEPTED_MAP_REVERIFIED {name} bytes={size} tiles={count} sha256={digest}")
+              assert manifest["expectedBytes"] == size and manifest["sha256"] == digest
+              if name == "australia":
+                  with path.open("rb") as stream:
+                      assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
+                  assert path.stat().st_size == size
+                  with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+                      assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+                      n = 0
+                      for (data,) in db.execute("SELECT tile_data FROM tiles"):
+                          with Image.open(io.BytesIO(data)) as image:
+                              image.load()
+                              assert image.size == (256, 256) and image.format == "PNG"
+                          n += 1
+                      assert n == count
+                  print(f"ACCEPTED_BUNDLED_RASTER_REVERIFIED {name} bytes={size} tiles={count} sha256={digest}")
+              else:
+                  assert not path.exists(), "Unavailable regional raster must not be substituted"
+                  print(f"REGIONAL_RASTER_REFERENCE_ONLY {name} expectedBytes={size} sha256={digest}")
           assert json.loads((root / "regions.json").read_text()) == [manifests["melbourne"], manifests["high-country"]]
-          (root / "ACCEPTED-MAP-SOURCE.txt").write_text("1d6685c96673780b9cf42a9c21a4b4a132b70bc2 run 46351522554\n")
+          assert "reference manifest only" in (root / "ACCEPTED-MAP-SOURCE.txt").read_text()
           PY
       - name: Stage verified bundled Australia archive and region manifests
         run: |
           set -euo pipefail
-          (cd generated-maps && sha256sum -c australia.sha256 && sha256sum -c melbourne.sha256 && sha256sum -c high-country.sha256)
+          (cd generated-maps && sha256sum -c australia.sha256)
           mkdir -p android/app/src/main/assets/bushmesh-maps
           cp generated-maps/{australia.mbtiles,australia.manifest.json,regions.json} android/app/src/main/assets/bushmesh-maps/
 
