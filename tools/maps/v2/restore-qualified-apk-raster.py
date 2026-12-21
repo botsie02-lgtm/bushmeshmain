@@ -41,7 +41,7 @@ for entry,(name,identity,sha,size) in zip(regions,expected):
   'c365171a8b8c404671a07631d2e6064a0bdb3d48a59aeee87611bd0d2698da6a '
   'run 47990709136 artifact 16138330996. '
   'Regional Melbourne and High Country raster MBTiles not present: reference manifest only.\n')
-with sqlite3.connect((destination/'australia.mbtiles').as_uri()+'?mode=ro',uri=True) as db:
+with sqlite3.connect((destination/'australia.mbtiles').resolve().as_uri()+'?mode=ro',uri=True) as db:
     assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
     assert db.execute('SELECT COUNT(*) FROM tiles').fetchone()[0]==1721
 print('ACCEPTED_AUSTRALIA_RASTER_RECOVERED_FROM_QUALIFIED_APK sha256='+targets['australia.mbtiles'][0]+' tiles=1721')

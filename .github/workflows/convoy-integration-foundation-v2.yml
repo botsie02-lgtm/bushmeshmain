@@ -168,7 +168,7 @@ jobs:
                   with path.open("rb") as stream:
                       assert hashlib.file_digest(stream, "sha256").hexdigest() == digest
                   assert path.stat().st_size == size
-                  with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+                  with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as db:
                       assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
                       n = 0
                       for (data,) in db.execute("SELECT tile_data FROM tiles"):
