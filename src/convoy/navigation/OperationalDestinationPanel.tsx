@@ -116,7 +116,8 @@ export function OperationalDestinationPanel({mapSelection, save, canSave, return
           detail: row.locationKind+' · Access: '+row.access+' · High Country offline index'})}}))} />
     <Text style={{color: colors.textPrimary}}>Enter latitude, longitude</Text>
     <TextInput accessibilityLabel="Destination coordinates" value={query} onChangeText={setQuery}
-      autoCorrect={false} maxLength={80} placeholder="-37.05, 146.09" placeholderTextColor={colors.textSecondary}
+      autoCorrect={false} returnKeyType="done" onSubmitEditing={Keyboard.dismiss}
+      maxLength={80} placeholder="-37.05, 146.09" placeholderTextColor={colors.textSecondary}
       style={{color: colors.textPrimary, borderColor: colors.border, borderWidth: 1, minHeight: 48, padding: 8}} />
     <TouchableOpacity testID="operational-select-coordinates" accessibilityRole="button" accessibilityLabel="Select entered coordinates"
       accessibilityState={{disabled: !parsed}} disabled={!parsed} onPress={() => {

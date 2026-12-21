@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowInsets
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
@@ -174,9 +175,17 @@ class OperationalNavigationUiTest {
                 File(dir,name+".png").outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
             } finally { image.recycle() }
         }
-        fun pressInputSelection(value: String, prefix: String) {
+        fun pressInputSelection(value: String, prefix: String, keyboardOpen: Boolean = true) {
+            // The original search and first coordinate selection still prove a
+            // real keyboard-visible tap. Long planned trips require the normal
+            // physical keyboard Back action before reaching obscured controls.
+            if (!keyboardOpen && imeVisible()) {
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                instrumentation.waitForIdleSync()
+                awaitIme(false)
+                android.util.Log.i("BushMeshNavUiProof", "NAV_UI_KEYBOARD_DISMISSED_FOR_LONG_ITINERARY")
+            }
             val deadline=SystemClock.uptimeMillis()+40_000L
-            var direction=AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
             var previous: Rect?=null
             var previousTag: String?=null
             var attempts=0
@@ -187,9 +196,9 @@ class OperationalNavigationUiTest {
                 val tag=node?.viewIdResourceName
                 if (bounds!=null && node!=null) {
                     if (bounds==previous && tag==previousTag) {
-                        assertTrue("Selection must be tested with the keyboard still visible",imeVisible())
+                        assertEquals("Stable selection target keyboard state",keyboardOpen,imeVisible())
                         capture("before-selection-"+prefix.trimEnd('-'))
-                        android.util.Log.i("BushMeshNavUiProof","NAV_UI_TOUCH_TARGET label=$value id=$tag visible=$bounds ime=true")
+                        android.util.Log.i("BushMeshNavUiProof","NAV_UI_TOUCH_TARGET label=$value id=$tag visible=$bounds ime="+keyboardOpen)
                         tap(node)
                         // No retrying clicks or direct accessibility ACTION_CLICK:
                         // one physical tap must commit selection and dismiss IME.
@@ -205,9 +214,16 @@ class OperationalNavigationUiTest {
                     if (attempts<50) {
                         val container=scrollContainer(tree)
                         if (container!=null) {
+                            // Some React Native ScrollViews report success even
+                            // after reaching an end. Sweep both directions
+                            // deliberately; do not enlarge hit geometry.
+                            val direction = if ((attempts / 6) % 2 == 0)
+                                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                                else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                             attempts++
-                            if (!container.performAction(direction)) direction=if (direction==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                            container.performAction(direction)
+                            if (attempts % 6 == 0) android.util.Log.i("BushMeshNavUiProof",
+                                "NAV_UI_SCROLL_SWEEP label=$value attempts=$attempts")
                         }
                     }
                 }
@@ -409,7 +425,7 @@ class OperationalNavigationUiTest {
             // Valhalla result, but each is entered through real React Native UI.
             for (row in listOf(viaA,viaB,JSONObject().put("latitude",-37.1031962).put("longitude",146.2501845))) {
                 input("Destination coordinates",coordinate(row))
-                pressInputSelection("Select entered coordinates","operational-select-coordinates")
+                pressInputSelection("Select entered coordinates","operational-select-coordinates",false)
                 press("Add stop")
             }
             text("Planned road trip · 4 stops",true)
@@ -422,7 +438,7 @@ class OperationalNavigationUiTest {
             text("Planned road trip · 3 stops",true)
             capture("multi-stop-edited")
             input("Planned route name","High Country multi leg")
-            pressInputSelection("Save planned trip","planned-save-action")
+            pressInputSelection("Save planned trip","planned-save-action",false)
             contains("Planned trip saved in encrypted local storage",true)
             contains("Saved road itineraries · 1/8",true)
             press("Clear planned trip")
