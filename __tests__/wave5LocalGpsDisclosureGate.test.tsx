@@ -142,7 +142,15 @@ test('native GPS feeds the named trip and explicitly consented vehicle sharing c
     expect(sharing.snapshot().sharingEnabled).toBe(true);
     now += 60_001;
     await act(async () => {emit({latitude: -37.002, longitude: 146, timestampMs: now, accuracyMeters: 8, speedKmh: 30, nativeVerified: true});});
+    // The first two reports used the early interval. The next one must
+    // wait for the rolling budget, independently of the trip recorder.
+    expect(await sharing.shareLatestFix()).toMatchObject({kind: 'suppressed', reason: 'rolling-window-spacing'});
+    expect(sendChannelMessage).toHaveBeenCalledTimes(2);
+    expect(sharing.snapshot().sharingEnabled).toBe(true);
+    now += 50_000;
+    await act(async () => {emit({latitude: -37.0025, longitude: 146, timestampMs: now, accuracyMeters: 8, speedKmh: 30, nativeVerified: true});});
     expect(await sharing.shareLatestFix()).toMatchObject({kind: 'submitted-to-meshcore'});
+    expect(decodeUnverifiedChannelPosition(sendChannelMessage.mock.calls[2][1])).toMatchObject({latitude: -37.0025});
     expect(store.getSnapshot().archive.trips[0].points).toHaveLength(2);
     expect(await store.start('Return', now)).toBe(true);
     sharing.stop();
