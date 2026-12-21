@@ -73,6 +73,11 @@ export function legsForPlannedTrip(plan: BushMeshRoutePlan, stops: readonly Plan
     leg.endWaypointId !== (i === validated.length - 1 ? null : validated[i].id) ||
     (i > 0 && leg.startWaypointId !== validated[i - 1].id) ||
     (i === 0 && leg.startWaypointId !== null) ||
+    !Number.isInteger(leg.startShapeIndex) || !Number.isInteger(leg.endShapeIndex) ||
+    leg.startShapeIndex < 0 || leg.endShapeIndex <= leg.startShapeIndex ||
+    leg.endShapeIndex >= plan.geometry.length ||
+    (i > 0 && leg.startShapeIndex !== plan.legs![i-1].endShapeIndex) ||
+    (i === 0 && leg.startShapeIndex !== 0) ||
     !Number.isFinite(leg.distanceMeters) || leg.distanceMeters <= 0 ||
     !Number.isFinite(leg.durationSeconds) || leg.durationSeconds <= 0)) return null;
   if (Math.abs(plan.legs.reduce((sum,leg)=>sum+leg.distanceMeters,0)-plan.distanceMeters)>2*validated.length ||

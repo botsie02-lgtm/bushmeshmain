@@ -40,6 +40,14 @@ class OperationalRegionalServicesTest {
             val second=Pair(two.getDouble("latitude"),two.getDouble("longitude"))
             android.util.Log.i("BushMeshRoutingMulti","VERIFIED_VIA_A latitude=${intermediate.first} longitude=${intermediate.second}")
             android.util.Log.i("BushMeshRoutingMulti","VERIFIED_VIA_B latitude=${second.first} longitude=${second.second}")
+            // Test-side coordinates originate in an actual native road route.
+            // Production JavaScript does not read this diagnostic file.
+            val proof=JSONObject().put("graphSha256",RoutingBackend.GRAPH_SHA)
+                .put("viaA",JSONObject().put("latitude",intermediate.first).put("longitude",intermediate.second))
+                .put("viaB",JSONObject().put("latitude",second.first).put("longitude",second.second))
+            val proofFile=java.io.File(checkNotNull(context.getExternalFilesDir(null)),"verified-valhalla-ui-stops.json")
+            proofFile.writeText(proof.toString())
+            check(proofFile.readText()==proof.toString())
             val multi=await { backend.routeLocations(listOf(
                 Pair(-37.053,146.088),intermediate,second,Pair(-37.1031962,146.2501845)),false,it) }
             assertEquals(RoutingBackend.GRAPH_SHA,multi.getString("graphSha256"))

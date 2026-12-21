@@ -67,14 +67,16 @@ export function OperationalDestinationPanel({mapSelection, save, canSave, return
     ? legsForPlannedTrip(route.activePlan, planned.stops) : null;
   const activeTarget = route.navigating && route.itinerary ?
     (route.remainingStops[0] ?? route.itinerary.destination) : null;
-  const nextTargetLabel = activeTarget ? (route.remainingStops[0]?.label ??
-    planned.stops.find(s => s.latitude === activeTarget.latitude && s.longitude === activeTarget.longitude)?.label ??
-    'Final destination') : null;
+  const nextTargetLabel = activeTarget ?
+    (route.remainingStops.length ?
+      (route.remainingStops[0].label || 'Stop '+(route.itinerary!.via.length-route.remainingStops.length+1)) :
+      (planned.stops.find(s => s.latitude === activeTarget.latitude && s.longitude === activeTarget.longitude)?.label || 'Final destination'))
+    : null;
   const editPlanned = (action: () => void) => {
     if (!editable) return;
     if (route.status === 'preview') void route.clearRoute();
-    action();
     setMessage('');
+    action();
   };
   const previewPlanned = async (replaceActive = false) => {
     if ((!editable && !replaceActive) || plannedBusy || !planned.stops.length) return;
@@ -91,8 +93,8 @@ export function OperationalDestinationPanel({mapSelection, save, canSave, return
   };
   const distance = (m: number) => m < 1000 ? Math.round(m) + ' m' : (m/1000).toFixed(1) + ' km';
   const duration = (seconds: number) => Math.ceil(seconds/60) + ' min';
-  const TripAction = ({label, onPress, disabled = false}: {label:string;onPress:()=>void;disabled?:boolean}) =>
-    <TouchableOpacity accessibilityRole="button" accessibilityLabel={label}
+  const TripAction = ({label, onPress, disabled = false, testID}: {label:string;onPress:()=>void;disabled?:boolean;testID?:string}) =>
+    <TouchableOpacity testID={testID} accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{disabled}} disabled={disabled} onPress={onPress}
       style={{minHeight:48,borderWidth:1,borderColor:colors.border,borderRadius:8,padding:10,justifyContent:'center',opacity:disabled?0.5:1}}>
       <Text style={{color:colors.textPrimary}}>{label}</Text>
@@ -165,8 +167,8 @@ export function OperationalDestinationPanel({mapSelection, save, canSave, return
         <TextInput accessibilityLabel="Planned route name" placeholder="Name this planned trip"
           placeholderTextColor={colors.textSecondary} value={plannedName} maxLength={80}
           onChangeText={setPlannedName} style={{minHeight:48,borderWidth:1,borderColor:colors.border,padding:10,color:colors.textPrimary}}/>
-        <TripAction label="Save planned trip" disabled={plannedBusy||!planned.saved.ready||planned.saved.busy||!plannedName.trim()}
-          onPress={()=>{setPlannedBusy(true);void planned.save(plannedName).then(ok=>{
+        <TripAction label="Save planned trip" testID="planned-save-action" disabled={plannedBusy||!planned.saved.ready||planned.saved.busy||!plannedName.trim()}
+          onPress={()=>{Keyboard.dismiss();setPlannedBusy(true);void planned.save(plannedName).then(ok=>{
             setMessage(ok?'Planned trip saved in encrypted local storage.':'Planned trip not saved.');
             if(ok)setPlannedName('');
           }).catch(()=>setMessage('Planned trip not saved.')).finally(()=>setPlannedBusy(false));}}/>

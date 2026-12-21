@@ -1,4 +1,4 @@
-import React, {createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {appendStop, moveStop, removeStop, validateStops, type PlannedStop} from '../convoy/navigation/plannedRouteModel';
 import {plannedRouteStore} from '../convoy/navigation/plannedRouteStore';
 
@@ -17,23 +17,26 @@ type Draft = {
 const Context=createContext<Draft|null>(null);
 export function PlannedRouteDraftProvider({children}:{children:React.ReactNode}) {
   const [stops,setStops]=useState<PlannedStop[]>([]);
+  const stopsRef=useRef(stops);
+  stopsRef.current=stops;
+  const commit=(next:PlannedStop[])=>{stopsRef.current=next;setStops(next);};
   const saved=useSyncExternalStore(plannedRouteStore.subscribe,plannedRouteStore.getSnapshot);
   useEffect(()=>{void plannedRouteStore.initialize();},[]);
   const append=useCallback((p:{latitude:number;longitude:number;name:string|null})=>{
     try{
       const next={id:'local-'+Date.now()+'-'+(++sequence),label:p.name,latitude:p.latitude,longitude:p.longitude};
-      setStops(current=>appendStop(current,next));
+      commit(appendStop(stopsRef.current,next));
       return true;
     }catch{return false;}
   },[]);
-  const move=useCallback((index:number,direction:-1|1)=>setStops(old=>moveStop(old,index,direction)),[]);
-  const remove=useCallback((id:string)=>setStops(old=>removeStop(old,id)),[]);
-  const clear=useCallback(()=>setStops([]),[]);
+  const move=useCallback((index:number,direction:-1|1)=>commit(moveStop(stopsRef.current,index,direction)),[]);
+  const remove=useCallback((id:string)=>commit(removeStop(stopsRef.current,id)),[]);
+  const clear=useCallback(()=>commit([]),[]);
   const restore=useCallback((id:string)=>{
     if(!saved.ready)return false;
     const trip=saved.archive.trips.find(t=>t.id===id);
     if(!trip)return false;
-    setStops(validateStops(trip.stops));return true;
+    commit(validateStops(trip.stops));return true;
   },[saved]);
   const save=useCallback((name:string)=>plannedRouteStore.save(name,stops),[stops]);
   const deleteSaved=useCallback((id:string)=>plannedRouteStore.remove(id),[]);

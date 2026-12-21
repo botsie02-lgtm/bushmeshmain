@@ -20,7 +20,7 @@ test('real Valhalla via order follows explicit driver editor and retains indepen
 });
 test('only canonical native leg measurements are presented; stale or missing legs fail closed',()=>{
   const plan:BushMeshRoutePlan={id:'native',engineId:'valhalla-mobile',engineVersion:'3.9.2',createdAtMs:1,
-    profile:'car',geometry:[a,b,c],maneuvers:[],distanceMeters:2400,estimatedDurationSeconds:210,
+    profile:'car',geometry:[a,b,c,{...c,longitude:c.longitude+0.001}],maneuvers:[],distanceMeters:2400,estimatedDurationSeconds:210,
     sourceDataVersion:'verified-graph',legs:[
       {startWaypointId:null,endWaypointId:a.id,startShapeIndex:0,endShapeIndex:1,distanceMeters:600,durationSeconds:60},
       {startWaypointId:a.id,endWaypointId:b.id,startShapeIndex:1,endShapeIndex:2,distanceMeters:700,durationSeconds:70},

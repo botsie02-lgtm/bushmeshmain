@@ -16,6 +16,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.*
 import org.junit.Test
@@ -381,6 +383,96 @@ class OperationalNavigationUiTest {
             assertEquals(PackageManager.PERMISSION_DENIED,context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
             record("09-ended-raster-radio-preserved")
             android.util.Log.i("BushMeshNavUiProof","OPERATIONAL_RN_NAVIGATION_UI_PASS phases=9 emulator-only")
+
+            phase="genuine multi-stop user interaction"
+            // Read only native qualification evidence written by a separate
+            // genuine backend invocation. App JS never receives this file.
+            val proofFile=File(checkNotNull(context.getExternalFilesDir(null)),"verified-valhalla-ui-stops.json")
+            assertTrue("Native three-leg proof coordinates missing",proofFile.isFile)
+            val proof=JSONObject(proofFile.readText())
+            assertEquals("4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e",proof.getString("graphSha256"))
+            val viaA=proof.getJSONObject("viaA")
+            val viaB=proof.getJSONObject("viaB")
+            fun coordinate(row:JSONObject)=String.format(Locale.US,"%.7f, %.7f",row.getDouble("latitude"),row.getDouble("longitude"))
+            openGps()
+            tap(gpsSwitch(false))
+            gpsSwitch(true)
+            leaveGps()
+            openNavigation()
+            text("Phone GPS · Current observation",true)
+            // A genuine search result must be selectable into a draft.
+            input("Search offline destinations","Bright")
+            pressInputSelection("Bright","offline-destination-result-")
+            press("Add stop")
+            text("Planned road trip · 1 stops",true)
+            // Waypoints for the actual road test come from the native
+            // Valhalla result, but each is entered through real React Native UI.
+            for (row in listOf(viaA,viaB,JSONObject().put("latitude",-37.1031962).put("longitude",146.2501845))) {
+                input("Destination coordinates",coordinate(row))
+                pressInputSelection("Select entered coordinates","operational-select-coordinates")
+                press("Add stop")
+            }
+            text("Planned road trip · 4 stops",true)
+            // Remove the unsnappable searched town. The native route must
+            // retain the actual two intermediate road stops and destination.
+            press("Remove stop 1")
+            text("Planned road trip · 3 stops",true)
+            press("Move stop 1 down")
+            press("Move stop 2 up")
+            text("Planned road trip · 3 stops",true)
+            capture("multi-stop-edited")
+            input("Planned route name","High Country multi leg")
+            pressInputSelection("Save planned trip","planned-save-action")
+            contains("Planned trip saved in encrypted local storage",true)
+            contains("Saved road itineraries · 1/8",true)
+            press("Clear planned trip")
+            text("Planned road trip · 0 stops",true)
+            press("Restore planned trip: High Country multi leg")
+            text("Planned road trip · 3 stops",true)
+            assertNull("Restored itinerary must not start navigation",find(root()){label(it,"Start navigation")})
+            capture("multi-stop-restored")
+            press("Preview planned trip")
+            text("Route preview",true)
+            text("Verified Valhalla route legs · 3",true,120000L)
+            contains("Leg 1:",true)
+            contains("Leg 2:",true)
+            contains("Leg 3:",true)
+            contains("4217699195475d835fe8f57551483de4fad691a85f6b7778547082f0695d7f9e",true)
+            button("Start navigation",true)
+            capture("multi-stop-valhalla-preview")
+            press("View route on map")
+            press("Map options",false)
+            press("USE HIGH COUNTRY VECTOR")
+            contains("Offline vector · Night")
+            capture("multi-stop-vector-road-route")
+            openNavigation()
+            press("Start navigation")
+            await("active multi-stop route remaining",false){
+                it.text?.toString()?.endsWith(" remaining")==true
+            }
+            openNavigation()
+            text("Next destination: Stop 1",true)
+            capture("multi-stop-active-first-leg")
+            // The host emulator GNSS console follows these actual native
+            // markers. No mock provider, JS injection or route fixture.
+            android.util.Log.i("BushMeshNavUiProof","MULTI_STOP_GNSS_ADVANCE_A")
+            text("Next destination: Stop 2",true)
+            capture("multi-stop-advanced-second-leg")
+            android.util.Log.i("BushMeshNavUiProof","MULTI_STOP_GNSS_ADVANCE_B")
+            text("Next destination: Final destination",true)
+            capture("multi-stop-advanced-final-leg")
+            android.util.Log.i("BushMeshNavUiProof","MULTI_STOP_GNSS_ADVANCE_FINAL")
+            text("Arrived",true)
+            capture("multi-stop-arrived")
+            press("End navigation")
+            leaveNavigation()
+            press("Map options",false)
+            press("USE OFFLINE RASTER")
+            awaitRaster()
+            button("Convoy microphone",true,false)
+            assertEquals(1, Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0))
+            assertEquals(PackageManager.PERMISSION_DENIED,context.checkSelfPermission(Manifest.permission.RECORD_AUDIO))
+            android.util.Log.i("BushMeshNavUiProof","OPERATIONAL_RN_MULTISTOP_UI_PASS stops=3 legs=3 restored=1 gps-advanced=3 emulator-only")
         } catch (failure: Throwable) {
             runCatching { capture("failure-"+phase.replace(Regex("[^a-zA-Z0-9]+"),"-")) }
             android.util.Log.e("BushMeshNavUiProof","NAV_UI_PHASE_FAIL "+phase,failure)
